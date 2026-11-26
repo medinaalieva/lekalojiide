@@ -151,6 +151,13 @@ const SaveDrawingAnnotationsSchema = z.object({
   status: z.enum(["DRAFT", "PUBLISHED"]).optional(),
 });
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function validateDrawingUuid(id: string): void {
+  if (!id || !UUID_REGEX.test(id)) {
+    throw new BadRequestError("INVALID_UUID", "Некорректный формат идентификатора чертежа (ожидается UUID)");
+  }
+}
+
 @Controller("admin/storage")
 export class StorageAdminController {
   private readonly logger = new Logger(StorageAdminController.name);
@@ -1924,6 +1931,7 @@ export class StorageAdminController {
     @Req() req: FastifyRequest
   ) {
     const user = this.authenticateAdmin(req);
+    validateDrawingUuid(drawingId);
 
     const parseRes = SaveDrawingAnnotationsSchema.safeParse(body);
     if (!parseRes.success) {
@@ -1977,6 +1985,14 @@ export class StorageAdminController {
   @HttpCode(HttpStatus.OK)
   async getDrawingVersions(@Param("drawingId") drawingId: string, @Req() req: FastifyRequest) {
     this.authenticateAdmin(req);
+    validateDrawingUuid(drawingId);
+
+    const drawing = await this.prisma.productTechnicalDrawing.findUnique({
+      where: { id: drawingId },
+    });
+    if (!drawing) {
+      throw new NotFoundError("DRAWING_NOT_FOUND", "Чертеж не найден");
+    }
 
     const versions = await this.prisma.productTechnicalDrawingVersion.findMany({
       where: { drawingId },
@@ -2003,6 +2019,7 @@ export class StorageAdminController {
     @Req() req: FastifyRequest
   ) {
     const user = this.authenticateAdmin(req);
+    validateDrawingUuid(drawingId);
     const targetVersion = parseInt(versionStr, 10);
     if (isNaN(targetVersion)) {
       throw new BadRequestError("INVALID_VERSION", "Номер версии должен быть целым числом");
@@ -2062,6 +2079,14 @@ export class StorageAdminController {
     @Req() req: FastifyRequest
   ) {
     this.authenticateAdmin(req);
+    validateDrawingUuid(drawingId);
+
+    const drawing = await this.prisma.productTechnicalDrawing.findUnique({
+      where: { id: drawingId },
+    });
+    if (!drawing) {
+      throw new NotFoundError("DRAWING_NOT_FOUND", "Чертеж не найден");
+    }
 
     const updated = await this.prisma.productTechnicalDrawing.update({
       where: { id: drawingId },

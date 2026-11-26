@@ -157,13 +157,27 @@ export default function CadStudioEditor({
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
+  // Storage key with strict isolation by user, product, and drawing
+  const getDraftStorageKey = useCallback(() => {
+    let userIdentifier = "admin";
+    try {
+      const stored = localStorage.getItem("user");
+      if (stored) {
+        const u = JSON.parse(stored);
+        userIdentifier = u.id || u.sub || u.email || "admin";
+      }
+    } catch {}
+    return `lekalojiide_cad_draft_u_${userIdentifier}_p_${drawing.productId || "default"}_d_${drawing.id}`;
+  }, [drawing.id, drawing.productId]);
+
   // 1. Initial Load: Parse existing annotationsJson or restore from localStorage
   useEffect(() => {
     let initialItems: AnnotationItem[] = [];
 
-    // First try localStorage autosave draft
-    const localKey = `lekalojiide_cad_draft_${drawing.id}`;
-    const localDraft = localStorage.getItem(localKey);
+    // First try localStorage autosave draft (isolated key, fallback to legacy)
+    const isolatedKey = getDraftStorageKey();
+    const legacyKey = `lekalojiide_cad_draft_${drawing.id}`;
+    const localDraft = localStorage.getItem(isolatedKey) || localStorage.getItem(legacyKey);
 
     if (localDraft) {
       try {
@@ -197,7 +211,7 @@ export default function CadStudioEditor({
     setItems(initialItems);
     setHistory([initialItems]);
     setHistoryIndex(0);
-  }, [drawing.id, drawing.annotationsJson]);
+  }, [drawing.id, drawing.productId, drawing.annotationsJson, getDraftStorageKey]);
 
   // Load natural image dimensions
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
@@ -213,12 +227,9 @@ export default function CadStudioEditor({
   const commitItems = useCallback(
     (newItems: AnnotationItem[]) => {
       setItems(newItems);
-      // Autosave to localStorage
+      // Autosave to isolated localStorage
       try {
-        localStorage.setItem(
-          `lekalojiide_cad_draft_${drawing.id}`,
-          JSON.stringify(newItems)
-        );
+        localStorage.setItem(getDraftStorageKey(), JSON.stringify(newItems));
       } catch (err) {
         console.warn("Failed to autosave", err);
       }
@@ -229,7 +240,7 @@ export default function CadStudioEditor({
       });
       setHistoryIndex((prev) => prev + 1);
     },
-    [drawing.id, historyIndex]
+    [getDraftStorageKey, historyIndex]
   );
 
   // Undo
