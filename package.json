@@ -40,6 +40,7 @@
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^18.19.64",
+    "gltf-validator": "^2.0.0-dev.3.10",
     "prisma": "^5.22.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.6.3"

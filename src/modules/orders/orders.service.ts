@@ -61,7 +61,11 @@ export class OrdersService {
   async checkout(user: AccessTokenPayload, dto: CheckoutDto) {
     return await this.prisma.$transaction(
       async (tx) => {
-      // 1. Получаем корзину покупателя вместе с позициями, вариантами и товарами
+      // 1. Пессимистическая блокировка строки корзины (Pessimistic Row Lock / SELECT FOR UPDATE)
+      // для гарантированной защиты от race condition при параллельных конкурентных кликах чекаута
+      await tx.$queryRaw`SELECT id FROM carts WHERE user_id = ${user.sub}::uuid FOR UPDATE`;
+
+      // Получаем корзину покупателя вместе с позициями, вариантами и товарами
       const cart = await tx.cart.findFirst({
         where: { userId: user.sub },
         include: {

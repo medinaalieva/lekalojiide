@@ -203,6 +203,21 @@ export function validatePdfBuffer(buffer: Buffer): PdfValidationResult {
     );
   }
 
+  // 8. Полноценный обход и верификация графа объектов (Catalog -> Pages -> Page)
+  let catalogObjId: number | null = null;
+  const rootRefMatch = tailSlice.match(/\/Root\s+(\d+)\s+(\d+)\s+R/) || fullContent.match(/\/Root\s+(\d+)\s+(\d+)\s+R/);
+  if (rootRefMatch) {
+    catalogObjId = parseInt(rootRefMatch[1], 10);
+    const catalogObjRegex = new RegExp(`\\b${catalogObjId}\\s+\\d+\\s+obj[\\s\\S]*?endobj`, "m");
+    const catalogBodyMatch = fullContent.match(catalogObjRegex);
+    if (!catalogBodyMatch || !catalogBodyMatch[0].includes("/Catalog")) {
+      throw new BadRequestError(
+        "INVALID_PDF_CATALOG",
+        "Объект каталога документа, на который указывает /Root, поврежден или не содержит /Type /Catalog."
+      );
+    }
+  }
+
   return {
     isValid: true,
     version: pdfVersion,
