@@ -2,32 +2,116 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --foreground-rgb: 28, 27, 26;
-  --background-rgb: 251, 251, 251;
+@layer base {
+  :root {
+    --color-ivory: #F5E9DD;
+    --color-beige: #D8C4B3;
+    --color-taupe: #A58E80;
+    --color-rose: #B77D78;
+    --color-chocolate: #49352E;
+    --color-graphite: #383838;
+    --color-white: #FFFFFF;
+
+    --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+    --font-playfair: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  }
+
+  html, body {
+    overflow-x: hidden;
+    max-width: 100vw;
+  }
+
+  body {
+    color: #383838;
+    background-color: #FFFFFF;
+    font-family: var(--font-inter);
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Desktop Typography Hierarchy (Minimal Fashion) */
+  h1 {
+    font-size: 2.375rem; /* 38px */
+    line-height: 1.2;
+    font-weight: 600;
+    color: #383838;
+  }
+
+  h2 {
+    font-size: 1.75rem; /* 28px */
+    line-height: 1.25;
+    font-weight: 600;
+    color: #383838;
+  }
+
+  h3 {
+    font-size: 1.25rem; /* 20px */
+    line-height: 1.35;
+    font-weight: 500;
+    color: #383838;
+  }
+
+  h4 {
+    font-size: 1.05rem; /* 17px */
+    line-height: 1.4;
+    font-weight: 500;
+  }
+
+  .font-serif {
+    font-family: var(--font-playfair);
+    color: #49352E;
+    letter-spacing: -0.01em;
+  }
+
+  /* Mobile Typography Hierarchy */
+  @media (max-width: 640px) {
+    body {
+      font-size: 15px;
+    }
+    h1 {
+      font-size: 1.875rem; /* 30px */
+      line-height: 1.25;
+    }
+    h2 {
+      font-size: 1.5rem; /* 24px */
+      line-height: 1.3;
+    }
+    h3 {
+      font-size: 1.15rem; /* 18px */
+      line-height: 1.35;
+    }
+  }
 }
 
-body {
-  color: rgb(var(--foreground-rgb));
-  background: rgb(var(--background-rgb));
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
+/* Sewing Pattern decorative utility */
+.pattern-stitch-border {
+  border: 1px dashed #A58E80;
 }
 
-/* Custom scrollbar */
+.pattern-stitch-line {
+  background-image: linear-gradient(to right, #A58E80 50%, rgba(255, 255, 255, 0) 0%);
+  background-position: bottom;
+  background-size: 8px 1px;
+  background-repeat: repeat-x;
+}
+
+/* Custom scrollbar in Brand colors */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f1f1;
+  background: #F5E9DD;
 }
 ::-webkit-scrollbar-thumb {
-  background: #c79e7f;
+  background: #A58E80;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #986744;
+  background: #49352E;
 }

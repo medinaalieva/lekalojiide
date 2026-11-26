@@ -125,16 +125,16 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="bg-atelier-surface min-h-[85vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full bg-white p-8 border border-atelier-border rounded-sm shadow-sm space-y-6">
+    <div className="bg-white min-h-[85vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-md w-full bg-white p-7 sm:p-8 border border-[#EFECE6] rounded-xs shadow-2xs space-y-5">
         <div className="text-center">
-          <span className="text-[10px] uppercase tracking-[0.25em] text-brand-700 font-semibold">
+          <span className="text-xs text-[#8C7E75] font-medium">
             Регистрация
           </span>
-          <h1 className="font-serif text-3xl font-bold text-brand-950 mt-1">
+          <h1 className="font-serif text-2xl font-normal text-brand-chocolate mt-1">
             Создать аккаунт
           </h1>
-          <p className="text-xs text-atelier-muted mt-2">
+          <p className="text-xs text-[#8C7E75] mt-1.5">
             Зарегистрируйтесь для бессрочного доступа к купленным цифровым выкройкам
           </p>
         </div>

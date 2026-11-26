@@ -32,13 +32,13 @@ export default function CartPage() {
 
   if (items.length === 0) {
     return (
-      <div className="bg-atelier-surface min-h-[70vh] flex items-center justify-center py-16 px-4 sm:px-6">
-        <div className="max-w-md w-full mx-auto text-center bg-white p-8 sm:p-10 border border-atelier-border rounded-sm shadow-sm">
-          <ShoppingBag className="w-12 h-12 text-atelier-muted mx-auto mb-4 stroke-[1.2]" />
-          <h2 className="font-serif text-2xl font-bold text-brand-950">
+      <div className="bg-white min-h-[70vh] flex items-center justify-center py-16 px-4 sm:px-6">
+        <div className="max-w-md w-full mx-auto text-center bg-white p-8 sm:p-10 border border-[#EFECE6] rounded-xs shadow-2xs">
+          <ShoppingBag className="w-10 h-10 text-[#8C7E75] mx-auto mb-4 stroke-[1.2]" />
+          <h2 className="font-serif text-2xl font-normal text-brand-chocolate">
             Ваша корзина пуста
           </h2>
-          <p className="text-xs text-atelier-muted mt-2 leading-relaxed">
+          <p className="text-xs text-[#8C7E75] mt-2 leading-relaxed">
             Вы пока не выбрали ни одной выкройки. В нашем каталоге представлены современные модели с профессиональной посадкой.
           </p>
           <Link href="/catalog" className="inline-block mt-6">
@@ -50,20 +50,17 @@ export default function CartPage() {
   }
 
   return (
-    <div className="bg-atelier-surface min-h-screen py-10 px-4 sm:px-6 lg:px-8">
+    <div className="bg-white min-h-screen py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-atelier-border pb-4 mb-8 gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#EFECE6] pb-4 mb-8 gap-4">
           <div>
-            <span className="text-xs uppercase tracking-widest text-brand-700 font-semibold">
-              Заказ цифровых выкроек
-            </span>
-            <h1 className="font-serif text-3xl font-bold text-brand-950 mt-1">
+            <h1 className="font-serif text-2xl sm:text-3xl font-normal text-brand-chocolate">
               Корзина ({itemsCount})
             </h1>
           </div>
           <button
             onClick={() => clearCart()}
-            className="text-xs text-atelier-muted hover:text-red-600 transition-colors self-start sm:self-auto"
+            className="text-xs text-[#8C7E75] hover:text-red-600 transition-colors self-start sm:self-auto"
           >
             Очистить корзину
           </button>

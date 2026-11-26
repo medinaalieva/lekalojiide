@@ -453,6 +453,24 @@ export class CatalogService {
           where: { isActive: true },
           select: { id: true, title: true, fileName: true, version: true },
         },
+        technicalDrawings: {
+          orderBy: { displayOrder: "asc" },
+        },
+        models3d: {
+          where: isPublic ? { isPublished: true } : {},
+          orderBy: { displayOrder: "asc" },
+          include: {
+            variant: {
+              select: {
+                id: true,
+                sku: true,
+                size: { select: { code: true, label: true } },
+                height: { select: { code: true, label: true } },
+                format: { select: { code: true, label: true } },
+              },
+            },
+          },
+        },
         variants: {
           where: isPublic ? { isActive: true } : {},
           include: {
@@ -573,6 +591,39 @@ export class CatalogService {
       images: product.images,
       hasInstruction: product.instructions.length > 0,
       variants,
+      technicalDrawings: ((product as any).technicalDrawings || []).map((td: any) => ({
+        id: td.id,
+        imageUrl: td.imageUrl,
+        title: td.title,
+        viewType: td.viewType,
+        description: td.description,
+        displayOrder: td.displayOrder,
+      })),
+      models3d: ((product as any).models3d || []).map((m: any) => ({
+        id: m.id,
+        variantId: m.variantId,
+        title: m.title,
+        description: m.description,
+        modelUrl: m.modelUrl,
+        posterUrl: m.posterUrl,
+        fileSizeBytes: Number(m.fileSizeBytes),
+        checksumSha256: m.checksumSha256,
+        format: m.format,
+        sampleSize: m.sampleSize,
+        colorName: m.colorName,
+        isPublished: m.isPublished,
+        version: m.version,
+        displayOrder: m.displayOrder,
+        variant: m.variant
+          ? {
+              id: m.variant.id,
+              sku: m.variant.sku,
+              size: m.variant.size?.label || m.variant.size?.code,
+              height: m.variant.height?.label || m.variant.height?.code,
+              format: m.variant.format?.label || m.variant.format?.code,
+            }
+          : null,
+      })),
       createdAt: product.createdAt.toISOString(),
       updatedAt: product.updatedAt.toISOString(),
     };
@@ -600,6 +651,23 @@ export class CatalogService {
         },
         instructions: {
           select: { id: true, title: true, fileName: true, version: true, isActive: true },
+        },
+        technicalDrawings: {
+          orderBy: { displayOrder: "asc" },
+        },
+        models3d: {
+          orderBy: { displayOrder: "asc" },
+          include: {
+            variant: {
+              select: {
+                id: true,
+                sku: true,
+                size: { select: { code: true, label: true } },
+                height: { select: { code: true, label: true } },
+                format: { select: { code: true, label: true } },
+              },
+            },
+          },
         },
         variants: {
           include: {
@@ -687,6 +755,43 @@ export class CatalogService {
       coverImage,
       images: product.images,
       instructions: product.instructions,
+      technicalDrawings: ((product as any).technicalDrawings || []).map((td: any) => ({
+        id: td.id,
+        imageUrl: td.imageUrl,
+        title: td.title,
+        viewType: td.viewType,
+        description: td.description,
+        displayOrder: td.displayOrder,
+        createdAt: td.createdAt.toISOString(),
+        updatedAt: td.updatedAt.toISOString(),
+      })),
+      models3d: ((product as any).models3d || []).map((m: any) => ({
+        id: m.id,
+        variantId: m.variantId,
+        title: m.title,
+        description: m.description,
+        modelUrl: m.modelUrl,
+        posterUrl: m.posterUrl,
+        fileSizeBytes: Number(m.fileSizeBytes),
+        checksumSha256: m.checksumSha256,
+        format: m.format,
+        sampleSize: m.sampleSize,
+        colorName: m.colorName,
+        isPublished: m.isPublished,
+        version: m.version,
+        displayOrder: m.displayOrder,
+        variant: m.variant
+          ? {
+              id: m.variant.id,
+              sku: m.variant.sku,
+              size: m.variant.size?.label || m.variant.size?.code,
+              height: m.variant.height?.label || m.variant.height?.code,
+              format: m.variant.format?.label || m.variant.format?.code,
+            }
+          : null,
+        createdAt: m.createdAt.toISOString(),
+        updatedAt: m.updatedAt.toISOString(),
+      })),
       variants,
       createdAt: product.createdAt.toISOString(),
       updatedAt: product.updatedAt.toISOString(),

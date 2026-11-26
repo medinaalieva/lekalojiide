@@ -29,7 +29,12 @@ import {
   Video,
   BookOpen,
   Tag,
+  Box,
+  Compass,
+  Play,
+  RotateCcw,
 } from "lucide-react";
+import GarmentModelViewer from "@/components/catalog/GarmentModelViewer";
 
 interface ProductImage {
   id: string;
@@ -83,6 +88,47 @@ interface ProductInstructionItem {
   updatedAt: string;
 }
 
+interface ProductModel3DItem {
+  id: string;
+  productId: string;
+  variantId: string | null;
+  title: string;
+  description: string | null;
+  s3Bucket: string;
+  s3Key: string;
+  modelUrl: string;
+  posterUrl: string | null;
+  fileSizeBytes: number;
+  checksumSha256: string | null;
+  format: string;
+  sampleSize: string | null;
+  colorName: string | null;
+  isPublished: boolean;
+  version: number;
+  displayOrder: number;
+  variant?: {
+    id: string;
+    sku: string;
+    size?: string;
+    height?: string;
+    format?: string;
+  } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ProductTechnicalDrawingItem {
+  id: string;
+  productId: string;
+  imageUrl: string;
+  title: string;
+  viewType: "FRONT" | "BACK" | "SIDE" | "DETAIL" | "CONSTRUCTION" | string;
+  description: string | null;
+  displayOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface ProductStorageDetails {
   id: string;
   title: string;
@@ -97,6 +143,8 @@ interface ProductStorageDetails {
   images: ProductImage[];
   variants: ProductVariant[];
   instructions?: ProductInstructionItem[];
+  models3d?: ProductModel3DItem[];
+  technicalDrawings?: ProductTechnicalDrawingItem[];
 }
 
 export interface BulkFileItem {
@@ -136,14 +184,22 @@ export default function ProductFilesPage({
   const [product, setProduct] = useState<ProductStorageDetails | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"patterns" | "images" | "instructions">(
-    tabQuery === "images" ? "images" : tabQuery === "instructions" ? "instructions" : "patterns"
+  const [activeTab, setActiveTab] = useState<"patterns" | "images" | "instructions" | "drawings" | "3d">(
+    tabQuery === "images"
+      ? "images"
+      : tabQuery === "instructions"
+      ? "instructions"
+      : tabQuery === "drawings"
+      ? "drawings"
+      : tabQuery === "3d"
+      ? "3d"
+      : "patterns"
   );
 
   useEffect(() => {
     const tab = searchParams?.get("tab");
-    if (tab === "images" || tab === "instructions" || tab === "patterns") {
-      setActiveTab(tab);
+    if (tab === "images" || tab === "instructions" || tab === "patterns" || tab === "drawings" || tab === "3d") {
+      setActiveTab(tab as any);
     }
   }, [searchParams]);
 
@@ -208,6 +264,40 @@ export default function ProductFilesPage({
   const [formatPriceError, setFormatPriceError] = useState<string | null>(null);
   const [autoCanonicalRename, setAutoCanonicalRename] = useState<boolean>(true);
 
+  // Состояние 3D-моделей (Stage 7)
+  const [models3dList, setModels3dList] = useState<ProductModel3DItem[]>([]);
+  const [model3dTitle, setModel3dTitle] = useState<string>("3D-примерка базовой посадки");
+  const [model3dSampleSize, setModel3dSampleSize] = useState<string>("44 / 170-176");
+  const [model3dColorName, setModel3dColorName] = useState<string>("");
+  const [model3dDescription, setModel3dDescription] = useState<string>("");
+  const [model3dVariantId, setModel3dVariantId] = useState<string>("");
+  const [model3dIsPublished, setModel3dIsPublished] = useState<boolean>(true);
+  const [model3dFileBase64, setModel3dFileBase64] = useState<string>("");
+  const [model3dFileName, setModel3dFileName] = useState<string>("");
+  const [model3dFileSize, setModel3dFileSize] = useState<number>(0);
+  const [model3dPosterBase64, setModel3dPosterBase64] = useState<string>("");
+  const [model3dPosterFileName, setModel3dPosterFileName] = useState<string>("");
+  const [isUploadingModel3d, setIsUploadingModel3d] = useState<boolean>(false);
+  const [model3dMessage, setModel3dMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [previewingModel3d, setPreviewingModel3d] = useState<ProductModel3DItem | null>(null);
+  const [togglingModelId, setTogglingModelId] = useState<string | null>(null);
+  const [deletingModelId, setDeletingModelId] = useState<string | null>(null);
+
+  // Состояние технических чертежей (Stage 7)
+  const [technicalDrawingsList, setTechnicalDrawingsList] = useState<ProductTechnicalDrawingItem[]>([]);
+  const [drawingTitle, setDrawingTitle] = useState<string>("");
+  const [drawingViewType, setDrawingViewType] = useState<string>("FRONT");
+  const [drawingDescription, setDrawingDescription] = useState<string>("");
+  const [drawingDisplayOrder, setDrawingDisplayOrder] = useState<number>(1);
+  const [drawingUploadType, setDrawingUploadType] = useState<"file" | "url">("file");
+  const [drawingFileBase64, setDrawingFileBase64] = useState<string>("");
+  const [drawingFileName, setDrawingFileName] = useState<string>("");
+  const [drawingContentType, setDrawingContentType] = useState<string>("");
+  const [drawingUrlInput, setDrawingUrlInput] = useState<string>("");
+  const [isUploadingDrawing, setIsUploadingDrawing] = useState<boolean>(false);
+  const [drawingMessage, setDrawingMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [deletingDrawingId, setDeletingDrawingId] = useState<string | null>(null);
+
   // Unique formats for bulk price setting (Stage 5.25)
   const variants = product?.variants || [];
   const uniqueFormats = useMemo(() => {
@@ -267,6 +357,8 @@ export default function ProductFilesPage({
       );
       if (res.success && res.data) {
         setProduct(res.data);
+        if (res.data.models3d) setModels3dList(res.data.models3d);
+        if (res.data.technicalDrawings) setTechnicalDrawingsList(res.data.technicalDrawings);
       }
     } catch (err: any) {
       setError(err?.message || "Не удалось загрузить данные выкройки");
@@ -474,6 +566,212 @@ export default function ProductFilesPage({
       await fetchDetails();
     } catch (err: any) {
       alert(`Ошибка назначения обложки: ${err?.message || "Действие отклонено"}`);
+    }
+  };
+
+  // ==========================================
+  // HANDLERS: 3D-МОДЕЛИ (STAGE 7)
+  // ==========================================
+  const handleModel3dFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.name.toLowerCase().endsWith(".glb")) {
+      setModel3dMessage({ type: "error", text: "Разрешены только двоичные файлы 3D-моделей формата .glb" });
+      return;
+    }
+
+    if (file.size > 50 * 1024 * 1024) {
+      setModel3dMessage({ type: "error", text: "Размер 3D-модели не должен превышать 50 МБ" });
+      return;
+    }
+
+    setModel3dFileName(file.name);
+    setModel3dFileSize(file.size);
+    setModel3dMessage(null);
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setModel3dFileBase64(event.target?.result as string);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePosterFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setModel3dMessage({ type: "error", text: "Для постера разрешены только изображения JPG, PNG или WebP" });
+      return;
+    }
+
+    setModel3dPosterFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setModel3dPosterBase64(event.target?.result as string);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUploadModel3dSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!model3dFileBase64) {
+      setModel3dMessage({ type: "error", text: "Пожалуйста, выберите файл .glb" });
+      return;
+    }
+
+    setIsUploadingModel3d(true);
+    setModel3dMessage(null);
+
+    try {
+      const payload: any = {
+        productId,
+        variantId: model3dVariantId || undefined,
+        title: model3dTitle.trim() || "3D-модель изделия",
+        description: model3dDescription.trim() || undefined,
+        sampleSize: model3dSampleSize.trim() || undefined,
+        colorName: model3dColorName.trim() || undefined,
+        isPublished: model3dIsPublished,
+        fileBase64: model3dFileBase64,
+        fileName: model3dFileName,
+      };
+
+      if (model3dPosterBase64) {
+        payload.posterBase64 = model3dPosterBase64;
+        payload.posterFileName = model3dPosterFileName;
+      }
+
+      const res = await api.post<{ success: boolean; message: string; data: ProductModel3DItem }>(
+        "/api/v1/admin/storage/upload-model-3d",
+        payload
+      );
+
+      if (res.success) {
+        setModel3dMessage({ type: "success", text: res.message || "3D-модель успешно проверена и загружена!" });
+        setModel3dFileBase64("");
+        setModel3dFileName("");
+        setModel3dFileSize(0);
+        setModel3dPosterBase64("");
+        setModel3dPosterFileName("");
+        await fetchDetails();
+      }
+    } catch (err: any) {
+      setModel3dMessage({ type: "error", text: err?.message || "Ошибка загрузки 3D-модели" });
+    } finally {
+      setIsUploadingModel3d(false);
+    }
+  };
+
+  const handleTogglePublishModel3d = async (model: ProductModel3DItem) => {
+    setTogglingModelId(model.id);
+    try {
+      await api.patch(`/api/v1/admin/storage/models-3d/${model.id}`, {
+        isPublished: !model.isPublished,
+      });
+      await fetchDetails();
+    } catch (err: any) {
+      alert(`Ошибка: ${err?.message || "Не удалось изменить статус публикации 3D-модели"}`);
+    } finally {
+      setTogglingModelId(null);
+    }
+  };
+
+  const handleDeleteModel3d = async (modelId: string) => {
+    if (!window.confirm("Удалить эту 3D-модель из хранилища и каталога?")) return;
+    setDeletingModelId(modelId);
+    try {
+      await api.delete(`/api/v1/admin/storage/models-3d/${modelId}`);
+      await fetchDetails();
+    } catch (err: any) {
+      alert(`Ошибка удаления: ${err?.message || "Не удалось удалить 3D-модель"}`);
+    } finally {
+      setDeletingModelId(null);
+    }
+  };
+
+  // ==========================================
+  // HANDLERS: ТЕХНИЧЕСКИЕ ЧЕРТЕЖИ (STAGE 7)
+  // ==========================================
+  const handleDrawingFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(file.type)) {
+      setDrawingMessage({ type: "error", text: "Разрешены форматы PNG, JPG, WebP или PDF" });
+      return;
+    }
+
+    setDrawingFileName(file.name);
+    setDrawingContentType(file.type);
+    setDrawingMessage(null);
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setDrawingFileBase64(event.target?.result as string);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUploadDrawingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsUploadingDrawing(true);
+    setDrawingMessage(null);
+
+    try {
+      const payload: any = {
+        productId,
+        title: drawingTitle.trim() || "Технический чертеж (CAD)",
+        viewType: drawingViewType,
+        description: drawingDescription.trim() || undefined,
+        displayOrder: Number(drawingDisplayOrder) || 0,
+      };
+
+      if (drawingUploadType === "file") {
+        if (!drawingFileBase64) {
+          throw new Error("Пожалуйста, выберите файл чертежа");
+        }
+        payload.fileBase64 = drawingFileBase64;
+        payload.fileName = drawingFileName;
+        payload.contentType = drawingContentType;
+      } else {
+        if (!drawingUrlInput.trim()) {
+          throw new Error("Пожалуйста, введите URL чертежа");
+        }
+        payload.url = drawingUrlInput.trim();
+      }
+
+      const res = await api.post<{ success: boolean; message: string; data: ProductTechnicalDrawingItem }>(
+        "/api/v1/admin/storage/upload-technical-drawing",
+        payload
+      );
+
+      if (res.success) {
+        setDrawingMessage({ type: "success", text: res.message || "Чертеж успешно сохранен!" });
+        setDrawingFileBase64("");
+        setDrawingFileName("");
+        setDrawingUrlInput("");
+        setDrawingTitle("");
+        setDrawingDescription("");
+        await fetchDetails();
+      }
+    } catch (err: any) {
+      setDrawingMessage({ type: "error", text: err?.message || "Ошибка загрузки чертежа" });
+    } finally {
+      setIsUploadingDrawing(false);
+    }
+  };
+
+  const handleDeleteDrawing = async (drawingId: string) => {
+    if (!window.confirm("Удалить этот технический чертеж?")) return;
+    setDeletingDrawingId(drawingId);
+    try {
+      await api.delete(`/api/v1/admin/storage/technical-drawings/${drawingId}`);
+      await fetchDetails();
+    } catch (err: any) {
+      alert(`Ошибка удаления: ${err?.message || "Не удалось удалить чертеж"}`);
+    } finally {
+      setDeletingDrawingId(null);
     }
   };
 
@@ -1053,6 +1351,28 @@ export default function ProductFilesPage({
           >
             <BookOpen className="w-4 h-4 text-brand-700" />
             <span>Инструкции ({product.instructions?.length || 0})</span>
+          </button>
+          <button
+            onClick={() => setActiveTab("drawings")}
+            className={`min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 ${
+              activeTab === "drawings"
+                ? "bg-white text-brand-950 shadow-sm"
+                : "text-atelier-muted hover:text-brand-950"
+            }`}
+          >
+            <Compass className="w-4 h-4 text-brand-700" />
+            <span>Чертежи ({technicalDrawingsList.length})</span>
+          </button>
+          <button
+            onClick={() => setActiveTab("3d")}
+            className={`min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 ${
+              activeTab === "3d"
+                ? "bg-white text-brand-950 shadow-sm"
+                : "text-atelier-muted hover:text-brand-950"
+            }`}
+          >
+            <Box className="w-4 h-4 text-[#B77D78]" />
+            <span>3D-модели ({models3dList.length})</span>
           </button>
         </div>
       </div>
@@ -2223,6 +2543,553 @@ export default function ProductFilesPage({
         </div>
       )}
 
+      {/* ВКЛАДКА 4: ТЕХНИЧЕСКИЕ ЧЕРТЕЖИ (STAGE 7) */}
+      {activeTab === "drawings" && (
+        <div className="space-y-6">
+          {/* Галерея существующих чертежей */}
+          <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-brand-950 flex items-center gap-2">
+                  <Compass className="w-5 h-5 text-brand-700" />
+                  <span>Технические CAD-чертежи изделия</span>
+                </h2>
+                <p className="text-xs text-atelier-muted">
+                  Конструктивные чертежи в разных проекциях (вид спереди, сзади, детали) для интерактивного Lightbox на витрине
+                </p>
+              </div>
+              <span className="text-xs text-atelier-muted">
+                Всего чертежей: {technicalDrawingsList.length}
+              </span>
+            </div>
+
+            {technicalDrawingsList.length === 0 ? (
+              <div className="py-12 text-center text-atelier-muted border border-dashed border-atelier-border rounded-sm">
+                <Compass className="w-10 h-10 mx-auto text-atelier-muted mb-2 stroke-1" />
+                <p className="text-sm font-medium">Нет загруженных технических чертежей</p>
+                <p className="text-xs mt-1">Добавьте проекции (перед, спинка, узлы) через форму ниже</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {technicalDrawingsList.map((drw) => {
+                  const viewLabels: Record<string, { label: string; badge: string }> = {
+                    FRONT: { label: "Вид спереди", badge: "bg-blue-50 text-blue-800 border-blue-200" },
+                    BACK: { label: "Вид сзади", badge: "bg-purple-50 text-purple-800 border-purple-200" },
+                    SIDE: { label: "Вид сбоку", badge: "bg-slate-50 text-slate-800 border-slate-200" },
+                    DETAIL: { label: "Узлы и детали", badge: "bg-amber-50 text-amber-800 border-amber-200" },
+                    CONSTRUCTION: { label: "Схема сборки", badge: "bg-emerald-50 text-emerald-800 border-emerald-200" },
+                  };
+                  const meta = viewLabels[drw.viewType] || { label: drw.viewType, badge: "bg-neutral-50 text-neutral-800 border-neutral-200" };
+
+                  return (
+                    <div
+                      key={drw.id}
+                      className="group relative bg-atelier-surface border border-atelier-border rounded-lg overflow-hidden flex flex-col justify-between hover:border-brand-500 transition-all shadow-xs"
+                    >
+                      <div className="aspect-video w-full overflow-hidden bg-white relative flex items-center justify-center p-2 border-b border-atelier-border">
+                        <img
+                          src={drw.imageUrl}
+                          alt={drw.title}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                        <div className={`absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border shadow-xs ${meta.badge}`}>
+                          {meta.label}
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 space-y-1.5 bg-white flex-1 flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="font-semibold text-xs text-brand-950 truncate" title={drw.title}>
+                              {drw.title}
+                            </h3>
+                            <span className="text-[10px] font-mono text-neutral-400">
+                              #{drw.displayOrder}
+                            </span>
+                          </div>
+                          {drw.description && (
+                            <p className="text-[11px] text-neutral-500 line-clamp-2 mt-1">
+                              {drw.description}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="pt-2 border-t border-neutral-100 flex items-center justify-between">
+                          <a
+                            href={drw.imageUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] text-brand-700 hover:text-brand-950 flex items-center gap-1 font-medium"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Открыть</span>
+                          </a>
+                          <button
+                            type="button"
+                            disabled={deletingDrawingId === drw.id}
+                            onClick={() => handleDeleteDrawing(drw.id)}
+                            className="text-[11px] text-red-600 hover:text-red-800 p-1 rounded hover:bg-red-50 transition-colors"
+                            title="Удалить чертеж"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Форма добавления нового чертежа */}
+          <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-4">
+            <h3 className="font-serif text-base font-bold text-brand-950 flex items-center gap-2">
+              <Upload className="w-4 h-4 text-brand-700" />
+              <span>Добавить технический чертеж</span>
+            </h3>
+
+            {drawingMessage && (
+              <div
+                className={`p-3 rounded text-xs flex items-center space-x-2 ${
+                  drawingMessage.type === "success"
+                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                    : "bg-red-50 text-red-800 border border-red-200"
+                }`}
+              >
+                {drawingMessage.type === "success" ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                )}
+                <span>{drawingMessage.text}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleUploadDrawingSubmit} className="space-y-4 max-w-2xl">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                    Проекция / Тип чертежа *
+                  </label>
+                  <select
+                    value={drawingViewType}
+                    onChange={(e) => setDrawingViewType(e.target.value)}
+                    className="w-full text-xs p-2.5 border border-atelier-border rounded bg-white text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                  >
+                    <option value="FRONT">Вид спереди (FRONT)</option>
+                    <option value="BACK">Вид сзади (BACK)</option>
+                    <option value="SIDE">Вид сбоку (SIDE)</option>
+                    <option value="DETAIL">Узлы и конструктивные детали (DETAIL)</option>
+                    <option value="CONSTRUCTION">Схема сборки / раскладки (CONSTRUCTION)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                    Порядок отображения
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={drawingDisplayOrder}
+                    onChange={(e) => setDrawingDisplayOrder(parseInt(e.target.value) || 0)}
+                    className="w-full text-xs p-2.5 border border-atelier-border rounded text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                  Название чертежа *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Например: Вид спереди — рельефы и лацканы"
+                  value={drawingTitle}
+                  onChange={(e) => setDrawingTitle(e.target.value)}
+                  className="w-full text-xs p-2.5 border border-atelier-border rounded text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                  Описание конструктивных особенностей
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Пояснение модельных линий, припусков, особенностей обработки..."
+                  value={drawingDescription}
+                  onChange={(e) => setDrawingDescription(e.target.value)}
+                  className="w-full text-xs p-2.5 border border-atelier-border rounded text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                />
+              </div>
+
+              {/* Способ загрузки */}
+              <div className="space-y-2">
+                <div className="flex items-center space-x-4 text-xs">
+                  <label className="flex items-center space-x-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="drawingUploadType"
+                      checked={drawingUploadType === "file"}
+                      onChange={() => setDrawingUploadType("file")}
+                    />
+                    <span>Загрузить файл с компьютера</span>
+                  </label>
+                  <label className="flex items-center space-x-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="drawingUploadType"
+                      checked={drawingUploadType === "url"}
+                      onChange={() => setDrawingUploadType("url")}
+                    />
+                    <span>Указать URL</span>
+                  </label>
+                </div>
+
+                {drawingUploadType === "file" ? (
+                  <div className="border border-dashed border-atelier-border p-4 rounded text-center">
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,application/pdf"
+                      onChange={handleDrawingFileChange}
+                      className="text-xs text-atelier-muted file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-brand-50 file:text-brand-950 hover:file:bg-brand-100"
+                    />
+                    <p className="text-[11px] text-atelier-muted mt-1">
+                      Форматы: PNG, JPG, WebP или PDF (до 15 МБ)
+                    </p>
+                  </div>
+                ) : (
+                  <input
+                    type="url"
+                    placeholder="https://... или /images/products/..."
+                    value={drawingUrlInput}
+                    onChange={(e) => setDrawingUrlInput(e.target.value)}
+                    className="w-full text-xs p-2.5 border border-atelier-border rounded text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                  />
+                )}
+              </div>
+
+              <Button
+                type="submit"
+                disabled={isUploadingDrawing || (drawingUploadType === "file" && !drawingFileBase64) || (drawingUploadType === "url" && !drawingUrlInput.trim())}
+                isLoading={isUploadingDrawing}
+                size="sm"
+                className="w-full sm:w-auto"
+              >
+                Сохранить чертеж
+              </Button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ВКЛАДКА 5: 3D-МОДЕЛИ (STAGE 7) */}
+      {activeTab === "3d" && (
+        <div className="space-y-6">
+          {/* Список существующих 3D-моделей */}
+          <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-brand-950 flex items-center gap-2">
+                  <Box className="w-5 h-5 text-[#B77D78]" />
+                  <span>3D-модели изделия (GLB / glTF 2.0)</span>
+                </h2>
+                <p className="text-xs text-atelier-muted">
+                  Бинарные 3D-модели одежды из CLO3D/Style3D. Хранятся в отдельном S3-бакете и отображаются во вьюере на странице изделия.
+                </p>
+              </div>
+              <span className="text-xs text-atelier-muted">
+                Всего моделей: {models3dList.length}
+              </span>
+            </div>
+
+            {models3dList.length === 0 ? (
+              <div className="py-12 text-center text-atelier-muted border border-dashed border-atelier-border rounded-sm">
+                <Box className="w-10 h-10 mx-auto text-neutral-400 mb-2 stroke-1" />
+                <p className="text-sm font-medium">Нет загруженных 3D-моделей</p>
+                <p className="text-xs mt-1">Загрузите файл формата .glb (до 50 МБ) через форму ниже</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {models3dList.map((model) => (
+                  <div
+                    key={model.id}
+                    className="border border-atelier-border rounded-xl p-4 bg-white flex flex-col justify-between hover:border-[#B77D78] transition-all shadow-xs"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <span className="w-8 h-8 rounded-lg bg-[#B77D78]/10 text-[#B77D78] flex items-center justify-center font-bold text-xs shrink-0">
+                            3D
+                          </span>
+                          <div>
+                            <h3 className="font-semibold text-sm text-neutral-900 leading-snug">
+                              {model.title}
+                            </h3>
+                            <div className="flex items-center gap-2 text-[11px] text-neutral-500 mt-0.5">
+                              <span>v{model.version}</span>
+                              <span>•</span>
+                              <span>{model.format}</span>
+                              <span>•</span>
+                              <span>{(model.fileSizeBytes / (1024 * 1024)).toFixed(2)} МБ</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border ${
+                            model.isPublished
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                              : "bg-neutral-100 text-neutral-600 border-neutral-200"
+                          }`}
+                        >
+                          {model.isPublished ? "Опубликовано" : "Черновик"}
+                        </span>
+                      </div>
+
+                      {/* Meta pills */}
+                      <div className="flex flex-wrap gap-1.5 text-[11px]">
+                        {model.sampleSize && (
+                          <span className="px-2 py-0.5 bg-neutral-100 text-neutral-700 rounded-md">
+                            Размер образца: <strong>{model.sampleSize}</strong>
+                          </span>
+                        )}
+                        {model.colorName && (
+                          <span className="px-2 py-0.5 bg-neutral-100 text-neutral-700 rounded-md">
+                            Цвет: <strong>{model.colorName}</strong>
+                          </span>
+                        )}
+                        {model.variant ? (
+                          <span className="px-2 py-0.5 bg-blue-50 text-blue-700 rounded-md">
+                            Привязка: {typeof model.variant.size === "object" ? (model.variant.size as any)?.code : model.variant.size} / {typeof model.variant.height === "object" ? (model.variant.height as any)?.code : model.variant.height} см
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 bg-neutral-50 text-neutral-500 rounded-md">
+                            Общая модель изделия
+                          </span>
+                        )}
+                      </div>
+
+                      {model.description && (
+                        <p className="text-xs text-neutral-600 line-clamp-2">
+                          {model.description}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Action Bar */}
+                    <div className="pt-3 border-t border-neutral-100 flex items-center justify-between gap-2 mt-3">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setPreviewingModel3d(model)}
+                        className="text-xs flex items-center gap-1.5"
+                      >
+                        <Play className="w-3.5 h-3.5 text-[#B77D78]" />
+                        <span>3D-просмотр</span>
+                      </Button>
+
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={togglingModelId === model.id}
+                          onClick={() => handleTogglePublishModel3d(model)}
+                          className="text-xs text-neutral-600 hover:text-neutral-900"
+                        >
+                          {togglingModelId === model.id
+                            ? "..."
+                            : model.isPublished
+                            ? "Скрыть"
+                            : "Опубликовать"}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={deletingModelId === model.id}
+                          onClick={() => handleDeleteModel3d(model.id)}
+                          className="text-xs text-red-600 hover:text-red-800 hover:bg-red-50 p-2"
+                          title="Удалить 3D-модель"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Форма загрузки новой 3D-модели */}
+          <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-4">
+            <h3 className="font-serif text-base font-bold text-brand-950 flex items-center gap-2">
+              <Upload className="w-4 h-4 text-[#B77D78]" />
+              <span>Загрузить новую 3D-модель (GLB)</span>
+            </h3>
+
+            {model3dMessage && (
+              <div
+                className={`p-3 rounded text-xs flex items-center space-x-2 ${
+                  model3dMessage.type === "success"
+                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                    : "bg-red-50 text-red-800 border border-red-200"
+                }`}
+              >
+                {model3dMessage.type === "success" ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                )}
+                <span>{model3dMessage.text}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleUploadModel3dSubmit} className="space-y-4 max-w-2xl">
+              {/* File input for GLB */}
+              <div>
+                <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                  Файл 3D-модели (.glb, Khronos glTF 2.0, до 50 МБ) *
+                </label>
+                <div className="border border-dashed border-atelier-border p-4 rounded-lg bg-atelier-surface/50 text-center">
+                  <input
+                    type="file"
+                    accept=".glb,model/gltf-binary"
+                    onChange={handleModel3dFileChange}
+                    className="text-xs text-atelier-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#B77D78]/10 file:text-[#B77D78] hover:file:bg-[#B77D78]/20"
+                  />
+                  {model3dFileName && (
+                    <div className="mt-2 text-xs text-neutral-800 font-mono flex items-center justify-center gap-2">
+                      <span className="font-semibold">{model3dFileName}</span>
+                      <span>({(model3dFileSize / (1024 * 1024)).toFixed(2)} МБ)</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Poster image file */}
+              <div>
+                <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                  Постер / Заглушка до загрузки 3D (PNG, JPG, WebP)
+                </label>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handlePosterFileChange}
+                  className="text-xs text-atelier-muted file:mr-3 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:bg-neutral-100 hover:file:bg-neutral-200"
+                />
+              </div>
+
+              {/* Title, sample size, color */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                    Название модели *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Например: Пальто Чолпон — Базовая 3D-посадка"
+                    value={model3dTitle}
+                    onChange={(e) => setModel3dTitle(e.target.value)}
+                    className="w-full text-xs p-2.5 border border-atelier-border rounded text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                    Размер образца *
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Например: 44 / 170"
+                    value={model3dSampleSize}
+                    onChange={(e) => setModel3dSampleSize(e.target.value)}
+                    className="w-full text-xs p-2.5 border border-atelier-border rounded text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                    Цвет / Материал симуляции
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Например: Терракотовый кашемир"
+                    value={model3dColorName}
+                    onChange={(e) => setModel3dColorName(e.target.value)}
+                    className="w-full text-xs p-2.5 border border-atelier-border rounded text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                    Привязка к варианту изделия
+                  </label>
+                  <select
+                    value={model3dVariantId}
+                    onChange={(e) => setModel3dVariantId(e.target.value)}
+                    className="w-full text-xs p-2.5 border border-atelier-border rounded bg-white text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                  >
+                    <option value="">Общая 3D-модель для всего изделия</option>
+                    {product.variants.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.sku} (Размер {v.size?.code}, Рост {v.height?.code}, Формат {v.format?.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-atelier-charcoal mb-1">
+                  Заметки конструктора / Описание
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Особенности кроя, посадки и динамики изделия в CLO3D..."
+                  value={model3dDescription}
+                  onChange={(e) => setModel3dDescription(e.target.value)}
+                  className="w-full text-xs p-2.5 border border-atelier-border rounded text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id="publishCheckbox"
+                  checked={model3dIsPublished}
+                  onChange={(e) => setModel3dIsPublished(e.target.checked)}
+                  className="rounded border-atelier-border text-[#B77D78] focus:ring-[#B77D78]"
+                />
+                <label htmlFor="publishCheckbox" className="text-xs text-neutral-800 cursor-pointer">
+                  Опубликовать на витрине сразу после проверки и загрузки
+                </label>
+              </div>
+
+              <Button
+                type="submit"
+                disabled={isUploadingModel3d || !model3dFileBase64}
+                isLoading={isUploadingModel3d}
+                size="sm"
+                className="w-full sm:w-auto"
+              >
+                Проверить и сохранить 3D-модель
+              </Button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* МОДАЛЬНОЕ ОКНО ЗАГРУЗКИ / ЗАМЕНЫ PDF */}
       {selectedVariant && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -2713,6 +3580,50 @@ export default function ProductFilesPage({
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* МОДАЛЬНОЕ ОКНО ПРЕДПРОСМОТРА 3D-МОДЕЛИ (STAGE 7) */}
+      {previewingModel3d && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-atelier-border max-w-3xl w-full p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-atelier-border pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-7 h-7 rounded-lg bg-[#B77D78]/10 text-[#B77D78] font-bold text-xs flex items-center justify-center">
+                  3D
+                </span>
+                <div>
+                  <h3 className="font-serif text-base font-bold text-brand-950">
+                    {previewingModel3d.title}
+                  </h3>
+                  <p className="text-xs text-atelier-muted">
+                    Размер образца: {previewingModel3d.sampleSize || "44"} • v{previewingModel3d.version}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewingModel3d(null)}
+                className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="rounded-xl overflow-hidden">
+              <GarmentModelViewer models={[previewingModel3d as any]} />
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPreviewingModel3d(null)}
+              >
+                Закрыть предпросмотр
+              </Button>
+            </div>
           </div>
         </div>
       )}

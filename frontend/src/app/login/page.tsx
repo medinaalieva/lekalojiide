@@ -40,8 +40,14 @@ function LoginForm() {
     setIsLoading(true);
 
     try {
-      await login(email, password);
-      router.push(targetRedirect);
+      const loggedUser = await login(email, password);
+      if (redirectParam) {
+        router.push(targetRedirect);
+      } else if (loggedUser?.role === "ADMIN") {
+        router.push("/admin");
+      } else {
+        router.push("/cabinet");
+      }
     } catch (err: any) {
       setError(
         err.message || "Неверный логин или пароль. Пожалуйста, проверьте данные."
@@ -52,21 +58,21 @@ function LoginForm() {
   };
 
   return (
-    <div className="max-w-md w-full bg-white p-8 border border-atelier-border rounded-sm shadow-sm space-y-6">
+    <div className="max-w-md w-full bg-white p-7 sm:p-8 border border-[#EFECE6] rounded-xs shadow-2xs space-y-5">
       <div className="text-center">
-        <span className="text-[10px] uppercase tracking-[0.25em] text-brand-700 font-semibold">
+        <span className="text-xs text-[#8C7E75] font-medium">
           Личный кабинет
         </span>
-        <h1 className="font-serif text-3xl font-bold text-brand-950 mt-1">
+        <h1 className="font-serif text-2xl font-normal text-brand-chocolate mt-1">
           Вход в аккаунт
         </h1>
-        <p className="text-xs text-atelier-muted mt-2">
+        <p className="text-xs text-[#8C7E75] mt-1.5">
           Войдите для доступа к купленным выкройкам и оформлению заказов
         </p>
       </div>
 
       {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-sm flex items-start space-x-2 text-xs text-red-800">
+        <div className="p-3 bg-red-50 border border-red-200 rounded-xs flex items-start space-x-2 text-xs text-red-800">
           <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
           <span>{error}</span>
         </div>
@@ -74,43 +80,43 @@ function LoginForm() {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-atelier-charcoal mb-1">
+          <label className="block text-xs font-medium text-brand-chocolate mb-1">
             Email *
           </label>
           <div className="relative">
-            <Mail className="w-4 h-4 text-atelier-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <Mail className="w-4 h-4 text-[#8C7E75] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@example.com"
-              className="w-full pl-9 pr-3 py-2 text-sm border border-atelier-border rounded-sm focus:outline-none focus:border-brand-500"
+              className="w-full pl-9 pr-3 py-2 text-sm border border-[#E0DBD1] rounded-xs focus:outline-none focus:border-brand-chocolate"
             />
           </div>
         </div>
 
         <div>
           <div className="flex items-center justify-between mb-1">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-atelier-charcoal">
+            <label className="block text-xs font-medium text-brand-chocolate">
               Пароль *
             </label>
             <Link
               href="/forgot-password"
-              className="text-xs text-brand-700 hover:text-brand-900 hover:underline"
+              className="text-xs text-brand-rose hover:text-brand-chocolate hover:underline"
             >
               Забыли пароль?
             </Link>
           </div>
           <div className="relative">
-            <Lock className="w-4 h-4 text-atelier-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <Lock className="w-4 h-4 text-[#8C7E75] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Минимум 8 символов"
-              className="w-full pl-9 pr-3 py-2 text-sm border border-atelier-border rounded-sm focus:outline-none focus:border-brand-500"
+              className="w-full pl-9 pr-3 py-2 text-sm border border-[#E0DBD1] rounded-xs focus:outline-none focus:border-brand-chocolate"
             />
           </div>
         </div>
@@ -126,7 +132,7 @@ function LoginForm() {
         </Button>
       </form>
 
-      <div className="pt-4 border-t border-atelier-border text-center text-xs text-atelier-muted">
+      <div className="pt-4 border-t border-[#EFECE6] text-center text-xs text-[#8C7E75]">
         Нет аккаунта?{" "}
         <Link
           href={
@@ -134,7 +140,7 @@ function LoginForm() {
               ? `/register?redirect=${encodeURIComponent(redirectParam)}`
               : "/register"
           }
-          className="text-brand-800 hover:text-brand-950 font-semibold underline"
+          className="text-brand-chocolate hover:text-brand-rose font-medium underline"
         >
           Зарегистрироваться
         </Link>
@@ -145,7 +151,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <div className="bg-atelier-surface min-h-[80vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
+    <div className="bg-white min-h-[80vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
       <Suspense
         fallback={
           <div className="max-w-md w-full bg-white p-8 border border-atelier-border rounded-sm shadow-sm text-center py-12 text-xs text-atelier-muted">

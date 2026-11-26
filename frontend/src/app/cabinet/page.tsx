@@ -18,6 +18,7 @@ import {
   AlertCircle,
   ExternalLink,
   LogOut,
+  ShieldCheck,
 } from "lucide-react";
 
 export default function CabinetPage() {
@@ -92,6 +93,22 @@ export default function CabinetPage() {
   return (
     <div className="bg-atelier-surface min-h-screen py-10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        {user.role === "ADMIN" && (
+          <div className="mb-6 p-4 bg-brand-chocolate text-white rounded-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
+            <div className="flex items-center space-x-3 text-xs">
+              <ShieldCheck className="w-5 h-5 text-brand-rose shrink-0" />
+              <span>
+                Вы авторизованы как <strong>Администратор ({user.email})</strong>. Вам доступна панель управления интернет-магазином.
+              </span>
+            </div>
+            <Link href="/admin">
+              <Button size="sm" className="text-xs bg-brand-rose hover:bg-brand-rose/90 text-white whitespace-nowrap">
+                Панель управления &rarr;
+              </Button>
+            </Link>
+          </div>
+        )}
+
         {/* Profile Header */}
         <div className="bg-white p-6 sm:p-8 border border-atelier-border rounded-sm shadow-sm mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center space-x-4">

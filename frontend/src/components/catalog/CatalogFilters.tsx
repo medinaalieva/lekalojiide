@@ -44,15 +44,15 @@ const isLegacySeedCode = (code: string): boolean => /^C[0-9A-Z]+-\d+$/i.test(cod
 const DIFFICULTY_MAP: Record<string, { label: string; activeClass: string }> = {
   BEGINNER: {
     label: "Для начинающих",
-    activeClass: "bg-emerald-900 text-white border-emerald-900",
+    activeClass: "bg-brand-chocolate text-white border-brand-chocolate",
   },
   INTERMEDIATE: {
     label: "Средняя сложность",
-    activeClass: "bg-amber-900 text-white border-amber-900",
+    activeClass: "bg-brand-chocolate text-white border-brand-chocolate",
   },
   ADVANCED: {
     label: "Продвинутый",
-    activeClass: "bg-rose-900 text-white border-rose-900",
+    activeClass: "bg-brand-chocolate text-white border-brand-chocolate",
   },
 };
 
@@ -143,54 +143,54 @@ export function CatalogFilters({
     <div className="space-y-6">
       {/* Quick Special Badges */}
       <div>
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-atelier-muted mb-2.5">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-taupe mb-2.5">
           Специальные подборки
         </h3>
         <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
             onClick={onToggleNewOnly}
-            className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium rounded-sm border transition-all ${
+            className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xs border transition-all ${
               isNewOnly
-                ? "bg-sky-700 text-white border-sky-700 shadow-xs"
-                : "bg-white text-atelier-charcoal border-atelier-border hover:border-sky-500"
+                ? "bg-brand-chocolate text-white border-brand-chocolate shadow-2xs font-semibold"
+                : "bg-white text-brand-chocolate border-brand-beige hover:border-brand-taupe"
             }`}
           >
-            <Sparkles className="w-3 h-3 text-sky-400" />
+            <Sparkles className="w-3 h-3 text-brand-beige" />
             <span>Новинки</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleBestsellerOnly}
-            className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium rounded-sm border transition-all ${
+            className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xs border transition-all ${
               isBestsellerOnly
-                ? "bg-amber-600 text-white border-amber-600 shadow-xs"
-                : "bg-white text-atelier-charcoal border-atelier-border hover:border-amber-500"
+                ? "bg-brand-rose text-white border-brand-rose shadow-2xs font-semibold"
+                : "bg-white text-brand-chocolate border-brand-beige hover:border-brand-taupe"
             }`}
           >
-            <Flame className="w-3 h-3 text-amber-300" />
+            <Flame className="w-3 h-3 text-white" />
             <span>Хиты продаж</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleDiscountOnly}
-            className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium rounded-sm border transition-all ${
+            className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xs border transition-all ${
               hasDiscountOnly
-                ? "bg-rose-600 text-white border-rose-600 shadow-xs"
-                : "bg-white text-atelier-charcoal border-atelier-border hover:border-rose-500"
+                ? "bg-brand-rose text-white border-brand-rose shadow-2xs font-semibold"
+                : "bg-white text-brand-chocolate border-brand-beige hover:border-brand-taupe"
             }`}
           >
-            <Tag className="w-3 h-3 text-rose-300" />
+            <Tag className="w-3 h-3 text-white" />
             <span>Со скидкой</span>
           </button>
         </div>
       </div>
 
       {/* Categories */}
-      <div className="pt-4 border-t border-atelier-border/60">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-atelier-muted mb-2.5">
+      <div className="pt-4 border-t border-brand-beige/60">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-taupe mb-2.5">
           Категории
         </h3>
         <ul className="space-y-1 text-sm">
@@ -198,14 +198,14 @@ export function CatalogFilters({
             <button
               type="button"
               onClick={() => onSelectCategorySlug("")}
-              className={`w-full text-left px-2.5 py-1.5 rounded-sm transition-colors text-xs flex items-center justify-between ${
+              className={`w-full text-left px-2.5 py-1.5 rounded-xs transition-colors text-xs flex items-center justify-between ${
                 !selectedCategorySlug
-                  ? "bg-brand-900 font-semibold text-white"
-                  : "text-atelier-charcoal hover:bg-atelier-subtle"
+                  ? "bg-brand-chocolate font-semibold text-white"
+                  : "text-brand-graphite hover:bg-brand-ivory/60"
               }`}
             >
               <span>Все категории</span>
-              {!selectedCategorySlug && <Check className="w-3.5 h-3.5" />}
+              {!selectedCategorySlug && <Check className="w-3.5 h-3.5 text-brand-beige" />}
             </button>
           </li>
           {categories.map((cat) => {
@@ -232,20 +232,20 @@ export function CatalogFilters({
                 <button
                   type="button"
                   onClick={() => onSelectCategorySlug(isParentSelected ? "" : cat.slug)}
-                  className={`w-full text-left px-2.5 py-1.5 rounded-sm transition-colors text-xs flex items-center justify-between ${
+                  className={`w-full text-left px-2.5 py-1.5 rounded-xs transition-colors text-xs flex items-center justify-between ${
                     isParentSelected
-                      ? "bg-brand-900 font-semibold text-white"
+                      ? "bg-brand-chocolate font-semibold text-white"
                       : hasSelectedChild
-                      ? "bg-brand-50 text-brand-900 font-semibold"
-                      : "text-atelier-charcoal hover:bg-atelier-subtle font-medium"
+                      ? "bg-brand-ivory text-brand-chocolate font-semibold"
+                      : "text-brand-graphite hover:bg-brand-ivory/60 font-medium"
                   }`}
                 >
                   <span className="truncate pr-2">{catLabel}</span>
-                  {isParentSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  {isParentSelected && <Check className="w-3.5 h-3.5 shrink-0 text-brand-beige" />}
                 </button>
 
                 {hasChildren && (
-                  <ul className="pl-3.5 border-l-2 border-brand-100/80 my-1 space-y-0.5">
+                  <ul className="pl-3.5 border-l-2 border-brand-beige my-1 space-y-0.5">
                     {cat.children!.map((child) => {
                       const childLabel = child.title || child.name || child.slug;
                       const isChildSelected =
@@ -261,14 +261,14 @@ export function CatalogFilters({
                             onClick={() =>
                               onSelectCategorySlug(isChildSelected ? "" : child.slug)
                             }
-                            className={`w-full text-left px-2 py-1 rounded-sm transition-colors text-[11px] flex items-center justify-between ${
+                            className={`w-full text-left px-2 py-1 rounded-xs transition-colors text-[11px] flex items-center justify-between ${
                               isChildSelected
-                                ? "bg-brand-900 font-semibold text-white"
-                                : "text-atelier-muted hover:text-brand-950 hover:bg-atelier-subtle"
+                                ? "bg-brand-chocolate font-semibold text-white"
+                                : "text-brand-taupe hover:text-brand-chocolate hover:bg-brand-ivory/60"
                             }`}
                           >
                             <span className="truncate pr-1">{childLabel}</span>
-                            {isChildSelected && <Check className="w-3 h-3 shrink-0" />}
+                            {isChildSelected && <Check className="w-3 h-3 shrink-0 text-brand-beige" />}
                           </button>
                         </li>
                       );
@@ -282,8 +282,8 @@ export function CatalogFilters({
       </div>
 
       {/* Sewing Difficulty Level */}
-      <div className="pt-4 border-t border-atelier-border/60">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-atelier-muted mb-2.5">
+      <div className="pt-4 border-t border-brand-beige/60">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-taupe mb-2.5">
           Уровень сложности
         </h3>
         <div className="space-y-1.5">
@@ -291,21 +291,21 @@ export function CatalogFilters({
             const isSelected = selectedDifficulties.includes(level);
             const conf = DIFFICULTY_MAP[level] || {
               label: level,
-              activeClass: "bg-brand-900 text-white border-brand-900",
+              activeClass: "bg-brand-chocolate text-white border-brand-chocolate",
             };
             return (
               <button
                 key={level}
                 type="button"
                 onClick={() => onToggleDifficulty(level)}
-                className={`w-full text-left px-2.5 py-1.5 text-xs rounded-sm border transition-all flex items-center justify-between ${
+                className={`w-full text-left px-2.5 py-1.5 text-xs rounded-xs border transition-all flex items-center justify-between ${
                   isSelected
-                    ? `${conf.activeClass} font-semibold shadow-xs`
-                    : "border-atelier-border bg-white text-atelier-charcoal hover:bg-atelier-subtle"
+                    ? `${conf.activeClass} font-semibold shadow-2xs`
+                    : "border-brand-beige bg-white text-brand-graphite hover:bg-brand-ivory/60"
                 }`}
               >
                 <span>{conf.label}</span>
-                {isSelected && <Check className="w-3.5 h-3.5" />}
+                {isSelected && <Check className="w-3.5 h-3.5 text-brand-beige" />}
               </button>
             );
           })}
@@ -313,13 +313,13 @@ export function CatalogFilters({
       </div>
 
       {/* Sizes (RU) */}
-      <div className="pt-4 border-t border-atelier-border/60">
+      <div className="pt-4 border-t border-brand-beige/60">
         <div className="flex items-center justify-between mb-2.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-atelier-muted">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-taupe">
             Размер (RU)
           </h3>
           {selectedSizes.length > 0 && (
-            <span className="text-[10px] text-brand-700 font-mono">
+            <span className="text-[10px] text-brand-rose font-mono font-bold">
               Выбрано: {selectedSizes.length}
             </span>
           )}
@@ -332,10 +332,10 @@ export function CatalogFilters({
                 key={code}
                 type="button"
                 onClick={() => onToggleSize(code)}
-                className={`h-8 px-1 text-xs font-medium border rounded-sm transition-all truncate text-center ${
+                className={`h-8 px-1 text-xs font-medium border rounded-xs transition-all truncate text-center ${
                   isSelected
-                    ? "bg-brand-900 text-white border-brand-900 font-bold shadow-xs"
-                    : "border-atelier-border bg-white text-atelier-charcoal hover:border-brand-500"
+                    ? "bg-brand-chocolate text-white border-brand-chocolate font-bold shadow-2xs"
+                    : "border-brand-beige bg-white text-brand-graphite hover:border-brand-taupe"
                 }`}
                 title={label}
               >
@@ -347,13 +347,13 @@ export function CatalogFilters({
       </div>
 
       {/* Heights */}
-      <div className="pt-4 border-t border-atelier-border/60">
+      <div className="pt-4 border-t border-brand-beige/60">
         <div className="flex items-center justify-between mb-2.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-atelier-muted">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-taupe">
             Ростовая группа
           </h3>
           {selectedHeights.length > 0 && (
-            <span className="text-[10px] text-brand-700 font-mono">
+            <span className="text-[10px] text-brand-rose font-mono font-bold">
               {selectedHeights.length}
             </span>
           )}
@@ -367,14 +367,14 @@ export function CatalogFilters({
                 key={code}
                 type="button"
                 onClick={() => onToggleHeight(code)}
-                className={`w-full text-left px-2.5 py-1.5 text-xs rounded-sm border transition-all flex items-center justify-between ${
+                className={`w-full text-left px-2.5 py-1.5 text-xs rounded-xs border transition-all flex items-center justify-between ${
                   isSelected
-                    ? "bg-brand-900 text-white border-brand-900 font-semibold shadow-xs"
-                    : "border-atelier-border bg-white text-atelier-charcoal hover:bg-atelier-subtle"
+                    ? "bg-brand-chocolate text-white border-brand-chocolate font-semibold shadow-2xs"
+                    : "border-brand-beige bg-white text-brand-graphite hover:bg-brand-ivory/60"
                 }`}
               >
                 <span>{displayLabel}</span>
-                {isSelected && <Check className="w-3.5 h-3.5" />}
+                {isSelected && <Check className="w-3.5 h-3.5 text-brand-beige" />}
               </button>
             );
           })}
@@ -382,13 +382,13 @@ export function CatalogFilters({
       </div>
 
       {/* Formats */}
-      <div className="pt-4 border-t border-atelier-border/60">
+      <div className="pt-4 border-t border-brand-beige/60">
         <div className="flex items-center justify-between mb-2.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-atelier-muted">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-brand-taupe">
             Формат печати
           </h3>
           {selectedFormats.length > 0 && (
-            <span className="text-[10px] text-brand-700 font-mono">
+            <span className="text-[10px] text-brand-rose font-mono font-bold">
               {selectedFormats.length}
             </span>
           )}
@@ -401,14 +401,14 @@ export function CatalogFilters({
                 key={code}
                 type="button"
                 onClick={() => onToggleFormat(code)}
-                className={`w-full text-left px-2.5 py-1.5 text-xs rounded-sm border transition-all flex items-center justify-between ${
+                className={`w-full text-left px-2.5 py-1.5 text-xs rounded-xs border transition-all flex items-center justify-between ${
                   isSelected
-                    ? "bg-brand-900 text-white border-brand-900 font-semibold shadow-xs"
-                    : "border-atelier-border bg-white text-atelier-charcoal hover:bg-atelier-subtle"
+                    ? "bg-brand-chocolate text-white border-brand-chocolate font-semibold shadow-2xs"
+                    : "border-brand-beige bg-white text-brand-graphite hover:bg-brand-ivory/60"
                 }`}
               >
                 <span>{label}</span>
-                {isSelected && <Check className="w-3.5 h-3.5" />}
+                {isSelected && <Check className="w-3.5 h-3.5 text-brand-beige" />}
               </button>
             );
           })}
@@ -420,15 +420,15 @@ export function CatalogFilters({
   return (
     <>
       {/* DESKTOP SIDEBAR (hidden on mobile < lg) */}
-      <aside className="hidden lg:block w-full bg-white p-5 border border-atelier-border rounded-sm sticky top-28 shadow-xs">
-        <div className="flex items-center justify-between border-b border-atelier-border pb-3.5 mb-5">
+      <aside className="hidden lg:block w-full bg-white p-5 border border-brand-beige rounded-xs sticky top-28 shadow-2xs">
+        <div className="flex items-center justify-between border-b border-brand-beige/60 pb-3.5 mb-5">
           <div className="flex items-center space-x-2">
-            <Filter className="w-4 h-4 text-atelier-charcoal" />
-            <h2 className="text-xs font-bold tracking-widest uppercase text-atelier-charcoal">
+            <Filter className="w-4 h-4 text-brand-chocolate stroke-[1.6]" />
+            <h2 className="text-xs font-bold tracking-widest uppercase text-brand-chocolate">
               Фильтры
             </h2>
             {activeCount > 0 && (
-              <span className="px-1.5 py-0.2 text-[10px] font-mono font-bold bg-brand-100 text-brand-900 rounded-sm">
+              <span className="px-1.5 py-0.2 text-[10px] font-mono font-bold bg-brand-rose text-white rounded-xs">
                 {activeCount}
               </span>
             )}
@@ -437,7 +437,7 @@ export function CatalogFilters({
             <button
               type="button"
               onClick={onReset}
-              className="text-xs text-brand-700 hover:text-brand-950 flex items-center space-x-1 font-medium transition-colors"
+              className="text-xs text-brand-rose hover:text-brand-chocolate flex items-center space-x-1 font-medium transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Сбросить</span>
@@ -461,14 +461,14 @@ export function CatalogFilters({
           {/* Drawer Panel */}
           <div className="fixed inset-y-0 right-0 max-w-full w-full sm:max-w-md bg-white shadow-2xl flex flex-col z-50 transform transition-transform animate-in slide-in-from-right duration-300">
             {/* Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-atelier-border bg-atelier-surface shrink-0">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-brand-beige bg-brand-ivory/50 shrink-0">
               <div className="flex items-center space-x-2">
-                <Filter className="w-4 h-4 text-atelier-charcoal" />
-                <h2 className="text-sm font-serif font-bold text-brand-950">
+                <Filter className="w-4 h-4 text-brand-chocolate stroke-[1.6]" />
+                <h2 className="text-sm font-serif font-bold text-brand-chocolate">
                   Фильтры каталога
                 </h2>
                 {activeCount > 0 && (
-                  <span className="px-2 py-0.5 text-xs font-mono font-bold bg-brand-900 text-white rounded-full">
+                  <span className="px-2 py-0.5 text-xs font-mono font-bold bg-brand-rose text-white rounded-full">
                     {activeCount}
                   </span>
                 )}
@@ -476,10 +476,10 @@ export function CatalogFilters({
               <button
                 type="button"
                 onClick={onCloseMobileDrawer}
-                className="p-1.5 text-atelier-muted hover:text-brand-950 rounded-sm hover:bg-white transition-colors"
+                className="p-1.5 text-brand-taupe hover:text-brand-chocolate rounded-xs hover:bg-white transition-colors"
                 aria-label="Закрыть фильтры"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5 stroke-[1.6]" />
               </button>
             </div>
 
@@ -489,12 +489,12 @@ export function CatalogFilters({
             </div>
 
             {/* Sticky Footer */}
-            <div className="p-4 border-t border-atelier-border bg-white flex items-center gap-3 shrink-0">
+            <div className="p-4 border-t border-brand-beige bg-white flex items-center gap-3 shrink-0">
               {activeCount > 0 && (
                 <button
                   type="button"
                   onClick={onReset}
-                  className="w-1/3 py-2.5 px-3 border border-atelier-border text-xs font-semibold uppercase tracking-wider text-atelier-charcoal hover:bg-atelier-surface rounded-sm transition-colors text-center"
+                  className="w-1/3 py-2.5 px-3 border border-brand-beige text-xs font-semibold uppercase tracking-wider text-brand-chocolate hover:bg-brand-ivory/40 rounded-xs transition-colors text-center"
                 >
                   Сбросить
                 </button>
@@ -502,7 +502,7 @@ export function CatalogFilters({
               <button
                 type="button"
                 onClick={onCloseMobileDrawer}
-                className={`py-2.5 px-4 bg-brand-900 text-white text-xs font-semibold uppercase tracking-wider hover:bg-brand-950 rounded-sm transition-colors shadow-sm text-center ${
+                className={`py-2.5 px-4 bg-brand-rose hover:bg-brand-roseHover text-white text-xs font-semibold uppercase tracking-wider rounded-xs transition-colors shadow-xs text-center ${
                   activeCount > 0 ? "w-2/3" : "w-full"
                 }`}
               >

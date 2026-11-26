@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@google/model-viewer": "^4.4.0",
     "clsx": "^2.1.1",
     "lucide-react": "^0.344.0",
     "next": "13.5.6",

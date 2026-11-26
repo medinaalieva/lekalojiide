@@ -9,6 +9,7 @@ import { useAuth } from "../../../lib/auth-context";
 import { Button } from "../../../components/ui/Button";
 import { DifficultyBadge } from "../../../components/ui/Badge";
 import { ProductCard } from "../../../components/catalog/ProductCard";
+import GarmentModelViewer from "../../../components/catalog/GarmentModelViewer";
 import {
   Scissors,
   Check,
@@ -31,6 +32,8 @@ import {
   AlertTriangle,
   ArrowRight,
   Info,
+  Box,
+  RotateCcw,
 } from "lucide-react";
 
 // Helper utilities for variant properties
@@ -155,7 +158,11 @@ export default function ProductDetailView({
 
   // Dedicated CAD Lightbox state
   const [cadLightboxOpen, setCadLightboxOpen] = useState(false);
-  const [cadZoomed, setCadZoomed] = useState(false);
+  const [activeDrawingIndex, setActiveDrawingIndex] = useState(0);
+  const [cadZoomLevel, setCadZoomLevel] = useState(1);
+  const [cadPan, setCadPan] = useState({ x: 0, y: 0 });
+  const [isDraggingCad, setIsDraggingCad] = useState(false);
+  const cadDragStartRef = useRef({ x: 0, y: 0 });
 
   // Purchase Mode: "single" | "bundle"
   const [purchaseMode, setPurchaseMode] = useState<"single" | "bundle">("single");
@@ -182,7 +189,30 @@ export default function ProductDetailView({
   const [showStickyBar, setShowStickyBar] = useState(false);
 
   // Active accordion/tab
-  const [activeTab, setActiveTab] = useState<"description" | "fabric" | "measurements" | "drawing" | "video">("description");
+  const [activeTab, setActiveTab] = useState<"description" | "fabric" | "measurements" | "drawing" | "video" | "3d">("description");
+
+  // Technical drawings list normalized
+  const technicalDrawingsList = useMemo(() => {
+    if (product?.technicalDrawings && product.technicalDrawings.length > 0) {
+      return product.technicalDrawings;
+    }
+    if (product?.technicalDrawingUrl) {
+      return [
+        {
+          id: "default",
+          imageUrl: product.technicalDrawingUrl,
+          title: "Технический CAD-чертеж",
+          viewType: "FRONT",
+          description: "Конструктивный CAD-чертеж изделия: модельные линии, рельефы, вытачки и припуски.",
+          displayOrder: 0,
+        },
+      ];
+    }
+    return [];
+  }, [product]);
+
+  const currentDrawing = technicalDrawingsList[activeDrawingIndex] || technicalDrawingsList[0];
+  const has3DModel = Boolean(product?.models3d && product.models3d.length > 0);
 
   // Helper function to fetch similar products independently (does not block initial view)
   const fetchSimilar = async (categorySlug: string, currentProductId: string) => {
@@ -283,12 +313,49 @@ export default function ProductDetailView({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setCadLightboxOpen(false);
-        setCadZoomed(false);
+        setCadZoomLevel(1);
+        setCadPan({ x: 0, y: 0 });
+      } else if (e.key === "ArrowLeft") {
+        setActiveDrawingIndex((prev) => (prev > 0 ? prev - 1 : Math.max(0, technicalDrawingsList.length - 1)));
+      } else if (e.key === "ArrowRight") {
+        setActiveDrawingIndex((prev) => (prev < technicalDrawingsList.length - 1 ? prev + 1 : 0));
+      } else if (e.key === "+" || e.key === "=") {
+        setCadZoomLevel((prev) => Math.min(3, +(prev + 0.25).toFixed(2)));
+      } else if (e.key === "-") {
+        setCadZoomLevel((prev) => {
+          const next = Math.max(0.75, +(prev - 0.25).toFixed(2));
+          if (next <= 1) setCadPan({ x: 0, y: 0 });
+          return next;
+        });
+      } else if (e.key === "0") {
+        setCadZoomLevel(1);
+        setCadPan({ x: 0, y: 0 });
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [cadLightboxOpen]);
+  }, [cadLightboxOpen, technicalDrawingsList.length]);
+
+  const handleCadMouseDown = (e: React.MouseEvent) => {
+    if (cadZoomLevel <= 1) return;
+    setIsDraggingCad(true);
+    cadDragStartRef.current = {
+      x: e.clientX - cadPan.x,
+      y: e.clientY - cadPan.y,
+    };
+  };
+
+  const handleCadMouseMove = (e: React.MouseEvent) => {
+    if (!isDraggingCad || cadZoomLevel <= 1) return;
+    setCadPan({
+      x: e.clientX - cadDragStartRef.current.x,
+      y: e.clientY - cadDragStartRef.current.y,
+    });
+  };
+
+  const handleCadMouseUp = () => {
+    setIsDraggingCad(false);
+  };
 
   // Keyboard navigation for Lightbox
   useEffect(() => {
@@ -739,24 +806,22 @@ export default function ProductDetailView({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
           {/* LEFT: Gallery Column */}
           <div className="lg:col-span-7 space-y-4">
-            <div className="relative aspect-[3/4] max-h-[640px] bg-atelier-subtle border border-atelier-border rounded-sm overflow-hidden flex items-center justify-center group shadow-sm">
-              {/* Badges on main image */}
+            <div className="relative aspect-[3/4] max-h-[640px] bg-[#F7F5F2] rounded-xs overflow-hidden flex items-center justify-center group">
+              {/* Single subtle badge on main image */}
               <div className="absolute top-3 left-3 z-10 flex flex-col gap-1.5 items-start">
-                {product.isNew && (
-                  <span className="bg-brand-900 text-white text-[10px] uppercase font-bold tracking-widest px-2.5 py-1 rounded-sm shadow-sm">
-                    Новинка
-                  </span>
-                )}
-                {product.isBestseller && (
-                  <span className="bg-amber-600 text-white text-[10px] uppercase font-bold tracking-widest px-2.5 py-1 rounded-sm shadow-sm">
-                    Хит продаж
-                  </span>
-                )}
-                {isDiscountActive && discountPercent && (
-                  <span className="bg-rose-600 text-white text-[10px] uppercase font-bold tracking-widest px-2.5 py-1 rounded-sm shadow-sm">
+                {isDiscountActive && discountPercent ? (
+                  <span className="bg-brand-rose text-white text-xs font-medium px-2.5 py-1 rounded-xs shadow-2xs">
                     -{discountPercent}%
                   </span>
-                )}
+                ) : product.isNew ? (
+                  <span className="bg-white/95 text-brand-graphite border border-[#EAE5DC] text-xs font-medium px-2.5 py-1 rounded-xs shadow-2xs">
+                    Новинка
+                  </span>
+                ) : product.isBestseller ? (
+                  <span className="bg-[#F3EFE9] text-brand-chocolate border border-[#E5DFD5] text-xs font-medium px-2.5 py-1 rounded-xs shadow-2xs">
+                    Бестселлер
+                  </span>
+                ) : null}
               </div>
 
               {/* Main Image */}
@@ -861,14 +926,14 @@ export default function ProductDetailView({
               </div>
 
               {/* Title */}
-              <h1 className="font-serif text-2xl sm:text-3xl font-bold text-brand-950 leading-tight">
+              <h1 className="font-serif text-2xl sm:text-3xl font-normal text-brand-chocolate leading-tight">
                 {product.title}
               </h1>
 
               {/* Price Block */}
-              <div className="mt-4 flex flex-col space-y-1.5">
+              <div className="mt-3 flex flex-col space-y-1.5">
                 <div className="flex items-baseline space-x-3 flex-wrap">
-                  <span className="font-serif text-3xl font-bold text-brand-950">
+                  <span className="font-serif text-2xl sm:text-3xl font-medium text-brand-chocolate">
                     {currentDisplayPrice > 0
                       ? `${currentDisplayPrice.toLocaleString("ru-RU")} KGS`
                       : "Бесплатно"}
@@ -1172,7 +1237,7 @@ export default function ProductDetailView({
                   </button>
                 )}
 
-                {product.technicalDrawingUrl && (
+                {technicalDrawingsList.length > 0 && (
                   <button
                     onClick={() => setActiveTab("drawing")}
                     className={`pb-2.5 font-semibold transition-all whitespace-nowrap border-b-2 ${
@@ -1182,6 +1247,28 @@ export default function ProductDetailView({
                     }`}
                   >
                     Технический рисунок
+                    {technicalDrawingsList.length > 1 && (
+                      <span className="ml-1.5 px-1.5 py-0.5 text-[10px] bg-neutral-100 text-neutral-600 rounded-full font-normal">
+                        {technicalDrawingsList.length}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {has3DModel && (
+                  <button
+                    onClick={() => setActiveTab("3d")}
+                    className={`pb-2.5 font-semibold transition-all whitespace-nowrap border-b-2 flex items-center gap-1.5 ${
+                      activeTab === "3d"
+                        ? "border-[#B77D78] text-[#B77D78]"
+                        : "border-transparent text-atelier-muted hover:text-brand-900"
+                    }`}
+                  >
+                    <Box className="w-3.5 h-3.5 text-[#B77D78]" />
+                    <span>3D-просмотр</span>
+                    <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 bg-[#B77D78]/10 text-[#B77D78] rounded-full">
+                      3D
+                    </span>
                   </button>
                 )}
 
@@ -1252,26 +1339,48 @@ export default function ProductDetailView({
               )}
 
               {/* Tab 4: Technical Drawing */}
-              {activeTab === "drawing" && product.technicalDrawingUrl && (
+              {activeTab === "drawing" && currentDrawing && (
                 <div className="space-y-3 animate-in fade-in">
-                  <div className="relative aspect-video max-h-72 bg-white border border-atelier-border rounded-sm overflow-hidden flex items-center justify-center group shadow-sm">
+                  {/* Multi-view pills selector */}
+                  {technicalDrawingsList.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                      {technicalDrawingsList.map((drawing, idx) => (
+                        <button
+                          key={drawing.id || idx}
+                          type="button"
+                          onClick={() => setActiveDrawingIndex(idx)}
+                          className={`px-3 py-1.5 text-xs rounded-lg transition-all ${
+                            idx === activeDrawingIndex
+                              ? "bg-neutral-900 text-white font-medium shadow-xs"
+                              : "bg-white border border-[#EFECE6] text-neutral-600 hover:text-neutral-900 hover:bg-neutral-50"
+                          }`}
+                        >
+                          {drawing.title || `Вид ${idx + 1}`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="relative aspect-video max-h-72 bg-white border border-atelier-border rounded-lg overflow-hidden flex items-center justify-center group shadow-xs">
                     <img
-                      src={product.technicalDrawingUrl}
-                      alt={`Конструктивный CAD-чертеж выкройки — ${product.title}`}
+                      src={currentDrawing.imageUrl}
+                      alt={currentDrawing.title || `Конструктивный CAD-чертеж выкройки — ${product?.title}`}
                       className="max-h-full max-w-full object-contain cursor-zoom-in transition-transform duration-200 group-hover:scale-[1.02]"
                       onClick={() => {
-                        setCadZoomed(false);
+                        setCadZoomLevel(1);
+                        setCadPan({ x: 0, y: 0 });
                         setCadLightboxOpen(true);
                       }}
                     />
                     <button
                       type="button"
                       onClick={() => {
-                        setCadZoomed(false);
+                        setCadZoomLevel(1);
+                        setCadPan({ x: 0, y: 0 });
                         setCadLightboxOpen(true);
                       }}
                       aria-label="Открыть технический чертеж на весь экран"
-                      className="absolute bottom-2.5 right-2.5 px-2.5 py-1.5 bg-brand-950/85 hover:bg-brand-950 text-white rounded shadow-md text-xs font-medium flex items-center space-x-1.5 transition-all focus:outline-none focus:ring-2 focus:ring-brand-500"
+                      className="absolute bottom-2.5 right-2.5 px-2.5 py-1.5 bg-neutral-900/85 hover:bg-neutral-900 text-white rounded-md shadow-md text-xs font-medium flex items-center space-x-1.5 transition-all focus:outline-none focus:ring-2 focus:ring-neutral-500 backdrop-blur-xs"
                     >
                       <ZoomIn className="w-3.5 h-3.5" />
                       <span>Увеличить чертеж</span>
@@ -1279,12 +1388,13 @@ export default function ProductDetailView({
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-atelier-muted">
                     <p>
-                      Конструктивный CAD-чертеж изделия: модельные линии, рельефы, вытачки и припуски.
+                      {currentDrawing.description || "Конструктивный CAD-чертеж изделия: модельные линии, рельефы, вытачки и припуски."}
                     </p>
                     <button
                       type="button"
                       onClick={() => {
-                        setCadZoomed(false);
+                        setCadZoomLevel(1);
+                        setCadPan({ x: 0, y: 0 });
                         setCadLightboxOpen(true);
                       }}
                       aria-label="Развернуть чертеж во весь экран"
@@ -1294,6 +1404,13 @@ export default function ProductDetailView({
                       <span>Во весь экран</span>
                     </button>
                   </div>
+                </div>
+              )}
+
+              {/* Tab 3D Garment Model */}
+              {activeTab === "3d" && product?.models3d && product.models3d.length > 0 && (
+                <div className="space-y-3 animate-in fade-in">
+                  <GarmentModelViewer models={product.models3d} />
                 </div>
               )}
 
@@ -1408,95 +1525,229 @@ export default function ProductDetailView({
         </div>
       )}
 
-      {/* CAD LIGHTBOX FULLSCREEN MODAL */}
-      {cadLightboxOpen && product?.technicalDrawingUrl && (
+      {/* ENHANCED CAD LIGHTBOX FULLSCREEN MODAL */}
+      {cadLightboxOpen && currentDrawing && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Полноэкранный просмотр технического чертежа"
-          className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col items-center justify-between p-3 sm:p-6 animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col items-center justify-between p-3 sm:p-5 select-none animate-in fade-in duration-200"
           onClick={() => {
             setCadLightboxOpen(false);
-            setCadZoomed(false);
+            setCadZoomLevel(1);
+            setCadPan({ x: 0, y: 0 });
           }}
         >
-          {/* Top Bar with Title, Zoom Controls and Close Button */}
+          {/* Top Bar with Title, View Switcher, Zoom Controls and Close Button */}
           <header
-            className="w-full max-w-6xl flex items-center justify-between text-white pb-3 border-b border-white/10 z-10"
+            className="w-full max-w-6xl flex flex-wrap items-center justify-between gap-3 text-white pb-3 border-b border-white/10 z-10"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center space-x-2 min-w-0 pr-4">
+            <div className="flex items-center gap-3 min-w-0">
               <span className="text-xs font-semibold uppercase tracking-wider text-white/90 truncate">
-                Технический CAD-чертеж • {product.title}
+                {currentDrawing.title || "Технический CAD-чертеж"} • {product.title}
               </span>
+
+              {/* Multi-view pills in Lightbox */}
+              {technicalDrawingsList.length > 1 && (
+                <div className="hidden md:flex items-center gap-1 bg-white/10 p-0.5 rounded-lg border border-white/15">
+                  {technicalDrawingsList.map((drw, idx) => (
+                    <button
+                      key={drw.id || idx}
+                      type="button"
+                      onClick={() => {
+                        setActiveDrawingIndex(idx);
+                        setCadZoomLevel(1);
+                        setCadPan({ x: 0, y: 0 });
+                      }}
+                      className={`px-2.5 py-1 text-xs rounded transition-all ${
+                        idx === activeDrawingIndex
+                          ? "bg-white text-neutral-900 font-medium"
+                          : "text-white/70 hover:text-white"
+                      }`}
+                    >
+                      {drw.title || `Вид ${idx + 1}`}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center space-x-2 flex-shrink-0">
+            {/* Controls */}
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              {/* Zoom Out */}
               <button
                 type="button"
-                onClick={() => setCadZoomed((prev) => !prev)}
-                aria-label={cadZoomed ? "Вернуть масштаб 100%" : "Увеличить масштаб 150%"}
-                className="min-h-[40px] px-3.5 text-xs font-medium text-white/90 hover:text-white bg-white/10 hover:bg-white/20 rounded border border-white/20 transition-all flex items-center space-x-1.5 focus:outline-none focus:ring-2 focus:ring-white/50 active:scale-95"
+                onClick={() =>
+                  setCadZoomLevel((prev) => {
+                    const next = Math.max(0.75, +(prev - 0.25).toFixed(2));
+                    if (next <= 1) setCadPan({ x: 0, y: 0 });
+                    return next;
+                  })
+                }
+                disabled={cadZoomLevel <= 0.75}
+                aria-label="Уменьшить масштаб (-)"
+                className="p-2 text-white/80 hover:text-white disabled:opacity-30 bg-white/10 hover:bg-white/20 rounded-lg border border-white/20 transition-all flex items-center justify-center min-w-[36px] min-h-[36px]"
+                title="Уменьшить (-)"
               >
-                {cadZoomed ? (
-                  <>
-                    <ZoomOut className="w-4 h-4" />
-                    <span className="hidden sm:inline">100% масштаб</span>
-                  </>
-                ) : (
-                  <>
-                    <ZoomIn className="w-4 h-4" />
-                    <span className="hidden sm:inline">Увеличить 150%</span>
-                  </>
-                )}
+                <ZoomOut className="w-4 h-4" />
               </button>
 
+              {/* Reset Zoom */}
+              <button
+                type="button"
+                onClick={() => {
+                  setCadZoomLevel(1);
+                  setCadPan({ x: 0, y: 0 });
+                }}
+                aria-label="Сбросить масштаб на 100%"
+                className="px-2.5 py-1.5 text-xs font-mono text-white/90 hover:text-white bg-white/10 hover:bg-white/20 rounded-lg border border-white/20 transition-all flex items-center gap-1 min-h-[36px]"
+                title="Сброс масштаба (0)"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{Math.round(cadZoomLevel * 100)}%</span>
+              </button>
+
+              {/* Zoom In */}
+              <button
+                type="button"
+                onClick={() => setCadZoomLevel((prev) => Math.min(3, +(prev + 0.25).toFixed(2)))}
+                disabled={cadZoomLevel >= 3}
+                aria-label="Увеличить масштаб (+)"
+                className="p-2 text-white/80 hover:text-white disabled:opacity-30 bg-white/10 hover:bg-white/20 rounded-lg border border-white/20 transition-all flex items-center justify-center min-w-[36px] min-h-[36px]"
+                title="Увеличить (+)"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+
+              {/* Close Button */}
               <button
                 type="button"
                 onClick={() => {
                   setCadLightboxOpen(false);
-                  setCadZoomed(false);
+                  setCadZoomLevel(1);
+                  setCadPan({ x: 0, y: 0 });
                 }}
                 aria-label="Закрыть просмотр чертежа (Escape)"
-                className="p-2 text-white/80 hover:text-white rounded-full bg-white/10 hover:bg-white/20 border border-white/20 transition-all flex items-center justify-center min-w-[40px] min-h-[40px] focus:outline-none focus:ring-2 focus:ring-white/50 active:scale-95"
+                className="p-2 text-white/80 hover:text-white rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 transition-all flex items-center justify-center min-w-[36px] min-h-[36px] ml-1"
+                title="Закрыть (Esc)"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
           </header>
 
-          {/* Image Display Area with Pan/Zoom Container */}
+          {/* Image Display Area with Pan & Zoom */}
           <main
-            className="flex-1 w-full max-w-6xl flex items-center justify-center overflow-auto my-3 p-2 select-none"
-            onClick={() => {
-              setCadLightboxOpen(false);
-              setCadZoomed(false);
+            className="relative flex-1 w-full max-w-6xl flex items-center justify-center overflow-hidden my-2 select-none"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setCadLightboxOpen(false);
+                setCadZoomLevel(1);
+                setCadPan({ x: 0, y: 0 });
+              }
+            }}
+            onWheel={(e) => {
+              e.preventDefault();
+              if (e.deltaY < 0) {
+                setCadZoomLevel((z) => Math.min(3, +(z + 0.15).toFixed(2)));
+              } else {
+                setCadZoomLevel((z) => {
+                  const next = Math.max(0.75, +(z - 0.15).toFixed(2));
+                  if (next <= 1) setCadPan({ x: 0, y: 0 });
+                  return next;
+                });
+              }
             }}
           >
+            {/* Previous Drawing Arrow */}
+            {technicalDrawingsList.length > 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveDrawingIndex((prev) => (prev > 0 ? prev - 1 : technicalDrawingsList.length - 1));
+                  setCadZoomLevel(1);
+                  setCadPan({ x: 0, y: 0 });
+                }}
+                aria-label="Предыдущий чертеж (стрелка влево)"
+                className="absolute left-2 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/60 hover:bg-black/90 text-white/80 hover:text-white border border-white/20 transition-all"
+              >
+                <ChevronLeft className="w-6 h-6" />
+              </button>
+            )}
+
+            {/* Next Drawing Arrow */}
+            {technicalDrawingsList.length > 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveDrawingIndex((prev) => (prev < technicalDrawingsList.length - 1 ? prev + 1 : 0));
+                  setCadZoomLevel(1);
+                  setCadPan({ x: 0, y: 0 });
+                }}
+                aria-label="Следующий чертеж (стрелка вправо)"
+                className="absolute right-2 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/60 hover:bg-black/90 text-white/80 hover:text-white border border-white/20 transition-all"
+              >
+                <ChevronRight className="w-6 h-6" />
+              </button>
+            )}
+
+            {/* Drawing Image Element */}
             <div
-              className="relative transition-transform duration-200 flex items-center justify-center"
-              onClick={(e) => e.stopPropagation()}
+              className="relative transition-transform duration-75 flex items-center justify-center max-h-full max-w-full"
+              style={{
+                transform: `translate(${cadPan.x}px, ${cadPan.y}px) scale(${cadZoomLevel})`,
+                cursor: cadZoomLevel > 1 ? (isDraggingCad ? "grabbing" : "grab") : "zoom-in",
+              }}
+              onMouseDown={handleCadMouseDown}
+              onMouseMove={handleCadMouseMove}
+              onMouseUp={handleCadMouseUp}
+              onMouseLeave={handleCadMouseUp}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (cadZoomLevel === 1) {
+                  setCadZoomLevel(1.5);
+                } else {
+                  setCadZoomLevel(1);
+                  setCadPan({ x: 0, y: 0 });
+                }
+              }}
             >
               <img
-                src={product.technicalDrawingUrl}
-                alt={`Конструктивный CAD-чертеж изделия — ${product.title}`}
-                className={`max-h-[78vh] object-contain rounded bg-white p-2 shadow-2xl transition-all duration-200 ${
-                  cadZoomed
-                    ? "scale-150 cursor-zoom-out my-16 max-w-none"
-                    : "max-w-[90vw] cursor-zoom-in"
-                }`}
-                onClick={() => setCadZoomed((prev) => !prev)}
+                src={currentDrawing.imageUrl}
+                alt={currentDrawing.title || `Конструктивный CAD-чертеж — ${product.title}`}
+                draggable={false}
+                className="max-h-[78vh] object-contain rounded-lg bg-white p-3 shadow-2xl transition-shadow"
               />
             </div>
           </main>
 
-          {/* Bottom Bar: Help Text */}
+          {/* Bottom Bar: Instructions & Counter */}
           <footer
-            className="w-full max-w-6xl flex items-center justify-between text-[11px] text-white/60 pt-2 border-t border-white/10"
+            className="w-full max-w-6xl flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/60 pt-2 border-t border-white/10"
             onClick={(e) => e.stopPropagation()}
           >
-            <span>Нажмите на изображение для переключения масштаба • Клавиша Esc для выхода</span>
-            <span className="hidden sm:inline">Файл: palto-oversayz-cholpon-tech.jpg</span>
+            <div className="flex items-center gap-2">
+              <span>Кнопки +/- или колесо мыши для масштаба</span>
+              <span>•</span>
+              <span>Тяните для панорамирования</span>
+              {technicalDrawingsList.length > 1 && (
+                <>
+                  <span>•</span>
+                  <span>Стрелки ← / → для смены ракурса</span>
+                </>
+              )}
+              <span>•</span>
+              <span>Esc для выхода</span>
+            </div>
+
+            {technicalDrawingsList.length > 1 && (
+              <span className="font-mono text-white/80">
+                Чертеж {activeDrawingIndex + 1} из {technicalDrawingsList.length}
+              </span>
+            )}
           </footer>
         </div>
       )}

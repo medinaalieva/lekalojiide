@@ -117,6 +117,8 @@ model Product {
   images           ProductImage[]
   instructions     ProductInstruction[]
   variants         ProductVariant[]
+  technicalDrawings ProductTechnicalDrawing[]
+  models3d         ProductModel3D[]
 
   @@map("products")
 }
@@ -150,6 +152,47 @@ model ProductInstruction {
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   @@map("product_instructions")
+}
+
+model ProductTechnicalDrawing {
+  id           String   @id @default(uuid()) @db.Uuid
+  productId    String   @map("product_id") @db.Uuid
+  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  imageUrl     String   @map("image_url") @db.VarChar(1000)
+  title        String   @db.VarChar(255)
+  viewType     String   @default("FRONT") @map("view_type") @db.VarChar(50) // FRONT, BACK, SIDE, DETAIL, CONSTRUCTION
+  description  String?  @db.Text
+  displayOrder Int      @default(0) @map("display_order")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("product_technical_drawings")
+}
+
+model ProductModel3D {
+  id             String          @id @default(uuid()) @db.Uuid
+  productId      String          @map("product_id") @db.Uuid
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantId      String?         @map("variant_id") @db.Uuid
+  variant        ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  title          String          @db.VarChar(255)
+  description    String?         @db.Text
+  s3Bucket       String          @map("s3_bucket") @db.VarChar(100)
+  s3Key          String          @map("s3_key") @db.VarChar(500)
+  modelUrl       String          @map("model_url") @db.VarChar(1000)
+  posterUrl      String?         @map("poster_url") @db.VarChar(1000)
+  fileSizeBytes  BigInt          @map("file_size_bytes")
+  checksumSha256 String?         @map("checksum_sha256") @db.VarChar(64)
+  format         String          @default("GLB") @db.VarChar(20)
+  sampleSize     String?         @map("sample_size") @db.VarChar(50)
+  colorName      String?         @map("color_name") @db.VarChar(100)
+  isPublished    Boolean         @default(true) @map("is_published")
+  version        Int             @default(1)
+  displayOrder   Int             @default(0) @map("display_order")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("product_models_3d")
 }
 
 // ==========================================
@@ -221,6 +264,7 @@ model ProductVariant {
   cartItems            CartItem[]
   orderItems           OrderItem[]
   purchaseEntitlements PurchaseEntitlement[]
+  models3d             ProductModel3D[]
 
   @@unique([productId, sizeId, heightId, formatId], name: "product_size_height_format_unique")
   @@map("product_variants")

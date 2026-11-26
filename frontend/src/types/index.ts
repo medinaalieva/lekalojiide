@@ -74,6 +74,47 @@ export interface ProductVariant {
   };
 }
 
+export interface ProductTechnicalDrawing {
+  id: string;
+  productId?: string;
+  imageUrl: string;
+  title: string;
+  viewType: "FRONT" | "BACK" | "SIDE" | "DETAIL" | "CONSTRUCTION" | string;
+  description?: string | null;
+  displayOrder?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProductModel3D {
+  id: string;
+  productId?: string;
+  variantId?: string | null;
+  title: string;
+  description?: string | null;
+  s3Bucket?: string;
+  s3Key?: string;
+  modelUrl: string;
+  posterUrl?: string | null;
+  fileSizeBytes: number;
+  checksumSha256?: string | null;
+  format?: string;
+  sampleSize?: string | null;
+  colorName?: string | null;
+  isPublished?: boolean;
+  version?: number;
+  displayOrder?: number;
+  variant?: {
+    id: string;
+    sku: string;
+    size?: string;
+    height?: string;
+    format?: string;
+  } | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface ProductInstruction {
   id: string;
   productId?: string;
@@ -128,6 +169,8 @@ export interface Product {
   measurementsInfo?: string;
   variants?: ProductVariant[];
   instructions?: ProductInstruction[];
+  technicalDrawings?: ProductTechnicalDrawing[];
+  models3d?: ProductModel3D[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -261,6 +304,8 @@ export interface PurchaseEntitlement {
     slug: string;
     coverImage?: string;
     instructions?: ProductInstruction[];
+  technicalDrawings?: ProductTechnicalDrawing[];
+  models3d?: ProductModel3D[];
   };
   productVariant?: {
     id: string;

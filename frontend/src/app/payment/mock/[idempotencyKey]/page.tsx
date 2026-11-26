@@ -125,7 +125,7 @@ export default function MockPaymentPage() {
               </span>
             </div>
             <h1 className="font-serif text-2xl sm:text-3xl font-bold mt-2 text-white">
-              LEKALO ZHIIDE PAY
+              LEKALOZHIYDE PAY
             </h1>
             <p className="text-xs text-brand-200 mt-1">
               Безопасная обработка электронных платежей в сомах (KGS)

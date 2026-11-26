@@ -29,6 +29,7 @@ import { PrismaService } from "../../lib/prisma.service";
 import { STORAGE_SERVICE, IStorageService } from "./storage.interface";
 import { fetchFileFromSafeUrl } from "../../utils/url-fetcher";
 import { validatePdfBuffer } from "../../utils/pdf-validator";
+import { validateGlbBuffer, MAX_3D_SIZE_BYTES } from "../../utils/glb-validator";
 
 const ALLOWED_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -89,6 +90,59 @@ const UploadInstructionSchema = z.object({
   contentType: z.string().optional().default("application/pdf"),
   // Вариант 2: Загрузка по URL
   url: z.string().url().optional(),
+});
+
+const UploadModel3DSchema = z.object({
+  productId: z.string().uuid("Идентификатор товара должен быть валидным UUID"),
+  variantId: z.string().uuid().optional().nullable(),
+  title: z.string().min(1, "Укажите название 3D-модели").max(255),
+  description: z.string().optional().nullable(),
+  sampleSize: z.string().max(50).optional().nullable(),
+  colorName: z.string().max(100).optional().nullable(),
+  isPublished: z.boolean().optional().default(true),
+  displayOrder: z.number().int().optional().default(0),
+  // Вариант 1: Загрузка файла модели с компьютера (Base64)
+  fileBase64: z.string().optional(),
+  fileName: z.string().optional(),
+  contentType: z.string().optional(),
+  // Вариант 2: Загрузка по URL
+  url: z.string().url().optional(),
+  // Poster/Preview изображение (Base64 или URL)
+  posterBase64: z.string().optional(),
+  posterFileName: z.string().optional(),
+  posterUrl: z.string().url().optional(),
+});
+
+const UpdateModel3DSchema = z.object({
+  title: z.string().min(1).max(255).optional(),
+  description: z.string().optional().nullable(),
+  sampleSize: z.string().max(50).optional().nullable(),
+  colorName: z.string().max(100).optional().nullable(),
+  isPublished: z.boolean().optional(),
+  displayOrder: z.number().int().optional(),
+  posterUrl: z.string().url().optional().nullable(),
+  variantId: z.string().uuid().optional().nullable(),
+});
+
+const UploadTechnicalDrawingSchema = z.object({
+  productId: z.string().uuid("Идентификатор товара должен быть валидным UUID"),
+  title: z.string().min(1, "Укажите название чертежа").max(255),
+  viewType: z.enum(["FRONT", "BACK", "SIDE", "DETAIL", "CONSTRUCTION", "OTHER"]).optional().default("FRONT"),
+  description: z.string().optional().nullable(),
+  displayOrder: z.number().int().optional().default(0),
+  // Вариант 1: Загрузка с компьютера (Base64)
+  fileBase64: z.string().optional(),
+  fileName: z.string().optional(),
+  contentType: z.string().optional(),
+  // Вариант 2: Загрузка по URL
+  url: z.string().url().optional(),
+});
+
+const UpdateTechnicalDrawingSchema = z.object({
+  title: z.string().min(1).max(255).optional(),
+  viewType: z.enum(["FRONT", "BACK", "SIDE", "DETAIL", "CONSTRUCTION", "OTHER"]).optional(),
+  description: z.string().optional().nullable(),
+  displayOrder: z.number().int().optional(),
 });
 
 @Controller("admin/storage")
@@ -777,6 +831,23 @@ export class StorageAdminController {
         instructions: {
           orderBy: { version: "desc" },
         },
+        models3d: {
+          orderBy: { displayOrder: "asc" },
+          include: {
+            variant: {
+              select: {
+                id: true,
+                sku: true,
+                size: { select: { code: true, label: true } },
+                height: { select: { code: true, label: true } },
+                format: { select: { code: true, label: true } },
+              },
+            },
+          },
+        },
+        technicalDrawings: {
+          orderBy: { displayOrder: "asc" },
+        },
         variants: {
           include: {
             size: true,
@@ -816,12 +887,18 @@ export class StorageAdminController {
       isPriceOverridden: v.priceOverride !== null,
     }));
 
+    const serializedModels3d = ((product as any).models3d || []).map((m: any) => ({
+      ...m,
+      fileSizeBytes: Number(m.fileSizeBytes),
+    }));
+
     return {
       success: true,
       data: {
         ...product,
         variants: serializedVariants,
         instructions: serializedInstructions,
+        models3d: serializedModels3d,
       },
       meta: { timestamp: new Date().toISOString() },
     };
@@ -1395,6 +1472,437 @@ export class StorageAdminController {
         isActive: updated.isActive,
       },
       message: "Инструкция успешно деактивирована (история версий сохранена)",
+    };
+  }
+
+  // =========================================================================
+  // STAGE 7: 3D-МОДЕЛИ ИЗДЕЛИЙ (GLB/GLTF) И ТЕХНИЧЕСКИЕ ЧЕРТЕЖИ
+  // =========================================================================
+
+  /**
+   * POST /api/v1/admin/storage/upload-model-3d
+   * Загрузка проверенной 3D-модели (GLB/GLTF от CLO3D/Style3D) и опционального постера
+   */
+  @Post("upload-model-3d")
+  @HttpCode(HttpStatus.CREATED)
+  async uploadModel3D(@Body() body: unknown, @Req() req: FastifyRequest) {
+    this.authenticateAdmin(req);
+
+    const parseRes = UploadModel3DSchema.safeParse(body);
+    if (!parseRes.success) {
+      throw new UnprocessableEntityError(
+        "VALIDATION_ERROR",
+        "Ошибка параметров загрузки 3D-модели",
+        parseRes.error.format()
+      );
+    }
+
+    const dto = parseRes.data;
+
+    const product = await this.prisma.product.findUnique({
+      where: { id: dto.productId },
+      select: { id: true, title: true, slug: true },
+    });
+    if (!product) {
+      throw new NotFoundError("PRODUCT_NOT_FOUND", "Выкройка не найдена в базе данных");
+    }
+
+    let fileBuffer: Buffer;
+    let originalName = "model.glb";
+
+    if (dto.url) {
+      const fetchResult = await fetchFileFromSafeUrl(dto.url, {
+        allowedMimeTypes: ["model/gltf-binary", "model/gltf+json", "application/octet-stream"],
+        maxSizeBytes: MAX_3D_SIZE_BYTES,
+      });
+      fileBuffer = fetchResult.buffer;
+      originalName = fetchResult.fileName || "model.glb";
+    } else if (dto.fileBase64) {
+      const cleanBase64 = dto.fileBase64.replace(/^data:[^;]+;base64,/, "");
+      fileBuffer = Buffer.from(cleanBase64, "base64");
+      originalName = dto.fileName || "model.glb";
+    } else {
+      throw new BadRequestError(
+        "PARAM_REQUIRED",
+        "Необходимо передать файл 3D-модели (fileBase64) или валидную ссылку (url)"
+      );
+    }
+
+    // Серверная валидация структуры GLB/glTF по RFC/ISO без доверия клиентскому MIME
+    const valRes = validateGlbBuffer(fileBuffer);
+    const checksumSha256 = crypto.createHash("sha256").update(fileBuffer).digest("hex");
+
+    // Формируем безопасный S3 ключ
+    const safeBase = path.basename(originalName, path.extname(originalName)).replace(/[^a-zA-Z0-9_-]/g, "_");
+    const bucket = process.env.S3_PUBLIC_BUCKET || "product-images";
+    const s3Key = `products/${dto.productId}/3d/${Date.now()}-${crypto.randomBytes(4).toString("hex")}-${safeBase}.glb`;
+
+    const uploadRes = await this.storageService.uploadFile({
+      bucket,
+      key: s3Key,
+      body: fileBuffer,
+      contentType: valRes.format === "GLB" ? "model/gltf-binary" : "model/gltf+json",
+      fileName: originalName,
+      isPublic: true,
+    });
+    const modelUrl = uploadRes.publicUrl || this.storageService.getPublicUrl(bucket, s3Key);
+
+    // Загрузка опционального poster/preview изображения
+    let posterUrl: string | null = null;
+    if (dto.posterBase64) {
+      const cleanPoster = dto.posterBase64.replace(/^data:[^;]+;base64,/, "");
+      const posterBuffer = Buffer.from(cleanPoster, "base64");
+      if (posterBuffer.length > 0 && posterBuffer.length <= MAX_IMAGE_SIZE_BYTES) {
+        const posterKey = `products/${dto.productId}/3d/posters/${Date.now()}-${crypto.randomBytes(4).toString("hex")}-poster.jpg`;
+        const posterUpload = await this.storageService.uploadFile({
+          bucket,
+          key: posterKey,
+          body: posterBuffer,
+          contentType: "image/jpeg",
+          fileName: dto.posterFileName || "poster.jpg",
+          isPublic: true,
+        });
+        posterUrl = posterUpload.publicUrl || this.storageService.getPublicUrl(bucket, posterKey);
+      }
+    } else if (dto.posterUrl) {
+      posterUrl = dto.posterUrl.slice(0, 1000);
+    }
+
+    // Определяем номер версии для версионирования моделей изделия
+    const lastModel = await this.prisma.productModel3D.findFirst({
+      where: { productId: dto.productId },
+      orderBy: { version: "desc" },
+    });
+    const version = (lastModel?.version ?? 0) + 1;
+
+    const createdModel = await this.prisma.productModel3D.create({
+      data: {
+        productId: dto.productId,
+        variantId: dto.variantId || null,
+        title: dto.title.trim(),
+        description: dto.description?.trim() || null,
+        s3Bucket: bucket,
+        s3Key,
+        modelUrl,
+        posterUrl,
+        fileSizeBytes: BigInt(fileBuffer.length),
+        checksumSha256,
+        format: valRes.format,
+        sampleSize: dto.sampleSize?.trim() || null,
+        colorName: dto.colorName?.trim() || null,
+        isPublished: dto.isPublished ?? true,
+        version,
+        displayOrder: dto.displayOrder ?? 0,
+      },
+    });
+
+    this.logger.log(`3D Model created: ${createdModel.id} for product ${dto.productId} (version ${version})`);
+
+    return {
+      success: true,
+      data: {
+        ...createdModel,
+        fileSizeBytes: Number(createdModel.fileSizeBytes),
+      },
+      message: "3D-модель изделия успешно загружена и проверена",
+      meta: { timestamp: new Date().toISOString() },
+    };
+  }
+
+  /**
+   * GET /api/v1/admin/storage/products/:productId/models-3d
+   * Получение списка всех 3D-моделей товара
+   */
+  @Get("products/:productId/models-3d")
+  @HttpCode(HttpStatus.OK)
+  async getProductModels3D(@Param("productId") productId: string, @Req() req: FastifyRequest) {
+    this.authenticateAdmin(req);
+
+    const models = await this.prisma.productModel3D.findMany({
+      where: { productId },
+      orderBy: [{ displayOrder: "asc" }, { version: "desc" }],
+      include: {
+        variant: {
+          select: {
+            id: true,
+            sku: true,
+            size: { select: { code: true, label: true } },
+            height: { select: { code: true, label: true } },
+          },
+        },
+      },
+    });
+
+    return {
+      success: true,
+      data: models.map((m) => ({
+        ...m,
+        fileSizeBytes: Number(m.fileSizeBytes),
+      })),
+      meta: { timestamp: new Date().toISOString() },
+    };
+  }
+
+  /**
+   * PATCH /api/v1/admin/storage/models-3d/:modelId
+   * Редактирование метаданных, привязки к размеру или статуса публикации 3D-модели
+   */
+  @Patch("models-3d/:modelId")
+  @HttpCode(HttpStatus.OK)
+  async updateModel3D(
+    @Param("modelId") modelId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    this.authenticateAdmin(req);
+
+    const parseRes = UpdateModel3DSchema.safeParse(body);
+    if (!parseRes.success) {
+      throw new UnprocessableEntityError("VALIDATION_ERROR", "Некорректные параметры обновления", parseRes.error.format());
+    }
+
+    const existing = await this.prisma.productModel3D.findUnique({
+      where: { id: modelId },
+    });
+    if (!existing) {
+      throw new NotFoundError("MODEL_3D_NOT_FOUND", "3D-модель не найдена");
+    }
+
+    const updated = await this.prisma.productModel3D.update({
+      where: { id: modelId },
+      data: {
+        title: parseRes.data.title,
+        description: parseRes.data.description,
+        sampleSize: parseRes.data.sampleSize,
+        colorName: parseRes.data.colorName,
+        isPublished: parseRes.data.isPublished,
+        displayOrder: parseRes.data.displayOrder,
+        posterUrl: parseRes.data.posterUrl,
+        variantId: parseRes.data.variantId,
+      },
+    });
+
+    return {
+      success: true,
+      data: {
+        ...updated,
+        fileSizeBytes: Number(updated.fileSizeBytes),
+      },
+      message: "Параметры 3D-модели успешно обновлены",
+    };
+  }
+
+  /**
+   * DELETE /api/v1/admin/storage/models-3d/:modelId
+   * Удаление 3D-модели товара
+   */
+  @Delete("models-3d/:modelId")
+  @HttpCode(HttpStatus.OK)
+  async deleteModel3D(@Param("modelId") modelId: string, @Req() req: FastifyRequest) {
+    this.authenticateAdmin(req);
+
+    const model = await this.prisma.productModel3D.findUnique({
+      where: { id: modelId },
+    });
+    if (!model) {
+      throw new NotFoundError("MODEL_3D_NOT_FOUND", "3D-модель не найдена");
+    }
+
+    await this.prisma.productModel3D.delete({
+      where: { id: modelId },
+    });
+
+    try {
+      await this.storageService.deleteFile({
+        bucket: model.s3Bucket,
+        key: model.s3Key,
+      });
+    } catch (err: any) {
+      this.logger.warn(`Failed to clean up S3 file for 3D model: ${err?.message}`);
+    }
+
+    return {
+      success: true,
+      data: { id: modelId, productId: model.productId },
+      message: "3D-модель успешно удалена",
+    };
+  }
+
+  /**
+   * POST /api/v1/admin/storage/upload-technical-drawing
+   * Загрузка технического CAD-чертежа (вид спереди, сзади, детали)
+   */
+  @Post("upload-technical-drawing")
+  @HttpCode(HttpStatus.CREATED)
+  async uploadTechnicalDrawing(@Body() body: unknown, @Req() req: FastifyRequest) {
+    this.authenticateAdmin(req);
+
+    const parseRes = UploadTechnicalDrawingSchema.safeParse(body);
+    if (!parseRes.success) {
+      throw new UnprocessableEntityError(
+        "VALIDATION_ERROR",
+        "Ошибка параметров загрузки технического чертежа",
+        parseRes.error.format()
+      );
+    }
+
+    const dto = parseRes.data;
+
+    const product = await this.prisma.product.findUnique({
+      where: { id: dto.productId },
+      select: { id: true, title: true, technicalDrawingUrl: true },
+    });
+    if (!product) {
+      throw new NotFoundError("PRODUCT_NOT_FOUND", "Выкройка не найдена");
+    }
+
+    let fileBuffer: Buffer;
+    let contentType = "image/png";
+    let originalName = "tech-drawing.png";
+
+    if (dto.url) {
+      const fetchResult = await fetchFileFromSafeUrl(dto.url, {
+        allowedMimeTypes: ["image/jpeg", "image/png", "image/webp", "application/pdf"],
+        maxSizeBytes: MAX_IMAGE_SIZE_BYTES,
+      });
+      fileBuffer = fetchResult.buffer;
+      contentType = fetchResult.contentType;
+      originalName = fetchResult.fileName || "tech-drawing.png";
+    } else if (dto.fileBase64) {
+      const cleanBase64 = dto.fileBase64.replace(/^data:[^;]+;base64,/, "");
+      fileBuffer = Buffer.from(cleanBase64, "base64");
+      originalName = dto.fileName || "tech-drawing.png";
+      contentType = dto.contentType || (originalName.endsWith(".pdf") ? "application/pdf" : "image/png");
+    } else {
+      throw new BadRequestError("PARAM_REQUIRED", "Необходимо передать файл (fileBase64) или ссылку (url)");
+    }
+
+    // Если передан PDF, выполняем строгую проверку структуры
+    if (contentType === "application/pdf" || originalName.endsWith(".pdf")) {
+      validatePdfBuffer(fileBuffer);
+    }
+
+    const ext = path.extname(originalName) || ".png";
+    const safeBase = path.basename(originalName, ext).replace(/[^a-zA-Z0-9_-]/g, "_");
+    const bucket = process.env.S3_PUBLIC_BUCKET || "product-images";
+    const s3Key = `products/${dto.productId}/tech/${Date.now()}-${crypto.randomBytes(4).toString("hex")}-${safeBase}${ext}`;
+
+    const uploadRes = await this.storageService.uploadFile({
+      bucket,
+      key: s3Key,
+      body: fileBuffer,
+      contentType,
+      fileName: originalName,
+      isPublic: true,
+    });
+    const imageUrl = uploadRes.publicUrl || this.storageService.getPublicUrl(bucket, s3Key);
+
+    const drawing = await this.prisma.productTechnicalDrawing.create({
+      data: {
+        productId: dto.productId,
+        title: dto.title.trim(),
+        viewType: dto.viewType || "FRONT",
+        description: dto.description?.trim() || null,
+        displayOrder: dto.displayOrder ?? 0,
+        imageUrl,
+      },
+    });
+
+    // Обратная совместимость: если у товара не заполнен primary technicalDrawingUrl, синхронизируем
+    if (!product.technicalDrawingUrl) {
+      await this.prisma.product.update({
+        where: { id: dto.productId },
+        data: { technicalDrawingUrl: imageUrl },
+      });
+    }
+
+    return {
+      success: true,
+      data: drawing,
+      message: "Технический чертеж успешно загружен",
+    };
+  }
+
+  /**
+   * GET /api/v1/admin/storage/products/:productId/technical-drawings
+   * Список всех технических чертежей товара
+   */
+  @Get("products/:productId/technical-drawings")
+  @HttpCode(HttpStatus.OK)
+  async getProductTechnicalDrawings(@Param("productId") productId: string, @Req() req: FastifyRequest) {
+    this.authenticateAdmin(req);
+
+    const drawings = await this.prisma.productTechnicalDrawing.findMany({
+      where: { productId },
+      orderBy: { displayOrder: "asc" },
+    });
+
+    return {
+      success: true,
+      data: drawings,
+      meta: { timestamp: new Date().toISOString() },
+    };
+  }
+
+  /**
+   * PATCH /api/v1/admin/storage/technical-drawings/:drawingId
+   * Редактирование заголовка, вида ракурса и порядка чертежа
+   */
+  @Patch("technical-drawings/:drawingId")
+  @HttpCode(HttpStatus.OK)
+  async updateTechnicalDrawing(
+    @Param("drawingId") drawingId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    this.authenticateAdmin(req);
+
+    const parseRes = UpdateTechnicalDrawingSchema.safeParse(body);
+    if (!parseRes.success) {
+      throw new UnprocessableEntityError("VALIDATION_ERROR", "Некорректные параметры", parseRes.error.format());
+    }
+
+    const updated = await this.prisma.productTechnicalDrawing.update({
+      where: { id: drawingId },
+      data: {
+        title: parseRes.data.title,
+        viewType: parseRes.data.viewType,
+        description: parseRes.data.description,
+        displayOrder: parseRes.data.displayOrder,
+      },
+    });
+
+    return {
+      success: true,
+      data: updated,
+      message: "Технический чертеж обновлен",
+    };
+  }
+
+  /**
+   * DELETE /api/v1/admin/storage/technical-drawings/:drawingId
+   * Удаление технического чертежа
+   */
+  @Delete("technical-drawings/:drawingId")
+  @HttpCode(HttpStatus.OK)
+  async deleteTechnicalDrawing(@Param("drawingId") drawingId: string, @Req() req: FastifyRequest) {
+    this.authenticateAdmin(req);
+
+    const drawing = await this.prisma.productTechnicalDrawing.findUnique({
+      where: { id: drawingId },
+    });
+    if (!drawing) {
+      throw new NotFoundError("DRAWING_NOT_FOUND", "Чертеж не найден");
+    }
+
+    await this.prisma.productTechnicalDrawing.delete({
+      where: { id: drawingId },
+    });
+
+    return {
+      success: true,
+      data: { id: drawingId, productId: drawing.productId },
+      message: "Технический чертеж удален",
     };
   }
 }

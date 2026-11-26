@@ -8,7 +8,7 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<User | undefined>;
   register: (data: {
     email: string;
     password: string;
@@ -92,7 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [fetchCurrentUser]);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string): Promise<User | undefined> => {
     const res = await api.post<{
       success: boolean;
       data: { user: User; accessToken: string };
@@ -103,7 +103,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem("lekalo_token", accessToken);
       setToken(accessToken);
       setUser(loggedInUser);
+      return loggedInUser;
     }
+    return undefined;
   };
 
   const register = async (data: {

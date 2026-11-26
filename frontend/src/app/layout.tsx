@@ -1,9 +1,24 @@
 import "./globals.css";
 import type { Metadata } from "next";
+import { Playfair_Display, Inter } from "next/font/google";
 import { Navbar } from "../components/layout/Navbar";
 import { Footer } from "../components/layout/Footer";
 import { AuthProvider } from "../lib/auth-context";
 import { CartProvider } from "../lib/cart-context";
+
+const playfair = Playfair_Display({
+  subsets: ["latin", "cyrillic"],
+  variable: "--font-playfair",
+  display: "swap",
+  weight: ["400", "500", "600", "700"],
+});
+
+const inter = Inter({
+  subsets: ["latin", "cyrillic"],
+  variable: "--font-inter",
+  display: "swap",
+  weight: ["300", "400", "500", "600", "700"],
+});
 
 const siteUrl =
   process.env.NEXT_PUBLIC_SITE_URL ||
@@ -16,25 +31,27 @@ const siteUrl =
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "LEKALO ZHIIDE — Цифровые выкройки одежды в PDF",
-    template: "%s | LEKALO ZHIIDE",
+    default: "LEKALOZHIYDE — ВЫКРОЙКИ ОНЛАЙН • Твоя идея. Твоя форма.",
+    template: "%s | LEKALOZHIYDE",
   },
   description:
-    "Интернет-магазин и ателье профессиональных цифровых выкроек одежды в PDF. Выкройки с припусками на швы, инструкции по пошиву, форматы A4 и плоттер. Оплата в KGS (сом).",
+    "LEKALOZHIYDE — онлайн-магазин современных выкроек одежды в PDF для самостоятельного пошива. Твоя идея. Твоя форма. Выкройки с припусками на швы, подробные инструкции, форматы A4 и плоттер. Оплата в KGS (сом).",
   keywords: [
+    "LEKALOZHIYDE",
+    "выкройки онлайн",
     "выкройки",
     "выкройки одежды",
     "цифровые выкройки PDF",
     "купить выкройки",
     "лекала женской одежды",
-    "LEKALO ZHIIDE",
     "выкройки платьев",
     "выкройки Бишкек",
     "выкройки Кыргызстан",
+    "Твоя идея. Твоя форма.",
   ],
-  authors: [{ name: "LEKALO ZHIIDE" }],
-  creator: "LEKALO ZHIIDE",
-  publisher: "LEKALO ZHIIDE",
+  authors: [{ name: "LEKALOZHIYDE" }],
+  creator: "LEKALOZHIYDE",
+  publisher: "LEKALOZHIYDE",
   formatDetection: {
     email: false,
     address: false,
@@ -44,16 +61,16 @@ export const metadata: Metadata = {
     type: "website",
     locale: "ru_RU",
     url: siteUrl,
-    siteName: "LEKALO ZHIIDE",
-    title: "LEKALO ZHIIDE — Цифровые выкройки одежды в PDF",
+    siteName: "LEKALOZHIYDE",
+    title: "LEKALOZHIYDE — ВЫКРОЙКИ ОНЛАЙН • Твоя идея. Твоя форма.",
     description:
-      "Интернет-магазин и ателье профессиональных цифровых выкроек одежды в PDF. Выкройки с припусками на швы, инструкции по пошиву, форматы A4 и плоттер.",
+      "Онлайн-магазин современных выкроек одежды в PDF для самостоятельного пошива. Твоя идея. Твоя форма. Точный крой, припуски на швы, форматы A4 и плоттер.",
   },
   twitter: {
     card: "summary_large_image",
-    title: "LEKALO ZHIIDE — Цифровые выкройки одежды в PDF",
+    title: "LEKALOZHIYDE — ВЫКРОЙКИ ОНЛАЙН",
     description:
-      "Интернет-магазин и ателье профессиональных цифровых выкроек одежды в PDF. Выкройки с припусками на швы, форматы A4 и плоттер.",
+      "Современные выкройки одежды в PDF для самостоятельного пошива. Твоя идея. Твоя форма.",
   },
   robots: {
     index: true,
@@ -67,8 +84,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ru">
-      <body className="antialiased flex flex-col min-h-screen selection:bg-brand-200 selection:text-brand-900">
+    <html lang="ru" className={`${playfair.variable} ${inter.variable}`}>
+      <body className="antialiased flex flex-col min-h-screen text-brand-graphite bg-white selection:bg-brand-ivory selection:text-brand-chocolate">
         <AuthProvider>
           <CartProvider>
             <Navbar />
