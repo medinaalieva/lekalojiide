@@ -82,6 +82,10 @@ export interface ProductTechnicalDrawing {
   viewType: "FRONT" | "BACK" | "SIDE" | "DETAIL" | "CONSTRUCTION" | string;
   description?: string | null;
   displayOrder?: number;
+  annotationsJson?: any;
+  version?: number;
+  status?: string;
+  compositeImageUrl?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }

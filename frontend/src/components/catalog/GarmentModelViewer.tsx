@@ -57,6 +57,13 @@ export default function GarmentModelViewer({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const activeModel = models[activeModelIndex] || models[0];
+  const isDemoModel = Boolean(
+    activeModel?.title?.includes("ДЕМО") || 
+    activeModel?.title?.includes("Тест") || 
+    activeModel?.description?.includes("Тестовая") || 
+    activeModel?.description?.includes("Инженерный") || 
+    activeModel?.modelUrl?.includes("sample")
+  );
 
   // Dynamic client-side import for @google/model-viewer
   useEffect(() => {
@@ -163,9 +170,16 @@ export default function GarmentModelViewer({
             3D
           </span>
           <div>
-            <span className="font-semibold text-neutral-800">{activeModel.title || "Интерактивная 3D-примерка"}</span>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-neutral-800">{activeModel.title || "Интерактивная 3D-примерка"}</span>
+              {isDemoModel && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold tracking-wider bg-amber-100 text-amber-800 border border-amber-300">
+                  ДЕМО-ОБРАЗЕЦ
+                </span>
+              )}
+            </div>
             {activeModel.sampleSize && (
-              <span className="ml-2 inline-block px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 text-[11px]">
+              <span className="inline-block px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 text-[11px] mt-0.5">
                 Размер образца: {activeModel.sampleSize}
               </span>
             )}
@@ -346,13 +360,26 @@ export default function GarmentModelViewer({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <div>
-            <p className="text-[12px] text-neutral-700 leading-snug">
-              <strong className="font-semibold text-neutral-900">Прозрачность посадки:</strong> 3D-модель изделия смоделирована в САПР (CLO3D) для базового размера{" "}
-              <span className="font-semibold text-neutral-900">{activeModel.sampleSize || "44"}</span>.
-            </p>
-            <p className="text-[11px] text-neutral-500 mt-0.5">
-              Для пошива вы получите выкройки точной градации на выбранный размер и рост в формате PDF (А4 и плоттер).
-            </p>
+            {isDemoModel ? (
+              <>
+                <p className="text-[12px] text-amber-900 font-semibold leading-snug">
+                  Инженерный демо-образец 3D-рендера (тест движка WebGL / model-viewer)
+                </p>
+                <p className="text-[11px] text-neutral-600 mt-0.5">
+                  Данный объект демонстрирует интерактивное вращение и освещение. Официальная симуляция посадки ткани из CLO3D подготавливается конструктором.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-[12px] text-neutral-700 leading-snug">
+                  <strong className="font-semibold text-neutral-900">Прозрачность посадки:</strong> 3D-модель изделия смоделирована в САПР (CLO3D) для базового размера{" "}
+                  <span className="font-semibold text-neutral-900">{activeModel.sampleSize || "44"}</span>.
+                </p>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  Для пошива вы получите выкройки точной градации на выбранный размер и рост в формате PDF (А4 и плоттер).
+                </p>
+              </>
+            )}
           </div>
         </div>
 

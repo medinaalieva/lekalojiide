@@ -10,6 +10,7 @@ import { Button } from "../../../components/ui/Button";
 import { DifficultyBadge } from "../../../components/ui/Badge";
 import { ProductCard } from "../../../components/catalog/ProductCard";
 import GarmentModelViewer from "../../../components/catalog/GarmentModelViewer";
+import CadAnnotationOverlay from "../../../components/catalog/CadAnnotationOverlay";
 import {
   Scissors,
   Check,
@@ -162,6 +163,7 @@ export default function ProductDetailView({
   const [cadZoomLevel, setCadZoomLevel] = useState(1);
   const [cadPan, setCadPan] = useState({ x: 0, y: 0 });
   const [isDraggingCad, setIsDraggingCad] = useState(false);
+  const [showCadAnnotations, setShowCadAnnotations] = useState(true);
   const cadDragStartRef = useRef({ x: 0, y: 0 });
 
   // Purchase Mode: "single" | "bundle"
@@ -1362,16 +1364,21 @@ export default function ProductDetailView({
                   )}
 
                   <div className="relative aspect-video max-h-72 bg-white border border-atelier-border rounded-lg overflow-hidden flex items-center justify-center group shadow-xs">
-                    <img
-                      src={currentDrawing.imageUrl}
-                      alt={currentDrawing.title || `Конструктивный CAD-чертеж выкройки — ${product?.title}`}
-                      className="max-h-full max-w-full object-contain cursor-zoom-in transition-transform duration-200 group-hover:scale-[1.02]"
-                      onClick={() => {
-                        setCadZoomLevel(1);
-                        setCadPan({ x: 0, y: 0 });
-                        setCadLightboxOpen(true);
-                      }}
-                    />
+                    <div className="relative max-h-full max-w-full flex items-center justify-center">
+                      <img
+                        src={currentDrawing.imageUrl}
+                        alt={currentDrawing.title || `Конструктивный CAD-чертеж выкройки — ${product?.title}`}
+                        className="max-h-full max-w-full object-contain cursor-zoom-in transition-transform duration-200 group-hover:scale-[1.02]"
+                        onClick={() => {
+                          setCadZoomLevel(1);
+                          setCadPan({ x: 0, y: 0 });
+                          setCadLightboxOpen(true);
+                        }}
+                      />
+                      {currentDrawing.annotationsJson && (
+                        <CadAnnotationOverlay annotationsJson={currentDrawing.annotationsJson} />
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
@@ -1380,7 +1387,7 @@ export default function ProductDetailView({
                         setCadLightboxOpen(true);
                       }}
                       aria-label="Открыть технический чертеж на весь экран"
-                      className="absolute bottom-2.5 right-2.5 px-2.5 py-1.5 bg-neutral-900/85 hover:bg-neutral-900 text-white rounded-md shadow-md text-xs font-medium flex items-center space-x-1.5 transition-all focus:outline-none focus:ring-2 focus:ring-neutral-500 backdrop-blur-xs"
+                      className="absolute bottom-2.5 right-2.5 px-2.5 py-1.5 bg-neutral-900/85 hover:bg-neutral-900 text-white rounded-md shadow-md text-xs font-medium flex items-center space-x-1.5 transition-all focus:outline-none focus:ring-2 focus:ring-neutral-500 backdrop-blur-xs z-10"
                     >
                       <ZoomIn className="w-3.5 h-3.5" />
                       <span>Увеличить чертеж</span>
@@ -1620,6 +1627,24 @@ export default function ProductDetailView({
                 <ZoomIn className="w-4 h-4" />
               </button>
 
+              {/* CAD Annotations toggle if annotations exist */}
+              {currentDrawing.annotationsJson && (
+                <button
+                  type="button"
+                  onClick={() => setShowCadAnnotations(!showCadAnnotations)}
+                  aria-label="Переключить отображение CAD-аннотаций"
+                  className={`px-2.5 py-1.5 text-xs rounded-lg border transition-all flex items-center gap-1.5 min-h-[36px] ${
+                    showCadAnnotations
+                      ? "bg-[#B77D78] text-white border-[#B77D78]"
+                      : "bg-white/10 text-white/80 border-white/20 hover:bg-white/20"
+                  }`}
+                  title={showCadAnnotations ? "Скрыть CAD-разметку" : "Показать CAD-разметку"}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">CAD-разметка</span>
+                </button>
+              )}
+
               {/* Close Button */}
               <button
                 type="button"
@@ -1715,12 +1740,19 @@ export default function ProductDetailView({
                 }
               }}
             >
-              <img
-                src={currentDrawing.imageUrl}
-                alt={currentDrawing.title || `Конструктивный CAD-чертеж — ${product.title}`}
-                draggable={false}
-                className="max-h-[78vh] object-contain rounded-lg bg-white p-3 shadow-2xl transition-shadow"
-              />
+              <div className="relative inline-block">
+                <img
+                  src={currentDrawing.imageUrl}
+                  alt={currentDrawing.title || `Конструктивный CAD-чертеж — ${product.title}`}
+                  draggable={false}
+                  className="max-h-[78vh] object-contain rounded-lg bg-white p-3 shadow-2xl transition-shadow"
+                />
+                {showCadAnnotations && currentDrawing.annotationsJson && (
+                  <div className="absolute inset-0 p-3 pointer-events-none">
+                    <CadAnnotationOverlay annotationsJson={currentDrawing.annotationsJson} />
+                  </div>
+                )}
+              </div>
             </div>
           </main>
 

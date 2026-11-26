@@ -155,18 +155,38 @@ model ProductInstruction {
 }
 
 model ProductTechnicalDrawing {
-  id           String   @id @default(uuid()) @db.Uuid
-  productId    String   @map("product_id") @db.Uuid
-  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  imageUrl     String   @map("image_url") @db.VarChar(1000)
-  title        String   @db.VarChar(255)
-  viewType     String   @default("FRONT") @map("view_type") @db.VarChar(50) // FRONT, BACK, SIDE, DETAIL, CONSTRUCTION
-  description  String?  @db.Text
-  displayOrder Int      @default(0) @map("display_order")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  id                String                           @id @default(uuid()) @db.Uuid
+  productId         String                           @map("product_id") @db.Uuid
+  product           Product                          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  imageUrl          String                           @map("image_url") @db.VarChar(1000)
+  title             String                           @db.VarChar(255)
+  viewType          String                           @default("FRONT") @map("view_type") @db.VarChar(50) // FRONT, BACK, SIDE, DETAIL, CONSTRUCTION
+  description       String?                          @db.Text
+  displayOrder      Int                              @default(0) @map("display_order")
+  annotationsJson   Json?                            @map("annotations_json")
+  version           Int                              @default(1)
+  status            String                           @default("DRAFT") @db.VarChar(50) // DRAFT, PUBLISHED
+  compositeImageUrl String?                          @map("composite_image_url") @db.VarChar(1000)
+  createdAt         DateTime                         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime                         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  versions          ProductTechnicalDrawingVersion[]
 
   @@map("product_technical_drawings")
+}
+
+model ProductTechnicalDrawingVersion {
+  id                String                  @id @default(uuid()) @db.Uuid
+  drawingId         String                  @map("drawing_id") @db.Uuid
+  drawing           ProductTechnicalDrawing @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+  version           Int
+  annotationsJson   Json?                   @map("annotations_json")
+  compositeImageUrl String?                 @map("composite_image_url") @db.VarChar(1000)
+  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz
+  createdBy         String?                 @map("created_by") @db.Uuid
+
+  @@unique([drawingId, version], map: "idx_drawing_versions_drawing_version")
+  @@index([drawingId], map: "idx_drawing_versions_drawing_id")
+  @@map("product_technical_drawing_versions")
 }
 
 model ProductModel3D {

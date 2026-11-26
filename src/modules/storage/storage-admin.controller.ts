@@ -145,6 +145,12 @@ const UpdateTechnicalDrawingSchema = z.object({
   displayOrder: z.number().int().optional(),
 });
 
+const SaveDrawingAnnotationsSchema = z.object({
+  annotationsJson: z.any().optional(),
+  compositeImageUrl: z.string().optional().nullable(),
+  status: z.enum(["DRAFT", "PUBLISHED"]).optional(),
+});
+
 @Controller("admin/storage")
 export class StorageAdminController {
   private readonly logger = new Logger(StorageAdminController.name);
@@ -1903,6 +1909,172 @@ export class StorageAdminController {
       success: true,
       data: { id: drawingId, productId: drawing.productId },
       message: "Технический чертеж удален",
+    };
+  }
+
+  /**
+   * PATCH /api/v1/admin/storage/technical-drawings/:drawingId/annotations
+   * Сохранение черновика или чистовика аннотаций CAD-студии
+   */
+  @Patch("technical-drawings/:drawingId/annotations")
+  @HttpCode(HttpStatus.OK)
+  async saveDrawingAnnotations(
+    @Param("drawingId") drawingId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.authenticateAdmin(req);
+
+    const parseRes = SaveDrawingAnnotationsSchema.safeParse(body);
+    if (!parseRes.success) {
+      throw new UnprocessableEntityError("VALIDATION_ERROR", "Некорректные параметры аннотаций", parseRes.error.format());
+    }
+
+    const currentDrawing = await this.prisma.productTechnicalDrawing.findUnique({
+      where: { id: drawingId },
+    });
+    if (!currentDrawing) {
+      throw new NotFoundError("DRAWING_NOT_FOUND", "Чертеж не найден");
+    }
+
+    const newVersion = (currentDrawing.version || 1) + 1;
+    const { annotationsJson, compositeImageUrl, status } = parseRes.data;
+
+    // Обновляем чертеж
+    const updated = await this.prisma.productTechnicalDrawing.update({
+      where: { id: drawingId },
+      data: {
+        ...(annotationsJson !== undefined ? { annotationsJson } : {}),
+        ...(compositeImageUrl !== undefined ? { compositeImageUrl } : {}),
+        ...(status ? { status } : {}),
+        version: newVersion,
+      },
+    });
+
+    // Сохраняем слепок в историю версий
+    await this.prisma.productTechnicalDrawingVersion.create({
+      data: {
+        drawingId,
+        version: newVersion,
+        annotationsJson: annotationsJson ?? currentDrawing.annotationsJson,
+        compositeImageUrl: compositeImageUrl ?? currentDrawing.compositeImageUrl,
+        createdBy: user.sub,
+      },
+    });
+
+    return {
+      success: true,
+      data: updated,
+      message: "Аннотации чертежа успешно сохранены",
+    };
+  }
+
+  /**
+   * GET /api/v1/admin/storage/technical-drawings/:drawingId/versions
+   * Получение истории ревизий аннотаций
+   */
+  @Get("technical-drawings/:drawingId/versions")
+  @HttpCode(HttpStatus.OK)
+  async getDrawingVersions(@Param("drawingId") drawingId: string, @Req() req: FastifyRequest) {
+    this.authenticateAdmin(req);
+
+    const versions = await this.prisma.productTechnicalDrawingVersion.findMany({
+      where: { drawingId },
+      orderBy: { version: "desc" },
+      take: 30,
+    });
+
+    return {
+      success: true,
+      data: versions,
+      meta: { timestamp: new Date().toISOString() },
+    };
+  }
+
+  /**
+   * POST /api/v1/admin/storage/technical-drawings/:drawingId/restore-version/:version
+   * Восстановление аннотаций из выбранной ревизии
+   */
+  @Post("technical-drawings/:drawingId/restore-version/:version")
+  @HttpCode(HttpStatus.OK)
+  async restoreDrawingVersion(
+    @Param("drawingId") drawingId: string,
+    @Param("version") versionStr: string,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.authenticateAdmin(req);
+    const targetVersion = parseInt(versionStr, 10);
+    if (isNaN(targetVersion)) {
+      throw new BadRequestError("INVALID_VERSION", "Номер версии должен быть целым числом");
+    }
+
+    const versionRecord = await this.prisma.productTechnicalDrawingVersion.findFirst({
+      where: { drawingId, version: targetVersion },
+    });
+    if (!versionRecord) {
+      throw new NotFoundError("VERSION_NOT_FOUND", `Ревизия #${targetVersion} не найдена`);
+    }
+
+    const currentDrawing = await this.prisma.productTechnicalDrawing.findUnique({
+      where: { id: drawingId },
+    });
+    if (!currentDrawing) {
+      throw new NotFoundError("DRAWING_NOT_FOUND", "Чертеж не найден");
+    }
+
+    const newVersion = (currentDrawing.version || 1) + 1;
+
+    const updated = await this.prisma.productTechnicalDrawing.update({
+      where: { id: drawingId },
+      data: {
+        annotationsJson: versionRecord.annotationsJson as any,
+        compositeImageUrl: versionRecord.compositeImageUrl,
+        version: newVersion,
+      },
+    });
+
+    await this.prisma.productTechnicalDrawingVersion.create({
+      data: {
+        drawingId,
+        version: newVersion,
+        annotationsJson: versionRecord.annotationsJson as any,
+        compositeImageUrl: versionRecord.compositeImageUrl,
+        createdBy: user.sub,
+      },
+    });
+
+    return {
+      success: true,
+      data: updated,
+      message: `Аннотации успешно восстановлены из ревизии #${targetVersion}`,
+    };
+  }
+
+  /**
+   * POST /api/v1/admin/storage/technical-drawings/:drawingId/publish
+   * Публикация аннотаций чертежа в витрину для покупателей
+   */
+  @Post("technical-drawings/:drawingId/publish")
+  @HttpCode(HttpStatus.OK)
+  async publishDrawingAnnotations(
+    @Param("drawingId") drawingId: string,
+    @Body() body: { compositeImageUrl?: string },
+    @Req() req: FastifyRequest
+  ) {
+    this.authenticateAdmin(req);
+
+    const updated = await this.prisma.productTechnicalDrawing.update({
+      where: { id: drawingId },
+      data: {
+        status: "PUBLISHED",
+        ...(body?.compositeImageUrl ? { compositeImageUrl: body.compositeImageUrl } : {}),
+      },
+    });
+
+    return {
+      success: true,
+      data: updated,
+      message: "Чертеж и аннотации опубликованы для покупателей в витрине",
     };
   }
 }

@@ -57,7 +57,7 @@ const FALLBACK_PRODUCT_DETAILS: Record<string, any> = {
     models3d: [
       {
         id: "model-palto-1",
-        title: "3D-примерка пальто «Чолпон» (Терракот)",
+        title: "[ДЕМО-ОБРАЗЕЦ] Тест 3D-рендера",
         modelUrl: "/models/palto-cholpon-sample.glb",
         posterUrl: "/images/products/palto-oversayz-cholpon-cover.jpg",
         sampleSize: "44 / 170 см",
@@ -67,7 +67,7 @@ const FALLBACK_PRODUCT_DETAILS: Record<string, any> = {
         isPublished: true,
         version: 1,
         displayOrder: 1,
-        description: "Интерактивная 3D-модель посадки изделия, экспортированная из CLO3D для базового размера 44.",
+        description: "Инженерный тестовый образец для проверки работы 3D-движка в браузере. Финальная симуляция посадки из САПР CLO3D ожидается от конструктора.",
       },
     ],
     modelParameters: "Рост модели на фото 172 см, параметры 86-62-92, на модели надет размер 44, ростовая группа 170–176 см.",

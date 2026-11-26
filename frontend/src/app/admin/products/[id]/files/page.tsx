@@ -33,8 +33,10 @@ import {
   Compass,
   Play,
   RotateCcw,
+  PenTool,
 } from "lucide-react";
 import GarmentModelViewer from "@/components/catalog/GarmentModelViewer";
+import CadStudioEditor from "@/components/admin/cad/CadStudioEditor";
 
 interface ProductImage {
   id: string;
@@ -125,6 +127,10 @@ interface ProductTechnicalDrawingItem {
   viewType: "FRONT" | "BACK" | "SIDE" | "DETAIL" | "CONSTRUCTION" | string;
   description: string | null;
   displayOrder: number;
+  annotationsJson?: any;
+  version?: number;
+  status?: string;
+  compositeImageUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -283,8 +289,9 @@ export default function ProductFilesPage({
   const [togglingModelId, setTogglingModelId] = useState<string | null>(null);
   const [deletingModelId, setDeletingModelId] = useState<string | null>(null);
 
-  // Состояние технических чертежей (Stage 7)
+  // Состояние технических чертежей (Stage 7 & 7.1)
   const [technicalDrawingsList, setTechnicalDrawingsList] = useState<ProductTechnicalDrawingItem[]>([]);
+  const [editingCadDrawing, setEditingCadDrawing] = useState<ProductTechnicalDrawingItem | null>(null);
   const [drawingTitle, setDrawingTitle] = useState<string>("");
   const [drawingViewType, setDrawingViewType] = useState<string>("FRONT");
   const [drawingDescription, setDrawingDescription] = useState<string>("");
@@ -2612,27 +2619,53 @@ export default function ProductFilesPage({
                               {drw.description}
                             </p>
                           )}
+                          <div className="mt-2 flex items-center gap-1.5">
+                            {drw.status === "PUBLISHED" ? (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                Опубликовано (v{drw.version || 1})
+                              </span>
+                            ) : drw.annotationsJson ? (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                                Черновик CAD (v{drw.version || 1})
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-neutral-400">
+                                Без аннотаций
+                              </span>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="pt-2 border-t border-neutral-100 flex items-center justify-between">
-                          <a
-                            href={drw.imageUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[11px] text-brand-700 hover:text-brand-950 flex items-center gap-1 font-medium"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Открыть</span>
-                          </a>
+                        <div className="pt-2 border-t border-neutral-100 flex items-center justify-between gap-1">
                           <button
                             type="button"
-                            disabled={deletingDrawingId === drw.id}
-                            onClick={() => handleDeleteDrawing(drw.id)}
-                            className="text-[11px] text-red-600 hover:text-red-800 p-1 rounded hover:bg-red-50 transition-colors"
-                            title="Удалить чертеж"
+                            onClick={() => setEditingCadDrawing(drw)}
+                            className="text-[11px] bg-brand-50 hover:bg-brand-100 text-brand-900 px-2 py-1 rounded font-medium flex items-center gap-1 border border-brand-200 transition-colors shadow-xs"
+                            title="Открыть CAD-студию для добавления аннотаций"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <PenTool className="w-3.5 h-3.5 text-brand-700" />
+                            <span>CAD-студия</span>
                           </button>
+                          <div className="flex items-center gap-1">
+                            <a
+                              href={drw.imageUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] text-brand-700 hover:text-brand-950 p-1 rounded hover:bg-neutral-50 transition-colors"
+                              title="Просмотр исходного файла"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </a>
+                            <button
+                              type="button"
+                              disabled={deletingDrawingId === drw.id}
+                              onClick={() => handleDeleteDrawing(drw.id)}
+                              className="text-[11px] text-red-600 hover:text-red-800 p-1 rounded hover:bg-red-50 transition-colors"
+                              title="Удалить чертеж"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -3626,6 +3659,19 @@ export default function ProductFilesPage({
             </div>
           </div>
         </div>
+      )}
+
+      {/* МОДАЛЬНЫЙ ПОЛНОЭКРАННЫЙ РЕДАКТОР CAD-СТУДИИ (STAGE 7.1) */}
+      {editingCadDrawing && (
+        <CadStudioEditor
+          drawing={editingCadDrawing}
+          onClose={() => setEditingCadDrawing(null)}
+          onSaved={(updated) => {
+            setTechnicalDrawingsList((prev) =>
+              prev.map((d) => (d.id === updated.id ? { ...d, ...updated } : d))
+            );
+          }}
+        />
       )}
     </div>
   );
