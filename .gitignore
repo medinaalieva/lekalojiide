@@ -28,6 +28,7 @@ yarn-error.log*
 scratch/
 *.sql.gz
 *.sql
+*.dump
 !prisma/migrations/**/*.sql
 
 # OS & IDE

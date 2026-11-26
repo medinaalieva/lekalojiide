@@ -110,6 +110,7 @@ model Product {
   isPopular            Boolean         @default(false) @map("is_popular")
   technicalDrawingUrl  String?         @map("technical_drawing_url") @db.VarChar(1000)
   videoUrl             String?         @map("video_url") @db.VarChar(1000)
+  readinessStatus      String          @default("NO_FILES") @map("readiness_status") @db.VarChar(50)
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -207,6 +208,7 @@ model ProductModel3D {
   sampleSize     String?         @map("sample_size") @db.VarChar(50)
   colorName      String?         @map("color_name") @db.VarChar(100)
   isPublished    Boolean         @default(true) @map("is_published")
+  isDemo         Boolean         @default(false) @map("is_demo")
   version        Int             @default(1)
   displayOrder   Int             @default(0) @map("display_order")
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
@@ -325,6 +327,9 @@ model FileVersion {
   fileSizeBytes    BigInt       @map("file_size_bytes")
   mimeType         String       @default("application/pdf") @map("mime_type") @db.VarChar(100)
   checksumSha256   String       @map("checksum_sha256") @db.VarChar(64)
+  isVerified       Boolean      @default(true) @map("is_verified")
+  pdfPageCount     Int?         @map("pdf_page_count")
+  pdfVersion       String?      @map("pdf_version") @db.VarChar(20)
   changelog        String?      @db.Text
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
 

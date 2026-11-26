@@ -100,6 +100,8 @@ const UploadModel3DSchema = z.object({
   sampleSize: z.string().max(50).optional().nullable(),
   colorName: z.string().max(100).optional().nullable(),
   isPublished: z.boolean().optional().default(true),
+  isDemo: z.boolean().optional().default(false),
+  replaceModelId: z.string().uuid().optional().nullable(),
   displayOrder: z.number().int().optional().default(0),
   // Вариант 1: Загрузка файла модели с компьютера (Base64)
   fileBase64: z.string().optional(),
@@ -119,6 +121,7 @@ const UpdateModel3DSchema = z.object({
   sampleSize: z.string().max(50).optional().nullable(),
   colorName: z.string().max(100).optional().nullable(),
   isPublished: z.boolean().optional(),
+  isDemo: z.boolean().optional(),
   displayOrder: z.number().int().optional(),
   posterUrl: z.string().url().optional().nullable(),
   variantId: z.string().uuid().optional().nullable(),
@@ -420,7 +423,7 @@ export class StorageAdminController {
     }
 
     // 1. Валидация подлинности и структуры PDF-документа (P0-1)
-    validatePdfBuffer(fileBuffer);
+    const pdfValidation = validatePdfBuffer(fileBuffer);
 
     // 2. Проверка соответствия принадлежности варианта указанному товару
     if (dto.productId && variant.productId !== dto.productId) {
@@ -486,6 +489,9 @@ export class StorageAdminController {
         fileSizeBytes: BigInt(uploadRes.fileSizeBytes),
         checksumSha256: uploadRes.sha256Hash,
         mimeType: "application/pdf",
+        isVerified: true,
+        pdfPageCount: pdfValidation.pageCount,
+        pdfVersion: pdfValidation.version,
         changelog: dto.changelog || (nextVersionNumber === 1 ? "Первоначальная загрузка" : `Обновление версии v${nextVersionNumber}`),
       },
     });
@@ -619,8 +625,9 @@ export class StorageAdminController {
       }
 
       // 1. Валидация подлинности и структуры PDF (P0-1)
+      let pdfValidation: any;
       try {
-        validatePdfBuffer(fileBuffer);
+        pdfValidation = validatePdfBuffer(fileBuffer);
       } catch (valErr: any) {
         results.push({
           fileName: cleanName,
@@ -772,6 +779,9 @@ export class StorageAdminController {
               uploadRes.sha256Hash ||
               crypto.createHash("sha256").update(fileBuffer).digest("hex"),
             mimeType: "application/pdf",
+            isVerified: true,
+            pdfPageCount: pdfValidation?.pageCount || null,
+            pdfVersion: pdfValidation?.version || null,
             changelog:
               item.changelog ||
               (nextVersionNumber === 1
@@ -905,10 +915,122 @@ export class StorageAdminController {
       fileSizeBytes: Number(m.fileSizeBytes),
     }));
 
+    // =========================================================================
+    // STAGE 8: РАСЧЕТ ПРОИЗВОДСТВЕННОЙ ГОТОВНОСТИ И МАТРИЦЫ ПОЛНОТЫ ЛЕКАЛ
+    // =========================================================================
+    const activeVariants = product.variants.filter((v) => v.isActive && v.size.code !== "ALL");
+    const totalActiveVariants = activeVariants.length;
+    const preparedVariants = activeVariants.filter((v) => {
+      const pat = v.digitalFiles.find((df) => df.fileType === FileType.PATTERN);
+      if (!pat || !pat.currentVersion) return false;
+      const sizeBytes = Number(pat.currentVersion.fileSizeBytes);
+      return sizeBytes >= 1024;
+    });
+    const preparedCount = preparedVariants.length;
+    const missingCount = Math.max(0, totalActiveVariants - preparedCount);
+
+    let calculatedStatus = "NO_FILES";
+    if (totalActiveVariants === 0 || preparedCount === 0) {
+      calculatedStatus = "NO_FILES";
+    } else if (preparedCount < totalActiveVariants) {
+      calculatedStatus = "PARTIALLY_PREPARED";
+    } else {
+      calculatedStatus = product.isActive ? "PUBLISHED" : "READY_FOR_PUBLICATION";
+    }
+
+    if ((product as any).readinessStatus !== calculatedStatus) {
+      await this.prisma.product.update({
+        where: { id: productId },
+        data: { readinessStatus: calculatedStatus },
+      });
+    }
+
+    // Собираем упорядоченные уникальные размеры и роста
+    const uniqueSizes = Array.from(
+      new Map(
+        product.variants
+          .filter((v) => v.size.code !== "ALL")
+          .map((v) => [v.size.id, v.size])
+      ).values()
+    ).sort((a, b) => a.displayOrder - b.displayOrder);
+
+    const uniqueHeights = Array.from(
+      new Map(product.variants.map((v) => [v.height.id, v.height])).values()
+    ).sort((a, b) => a.displayOrder - b.displayOrder);
+
+    const completenessMatrix = uniqueHeights.map((h) => {
+      const sizeCells = uniqueSizes.map((s) => {
+        const a4Variant = product.variants.find(
+          (v) =>
+            v.sizeId === s.id &&
+            v.heightId === h.id &&
+            (v.format.code === "A4" || v.format.code === "PDF_A4")
+        );
+        const plotterVariant = product.variants.find(
+          (v) =>
+            v.sizeId === s.id &&
+            v.heightId === h.id &&
+            (v.format.code === "PLOTTER_900" || v.format.code === "PLOTTER")
+        );
+
+        const a4File = a4Variant?.digitalFiles?.find(
+          (f) => f.fileType === FileType.PATTERN
+        )?.currentVersion;
+        const plotterFile = plotterVariant?.digitalFiles?.find(
+          (f) => f.fileType === FileType.PATTERN
+        )?.currentVersion;
+
+        const hasA4 = Boolean(a4File && Number(a4File.fileSizeBytes) >= 1024);
+        const hasPlotter = Boolean(plotterFile && Number(plotterFile.fileSizeBytes) >= 1024);
+
+        return {
+          sizeId: s.id,
+          sizeCode: s.code,
+          sizeLabel: s.label,
+          a4: {
+            variantId: a4Variant?.id || null,
+            sku: a4Variant?.sku || null,
+            hasFile: hasA4,
+            fileSizeBytes: a4File ? Number(a4File.fileSizeBytes) : null,
+            fileName: a4File?.originalFileName || null,
+            versionNumber: a4File?.versionNumber || null,
+          },
+          plotter: {
+            variantId: plotterVariant?.id || null,
+            sku: plotterVariant?.sku || null,
+            hasFile: hasPlotter,
+            fileSizeBytes: plotterFile ? Number(plotterFile.fileSizeBytes) : null,
+            fileName: plotterFile?.originalFileName || null,
+            versionNumber: plotterFile?.versionNumber || null,
+          },
+          isComplete: hasA4 && hasPlotter,
+        };
+      });
+
+      return {
+        heightId: h.id,
+        heightCode: h.code,
+        heightLabel: h.label,
+        sizes: sizeCells,
+      };
+    });
+
     return {
       success: true,
       data: {
         ...product,
+        readinessStatus: calculatedStatus,
+        readiness: {
+          status: calculatedStatus,
+          totalVariants: totalActiveVariants,
+          preparedVariants: preparedCount,
+          missingVariants: missingCount,
+          completionPercent:
+            totalActiveVariants > 0
+              ? Math.round((preparedCount / totalActiveVariants) * 100)
+              : 0,
+          matrix: completenessMatrix,
+        },
         variants: serializedVariants,
         instructions: serializedInstructions,
         models3d: serializedModels3d,
@@ -1582,11 +1704,26 @@ export class StorageAdminController {
     }
 
     // Определяем номер версии для версионирования моделей изделия
-    const lastModel = await this.prisma.productModel3D.findFirst({
-      where: { productId: dto.productId },
-      orderBy: { version: "desc" },
-    });
-    const version = (lastModel?.version ?? 0) + 1;
+    let version = 1;
+    if (dto.replaceModelId) {
+      const targetModel = await this.prisma.productModel3D.findUnique({
+        where: { id: dto.replaceModelId },
+      });
+      if (targetModel && targetModel.productId === dto.productId) {
+        version = targetModel.version + 1;
+        // Архивируем заменяемую версию (снимаем публикацию)
+        await this.prisma.productModel3D.update({
+          where: { id: targetModel.id },
+          data: { isPublished: false },
+        });
+      }
+    } else {
+      const lastModel = await this.prisma.productModel3D.findFirst({
+        where: { productId: dto.productId },
+        orderBy: { version: "desc" },
+      });
+      version = (lastModel?.version ?? 0) + 1;
+    }
 
     const createdModel = await this.prisma.productModel3D.create({
       data: {
@@ -1604,6 +1741,7 @@ export class StorageAdminController {
         sampleSize: dto.sampleSize?.trim() || null,
         colorName: dto.colorName?.trim() || null,
         isPublished: dto.isPublished ?? true,
+        isDemo: dto.isDemo ?? false,
         version,
         displayOrder: dto.displayOrder ?? 0,
       },
@@ -1689,6 +1827,7 @@ export class StorageAdminController {
         sampleSize: parseRes.data.sampleSize,
         colorName: parseRes.data.colorName,
         isPublished: parseRes.data.isPublished,
+        isDemo: parseRes.data.isDemo !== undefined ? parseRes.data.isDemo : existing.isDemo,
         displayOrder: parseRes.data.displayOrder,
         posterUrl: parseRes.data.posterUrl,
         variantId: parseRes.data.variantId,

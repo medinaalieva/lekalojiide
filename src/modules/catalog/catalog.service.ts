@@ -584,6 +584,7 @@ export class CatalogService {
       technicalDrawingUrl: product.technicalDrawingUrl,
       videoUrl: product.videoUrl,
       currency: "KGS",
+      readinessStatus: (product as any).readinessStatus || "NO_FILES",
       difficultyLevel: product.difficultyLevel,
       fabricDetails: product.fabricDetails,
       category: product.category,
@@ -616,6 +617,7 @@ export class CatalogService {
         sampleSize: m.sampleSize,
         colorName: m.colorName,
         isPublished: m.isPublished,
+        isDemo: Boolean(m.isDemo),
         version: m.version,
         displayOrder: m.displayOrder,
         variant: m.variant
@@ -751,6 +753,7 @@ export class CatalogService {
       technicalDrawingUrl: product.technicalDrawingUrl,
       videoUrl: product.videoUrl,
       currency: "KGS",
+      readinessStatus: (product as any).readinessStatus || "NO_FILES",
       difficultyLevel: product.difficultyLevel,
       fabricDetails: product.fabricDetails,
       isActive: product.isActive,
@@ -786,6 +789,7 @@ export class CatalogService {
         sampleSize: m.sampleSize,
         colorName: m.colorName,
         isPublished: m.isPublished,
+        isDemo: Boolean(m.isDemo),
         version: m.version,
         displayOrder: m.displayOrder,
         variant: m.variant

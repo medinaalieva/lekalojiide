@@ -106,6 +106,7 @@ export interface ProductModel3D {
   sampleSize?: string | null;
   colorName?: string | null;
   isPublished?: boolean;
+  isDemo?: boolean;
   version?: number;
   displayOrder?: number;
   variant?: {
@@ -162,6 +163,7 @@ export interface Product {
   technicalDrawingUrl?: string | null;
   videoUrl?: string | null;
   currency?: string;
+  readinessStatus?: string;
   availableSizes?: Array<{ code: string; label: string }>;
   isActive?: boolean;
   coverImage?: string;

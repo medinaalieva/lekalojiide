@@ -108,6 +108,7 @@ interface ProductModel3DItem {
   isPublished: boolean;
   version: number;
   displayOrder: number;
+  isDemo?: boolean;
   variant?: {
     id: string;
     sku: string;
@@ -117,6 +118,45 @@ interface ProductModel3DItem {
   } | null;
   createdAt: string;
   updatedAt: string;
+}
+
+interface CompletenessCell {
+  sizeId: string;
+  sizeCode: string;
+  sizeLabel: string;
+  a4: {
+    variantId: string | null;
+    sku: string | null;
+    hasFile: boolean;
+    fileSizeBytes: number | null;
+    fileName: string | null;
+    versionNumber: number | null;
+  };
+  plotter: {
+    variantId: string | null;
+    sku: string | null;
+    hasFile: boolean;
+    fileSizeBytes: number | null;
+    fileName: string | null;
+    versionNumber: number | null;
+  };
+  isComplete: boolean;
+}
+
+interface CompletenessRow {
+  heightId: string;
+  heightCode: string;
+  heightLabel: string;
+  sizes: CompletenessCell[];
+}
+
+interface ProductReadiness {
+  status: "NO_FILES" | "PARTIALLY_PREPARED" | "READY_FOR_PUBLICATION" | "PUBLISHED" | string;
+  totalVariants: number;
+  preparedVariants: number;
+  missingVariants: number;
+  completionPercent: number;
+  matrix: CompletenessRow[];
 }
 
 interface ProductTechnicalDrawingItem {
@@ -143,6 +183,8 @@ interface ProductStorageDetails {
   bundlePrice: number | null;
   hasBundleOption: boolean;
   isActive: boolean;
+  readinessStatus?: string;
+  readiness?: ProductReadiness;
   technicalDrawingUrl: string | null;
   videoUrl: string | null;
   category: { id: string; title: string; slug: string };
@@ -278,6 +320,8 @@ export default function ProductFilesPage({
   const [model3dDescription, setModel3dDescription] = useState<string>("");
   const [model3dVariantId, setModel3dVariantId] = useState<string>("");
   const [model3dIsPublished, setModel3dIsPublished] = useState<boolean>(true);
+  const [model3dIsDemo, setModel3dIsDemo] = useState<boolean>(false);
+  const [replacingModelId, setReplacingModelId] = useState<string | null>(null);
   const [model3dFileBase64, setModel3dFileBase64] = useState<string>("");
   const [model3dFileName, setModel3dFileName] = useState<string>("");
   const [model3dFileSize, setModel3dFileSize] = useState<number>(0);
@@ -640,6 +684,8 @@ export default function ProductFilesPage({
         sampleSize: model3dSampleSize.trim() || undefined,
         colorName: model3dColorName.trim() || undefined,
         isPublished: model3dIsPublished,
+        isDemo: model3dIsDemo,
+        replaceModelId: replacingModelId || undefined,
         fileBase64: model3dFileBase64,
         fileName: model3dFileName,
       };
@@ -661,6 +707,8 @@ export default function ProductFilesPage({
         setModel3dFileSize(0);
         setModel3dPosterBase64("");
         setModel3dPosterFileName("");
+        setReplacingModelId(null);
+        setModel3dIsDemo(false);
         await fetchDetails();
       }
     } catch (err: any) {
@@ -1387,6 +1435,231 @@ export default function ProductFilesPage({
       {/* ВКЛАДКА 1: PDF-ВЫКРОЙКИ И МАТРИЦА */}
       {activeTab === "patterns" && (
         <div className="space-y-6">
+          {/* STAGE 8: КАРТОЧКА ПРОИЗВОДСТВЕННОЙ ГОТОВНОСТИ */}
+          <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-atelier-border">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <span className="text-[11px] uppercase tracking-wider font-semibold text-atelier-muted">
+                    Этап 8 • Производственный контроль
+                  </span>
+                  <span className="text-atelier-border">•</span>
+                  <span className="text-[11px] text-atelier-muted font-mono">Purchase Guard v2.0</span>
+                </div>
+                <h2 className="font-serif text-lg font-bold text-brand-950 flex items-center gap-2">
+                  <FileCheck className="w-5 h-5 text-brand-700" />
+                  <span>Статус производственной готовности лекал</span>
+                </h2>
+                <p className="text-xs text-atelier-muted">
+                  Серверная защита контролирует целостность PDF (ISO 32000-1) для каждого размера и ростовки. Покупка неполных выкроек аппаратно заблокирована.
+                </p>
+              </div>
+
+              {/* Статус-бейдж */}
+              <div className="shrink-0">
+                {(product.readiness?.status === "NO_FILES" || (!product.readiness && variantsWithFile.length === 0)) && (
+                  <div className="px-3.5 py-2 bg-rose-50 border border-rose-200 text-rose-900 rounded-sm flex items-center space-x-2 shadow-xs">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider">НЕТ ФАЙЛОВ (NO_FILES)</div>
+                      <div className="text-[10px] text-rose-700">Покупка всех вариантов заблокирована на сервере</div>
+                    </div>
+                  </div>
+                )}
+                {(product.readiness?.status === "PARTIALLY_PREPARED" || (!product.readiness && variantsWithFile.length > 0 && variantsWithFile.length < totalVariants)) && (
+                  <div className="px-3.5 py-2 bg-amber-50 border border-amber-300 text-amber-950 rounded-sm flex items-center space-x-2 shadow-xs">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider">НЕ ВСЕ ВАРИАНТЫ ПОДГОТОВЛЕНЫ</div>
+                      <div className="text-[10px] text-amber-800">Доступны только загруженные размеры</div>
+                    </div>
+                  </div>
+                )}
+                {(product.readiness?.status === "READY_FOR_PUBLICATION" || (!product.readiness && variantsWithFile.length === totalVariants && totalVariants > 0 && !product.isActive)) && (
+                  <div className="px-3.5 py-2 bg-blue-50 border border-blue-200 text-blue-950 rounded-sm flex items-center space-x-2 shadow-xs">
+                    <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider">ГОТОВ К ПУБЛИКАЦИИ</div>
+                      <div className="text-[10px] text-blue-800">Все 100% файлов проверены и загружены</div>
+                    </div>
+                  </div>
+                )}
+                {(product.readiness?.status === "PUBLISHED" || (!product.readiness && variantsWithFile.length === totalVariants && totalVariants > 0 && product.isActive)) && (
+                  <div className="px-3.5 py-2 bg-emerald-50 border border-emerald-200 text-emerald-950 rounded-sm flex items-center space-x-2 shadow-xs">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider">ОПУБЛИКОВАН И ГОТОВ</div>
+                      <div className="text-[10px] text-emerald-800">Все варианты проверены и продаются</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Метрики готовности */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="bg-atelier-surface p-3.5 rounded-sm border border-atelier-border/60">
+                <div className="text-[11px] text-atelier-muted">Всего вариантов в сетке</div>
+                <div className="text-xl font-serif font-bold text-brand-950 mt-1">{totalVariants}</div>
+                <div className="text-[10px] text-atelier-muted mt-0.5">Размеры 40–54 × Роста 158–176</div>
+              </div>
+
+              <div className="bg-emerald-50/50 p-3.5 rounded-sm border border-emerald-200">
+                <div className="text-[11px] text-emerald-800 font-medium">Загружено и проверено</div>
+                <div className="text-xl font-serif font-bold text-emerald-950 mt-1">{variantsWithFile.length}</div>
+                <div className="text-[10px] text-emerald-700 mt-0.5">Валидные PDF ISO 32000-1</div>
+              </div>
+
+              <div className="bg-amber-50/50 p-3.5 rounded-sm border border-amber-200">
+                <div className="text-[11px] text-amber-800 font-medium">Ожидается от конструктора</div>
+                <div className="text-xl font-serif font-bold text-amber-950 mt-1">{variantsMissingFile.length}</div>
+                <div className="text-[10px] text-amber-700 mt-0.5">В статусе «В подготовке»</div>
+              </div>
+
+              <div className="bg-atelier-surface p-3.5 rounded-sm border border-atelier-border/60">
+                <div className="text-[11px] text-atelier-muted">Процент готовности</div>
+                <div className="text-xl font-serif font-bold text-brand-950 mt-1">{bundleCompletionPercent}%</div>
+                <div className="w-full bg-atelier-border h-1.5 rounded-full mt-2 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-500 ${
+                      bundleCompletionPercent === 100
+                        ? "bg-emerald-600"
+                        : bundleCompletionPercent > 0
+                        ? "bg-amber-500"
+                        : "bg-neutral-300"
+                    }`}
+                    style={{ width: `${bundleCompletionPercent}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* STAGE 8: МАТРИЦА ПОЛНОТЫ ЛЕКАЛ КОНСТРУКТОРА (GRID OVERVIEW) */}
+          {product.readiness?.matrix && product.readiness.matrix.length > 0 && (
+            <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-serif text-base font-bold text-brand-950 flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-brand-700" />
+                    <span>Матрица полноты лекал конструктора (Сетка Рост × Размер)</span>
+                  </h3>
+                  <p className="text-xs text-atelier-muted">
+                    Каждая ячейка отражает наличие файлов формата А4 и плоттера. Нажмите на незагруженный формат для мгновенного добавления файла.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 text-[11px]">
+                  <span className="flex items-center gap-1.5 text-emerald-800 font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
+                    Проверено и готово
+                  </span>
+                  <span className="flex items-center gap-1.5 text-amber-800 font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
+                    Ожидает конструктора
+                  </span>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-atelier-border rounded-sm">
+                <table className="w-full text-xs">
+                  <thead className="bg-atelier-surface text-brand-950 font-semibold border-b border-atelier-border">
+                    <tr>
+                      <th className="py-2.5 px-3 text-left w-28 shrink-0">Рост \ Размер</th>
+                      {product.readiness.matrix[0]?.sizes.map((s) => (
+                        <th key={s.sizeId} className="py-2.5 px-3 text-center border-l border-atelier-border min-w-[120px]">
+                          <div>Р-р {s.sizeCode}</div>
+                          <div className="text-[10px] font-normal text-atelier-muted">{s.sizeLabel.replace(/^[0-9]+\s*/, "")}</div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-atelier-border">
+                    {product.readiness.matrix.map((row) => (
+                      <tr key={row.heightId} className="hover:bg-atelier-surface/30">
+                        <td className="py-3 px-3 font-semibold text-brand-950 bg-atelier-surface/50 whitespace-nowrap">
+                          {row.heightCode} см
+                        </td>
+                        {row.sizes.map((cell) => {
+                          const matchedVariantA4 = cell.a4.variantId
+                            ? product.variants.find((v) => v.id === cell.a4.variantId)
+                            : null;
+                          const matchedVariantPlotter = cell.plotter.variantId
+                            ? product.variants.find((v) => v.id === cell.plotter.variantId)
+                            : null;
+
+                          return (
+                            <td
+                              key={cell.sizeId}
+                              className={`py-2 px-2.5 border-l border-atelier-border text-center align-top transition-colors ${
+                                cell.isComplete
+                                  ? "bg-emerald-50/20"
+                                  : "bg-white"
+                              }`}
+                            >
+                              <div className="space-y-1.5">
+                                {/* A4 Format */}
+                                {cell.a4.hasFile ? (
+                                  <div
+                                    className="p-1.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10px] font-medium flex items-center justify-between cursor-pointer hover:bg-emerald-100/70"
+                                    onClick={() => matchedVariantA4 && setSelectedVariant(matchedVariantA4)}
+                                    title={`A4 v${cell.a4.versionNumber} (${Math.round((cell.a4.fileSizeBytes || 0) / 1024)} КБ) — нажмите для замены/скачивания`}
+                                  >
+                                    <span className="flex items-center gap-1 font-semibold">
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                      A4
+                                    </span>
+                                    <span className="text-[9px] text-emerald-700 font-mono">v{cell.a4.versionNumber}</span>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => matchedVariantA4 && setSelectedVariant(matchedVariantA4)}
+                                    disabled={!matchedVariantA4}
+                                    className="w-full p-1.5 rounded border border-dashed border-amber-300 bg-amber-50/60 hover:bg-amber-100 text-amber-900 text-[10px] font-medium flex items-center justify-center gap-1 transition-all"
+                                    title="Нажмите для загрузки файла A4 от конструктора"
+                                  >
+                                    <Upload className="w-2.5 h-2.5 text-amber-700" />
+                                    <span>+ A4</span>
+                                  </button>
+                                )}
+
+                                {/* PLOTTER Format */}
+                                {cell.plotter.hasFile ? (
+                                  <div
+                                    className="p-1.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10px] font-medium flex items-center justify-between cursor-pointer hover:bg-emerald-100/70"
+                                    onClick={() => matchedVariantPlotter && setSelectedVariant(matchedVariantPlotter)}
+                                    title={`Плоттер v${cell.plotter.versionNumber} (${Math.round((cell.plotter.fileSizeBytes || 0) / 1024)} КБ) — нажмите для замены/скачивания`}
+                                  >
+                                    <span className="flex items-center gap-1 font-semibold">
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                      Плоттер
+                                    </span>
+                                    <span className="text-[9px] text-emerald-700 font-mono">v{cell.plotter.versionNumber}</span>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => matchedVariantPlotter && setSelectedVariant(matchedVariantPlotter)}
+                                    disabled={!matchedVariantPlotter}
+                                    className="w-full p-1.5 rounded border border-dashed border-amber-300 bg-amber-50/60 hover:bg-amber-100 text-amber-900 text-[10px] font-medium flex items-center justify-center gap-1 transition-all"
+                                    title="Нажмите для загрузки файла плоттера (900 мм) от конструктора"
+                                  >
+                                    <Upload className="w-2.5 h-2.5 text-amber-700" />
+                                    <span>+ Плоттер</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* ИНДИКАТОР ГОТОВНОСТИ КОМПЛЕКТА ALL */}
           {product.hasBundleOption && totalVariants > 0 && (
             <div
@@ -2872,15 +3145,26 @@ export default function ProductFilesPage({
                           </div>
                         </div>
 
-                        <span
-                          className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border ${
-                            model.isPublished
-                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                              : "bg-neutral-100 text-neutral-600 border-neutral-200"
-                          }`}
-                        >
-                          {model.isPublished ? "Опубликовано" : "Черновик"}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {model.isDemo ? (
+                            <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-amber-50 text-amber-900 border-amber-300">
+                              Демо-прототип
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border bg-emerald-50 text-emerald-900 border-emerald-300">
+                              Производственная (REAL)
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded border ${
+                              model.isPublished
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                : "bg-neutral-100 text-neutral-600 border-neutral-200"
+                            }`}
+                          >
+                            {model.isPublished ? "Опубликовано" : "Черновик"}
+                          </span>
+                        </div>
                       </div>
 
                       {/* Meta pills */}
@@ -2931,6 +3215,28 @@ export default function ProductFilesPage({
                           type="button"
                           size="sm"
                           variant="ghost"
+                          onClick={() => {
+                            setReplacingModelId(model.id);
+                            setModel3dTitle(model.title);
+                            setModel3dSampleSize(model.sampleSize || "44 / 170-176");
+                            setModel3dColorName(model.colorName || "");
+                            setModel3dDescription(model.description || "");
+                            setModel3dVariantId(model.variantId || "");
+                            setModel3dIsDemo(Boolean(model.isDemo));
+                            const formEl = document.getElementById("model-3d-upload-form");
+                            formEl?.scrollIntoView({ behavior: "smooth" });
+                          }}
+                          className="text-xs text-brand-700 hover:text-brand-900 flex items-center gap-1"
+                          title="Загрузить обновленный файл модели (версия v+1)"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Заменить</span>
+                        </Button>
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
                           disabled={togglingModelId === model.id}
                           onClick={() => handleTogglePublishModel3d(model)}
                           className="text-xs text-neutral-600 hover:text-neutral-900"
@@ -2962,11 +3268,35 @@ export default function ProductFilesPage({
           </div>
 
           {/* Форма загрузки новой 3D-модели */}
-          <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-4">
-            <h3 className="font-serif text-base font-bold text-brand-950 flex items-center gap-2">
-              <Upload className="w-4 h-4 text-[#B77D78]" />
-              <span>Загрузить новую 3D-модель (GLB)</span>
-            </h3>
+          <div id="model-3d-upload-form" className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-serif text-base font-bold text-brand-950 flex items-center gap-2">
+                <Upload className="w-4 h-4 text-[#B77D78]" />
+                <span>{replacingModelId ? "Загрузить замену 3D-модели (новая ревизия)" : "Загрузить новую 3D-модель (GLB)"}</span>
+              </h3>
+              {replacingModelId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplacingModelId(null);
+                    setModel3dTitle("3D-примерка базовой посадки");
+                    setModel3dIsDemo(false);
+                  }}
+                  className="text-xs text-atelier-muted hover:text-brand-950 underline"
+                >
+                  Отменить режим замены
+                </button>
+              )}
+            </div>
+
+            {replacingModelId && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">Внимание: режим замены модели.</span> Загруженный GLB-файл сохранит историю и создаст версию <strong>v+1</strong>. Предыдущая версия модели будет автоматически скрыта из публикации.
+                </div>
+              </div>
+            )}
 
             {model3dMessage && (
               <div
@@ -3106,6 +3436,19 @@ export default function ProductFilesPage({
                 />
                 <label htmlFor="publishCheckbox" className="text-xs text-neutral-800 cursor-pointer">
                   Опубликовать на витрине сразу после проверки и загрузки
+                </label>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id="isDemoCheckbox"
+                  checked={model3dIsDemo}
+                  onChange={(e) => setModel3dIsDemo(e.target.checked)}
+                  className="rounded border-atelier-border text-amber-600 focus:ring-amber-500"
+                />
+                <label htmlFor="isDemoCheckbox" className="text-xs text-neutral-800 cursor-pointer">
+                  Пометить как демонстрационный прототип (DEMO) — тест движка/рендера до готовности посадки в CLO3D
                 </label>
               </div>
 

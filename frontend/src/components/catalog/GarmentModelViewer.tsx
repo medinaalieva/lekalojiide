@@ -58,6 +58,7 @@ export default function GarmentModelViewer({
 
   const activeModel = models[activeModelIndex] || models[0];
   const isDemoModel = Boolean(
+    activeModel?.isDemo ||
     activeModel?.title?.includes("ДЕМО") || 
     activeModel?.title?.includes("Тест") || 
     activeModel?.description?.includes("Тестовая") || 
