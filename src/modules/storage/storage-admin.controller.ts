@@ -30,6 +30,7 @@ import { STORAGE_SERVICE, IStorageService } from "./storage.interface";
 import { fetchFileFromSafeUrl } from "../../utils/url-fetcher";
 import { validatePdfBuffer } from "../../utils/pdf-validator";
 import { validateGlbBuffer, MAX_3D_SIZE_BYTES } from "../../utils/glb-validator";
+import { recalculateProductReadiness } from "../../utils/product-readiness";
 
 const ALLOWED_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -502,6 +503,8 @@ export class StorageAdminController {
       data: { currentVersionId: fileVersion.id },
     });
 
+    const readinessStatus = await recalculateProductReadiness(this.prisma, variant.productId);
+
     return {
       success: true,
       data: {
@@ -514,6 +517,7 @@ export class StorageAdminController {
         originalFileName: originalName,
         fileSizeBytes: Number(fileVersion.fileSizeBytes),
         checksumSha256: fileVersion.checksumSha256,
+        readinessStatus,
       },
       meta: { timestamp: new Date().toISOString() },
     };
@@ -820,12 +824,18 @@ export class StorageAdminController {
     const successful = results.filter((r) => r.status === "SUCCESS").length;
     const failed = results.filter((r) => r.status === "REJECTED").length;
 
+    let readinessStatus: string | undefined;
+    if (successful > 0) {
+      readinessStatus = await recalculateProductReadiness(this.prisma, product.id);
+    }
+
     return {
       success: true,
       data: {
         total: dto.items.length,
         successful,
         failed,
+        readinessStatus,
         results,
       },
       meta: { timestamp: new Date().toISOString() },
@@ -929,21 +939,7 @@ export class StorageAdminController {
     const preparedCount = preparedVariants.length;
     const missingCount = Math.max(0, totalActiveVariants - preparedCount);
 
-    let calculatedStatus = "NO_FILES";
-    if (totalActiveVariants === 0 || preparedCount === 0) {
-      calculatedStatus = "NO_FILES";
-    } else if (preparedCount < totalActiveVariants) {
-      calculatedStatus = "PARTIALLY_PREPARED";
-    } else {
-      calculatedStatus = product.isActive ? "PUBLISHED" : "READY_FOR_PUBLICATION";
-    }
-
-    if ((product as any).readinessStatus !== calculatedStatus) {
-      await this.prisma.product.update({
-        where: { id: productId },
-        data: { readinessStatus: calculatedStatus },
-      });
-    }
+    const calculatedStatus = await recalculateProductReadiness(this.prisma, productId);
 
     // Собираем упорядоченные уникальные размеры и роста
     const uniqueSizes = Array.from(
@@ -1257,7 +1253,10 @@ export class StorageAdminController {
       where: { id: versionId },
       include: {
         digitalFile: {
-          include: { versions: { orderBy: { versionNumber: "desc" } } },
+          include: {
+            variant: { select: { productId: true } },
+            versions: { orderBy: { versionNumber: "desc" } },
+          },
         },
       },
     });
@@ -1304,9 +1303,15 @@ export class StorageAdminController {
       });
     }
 
+    const productId = version.digitalFile.variant?.productId;
+    let readinessStatus: string | undefined;
+    if (productId) {
+      readinessStatus = await recalculateProductReadiness(this.prisma, productId);
+    }
+
     return {
       success: true,
-      data: { message: "Версия файла успешно удалена" },
+      data: { message: "Версия файла успешно удалена", readinessStatus },
       meta: { timestamp: new Date().toISOString() },
     };
   }
@@ -1741,7 +1746,7 @@ export class StorageAdminController {
         sampleSize: dto.sampleSize?.trim() || null,
         colorName: dto.colorName?.trim() || null,
         isPublished: dto.isPublished ?? true,
-        isDemo: dto.isDemo ?? false,
+        isDemo: (dto.isDemo ?? false) || (valRes.isPrimitiveBox === true),
         version,
         displayOrder: dto.displayOrder ?? 0,
       },

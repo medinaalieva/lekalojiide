@@ -27,6 +27,7 @@ import {
   UnprocessableEntityError,
 } from "../../utils/errors";
 import { checkPatternAvailability } from "../../utils/pattern-availability";
+import { recalculateProductReadiness } from "../../utils/product-readiness";
 
 export interface CategoryTreeItem {
   id: string;
@@ -1183,6 +1184,10 @@ export class CatalogService {
       }
     }
 
+    if (dto.isActive !== undefined) {
+      await recalculateProductReadiness(this.prisma, id);
+    }
+
     return updated;
   }
 
@@ -1428,6 +1433,8 @@ export class CatalogService {
         });
       }
     }
+
+    await recalculateProductReadiness(this.prisma, productId);
 
     return {
       productId,

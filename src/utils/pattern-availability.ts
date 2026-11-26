@@ -18,7 +18,9 @@ export type PatternUnavailableReason =
   | "NO_CURRENT_VERSION"
   | "INVALID_MIME_TYPE"
   | "INVALID_STORAGE_KEY"
-  | "DEMO_OR_TEST_STUB";
+  | "DEMO_OR_TEST_STUB"
+  | "UNVERIFIED_PATTERN_FILE"
+  | "DRAFT_PATTERN_FILE";
 
 export interface PatternAvailabilityResult {
   isAvailable: boolean;
@@ -157,6 +159,31 @@ export function checkSingleVariantFile(variant: {
       isAvailable: false,
       reason: "DEMO_OR_TEST_STUB",
       message: "Выкройка пока готовится конструктором (доступна только тестовая заглушка)",
+      versionNumber: currentVersion.versionNumber,
+      fileSizeBytes: Number(currentVersion.fileSizeBytes),
+    };
+  }
+
+  // 7. Проверка статуса верификации конструктором
+  if ((currentVersion as any).isVerified === false) {
+    return {
+      isAvailable: false,
+      reason: "UNVERIFIED_PATTERN_FILE",
+      message: "Файл выкройки ожидает завершения верификации конструктором",
+      versionNumber: currentVersion.versionNumber,
+      fileSizeBytes: Number(currentVersion.fileSizeBytes),
+    };
+  }
+
+  // 8. Проверка на статус черновика (DRAFT)
+  if (
+    (activePatternFile as any).status === "DRAFT" ||
+    (currentVersion as any).status === "DRAFT"
+  ) {
+    return {
+      isAvailable: false,
+      reason: "DRAFT_PATTERN_FILE",
+      message: "Файл выкройки находится в статусе черновика и не опубликован",
       versionNumber: currentVersion.versionNumber,
       fileSizeBytes: Number(currentVersion.fileSizeBytes),
     };

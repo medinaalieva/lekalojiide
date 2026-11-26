@@ -7,14 +7,23 @@ export interface PdfValidationResult {
   sizeBytes: number;
 }
 
+export const MAX_PDF_SIZE_BYTES = 30 * 1024 * 1024; // 30 MB
+
 /**
  * Серверный валидатор структуры и сигнатуры PDF-файлов (ISO 32000-1)
  * Проверяет подлинность документа без доверия MIME-типу и расширению от браузера.
  */
 export function validatePdfBuffer(buffer: Buffer): PdfValidationResult {
-  // 1. Проверка на пустой файл
+  // 1. Проверка на пустой файл и превышение размера
   if (!buffer || buffer.length === 0) {
     throw new BadRequestError("EMPTY_FILE", "Файл пуст (0 байт). Загрузка отклонена.");
+  }
+
+  if (buffer.length > MAX_PDF_SIZE_BYTES) {
+    throw new BadRequestError(
+      "FILE_TOO_LARGE",
+      `Размер PDF-файла (${Math.round(buffer.length / 1024 / 1024)} МБ) превышает допустимый лимит 30 МБ.`
+    );
   }
 
   // 2. Защита от полиглотов и маскировки вредоносных форматов под .pdf
@@ -116,7 +125,34 @@ export function validatePdfBuffer(buffer: Buffer): PdfValidationResult {
     );
   }
 
-  // 6. Структурный аудит объектов документа
+  // 6. Проверка таблицы или потока cross-reference (xref / startxref) (ISO 32000-1 §7.5.4 - 7.5.5)
+  const startxrefMatch = tailSlice.match(/startxref\s+(\d+)\s+%%EOF/);
+  if (!startxrefMatch) {
+    throw new BadRequestError(
+      "INVALID_PDF_XREF",
+      "Файл поврежден: отсутствует обязательный маркер 'startxref' перед '%%EOF'."
+    );
+  }
+
+  const xrefOffset = parseInt(startxrefMatch[1], 10);
+  if (isNaN(xrefOffset) || xrefOffset < 0 || xrefOffset >= buffer.length) {
+    throw new BadRequestError(
+      "INVALID_PDF_XREF",
+      `Некорректное смещение cross-reference таблицы (${xrefOffset}). Файл поврежден.`
+    );
+  }
+
+  const xrefSlice = buffer.subarray(xrefOffset, Math.min(buffer.length, xrefOffset + 128)).toString("latin1").trimStart();
+  const hasClassicXref = xrefSlice.startsWith("xref");
+  const hasStreamXref = /^\d+\s+\d+\s+obj\b/.test(xrefSlice) && /\/Type\s*\/XRef\b/.test(xrefSlice);
+  if (!hasClassicXref && !hasStreamXref) {
+    throw new BadRequestError(
+      "INVALID_PDF_XREF",
+      "Структура cross-reference таблицы (xref) или потока (/XRef) по указанному смещению повреждена или отсутствует."
+    );
+  }
+
+  // 7. Структурный аудит объектов документа
   // Для проверки на пустые суррогаты и неполноценные файлы сканируем контент как строку latin1 (сохраняет 1-байтовую раскладку)
   const fullContent = buffer.toString("latin1");
 

@@ -6,6 +6,11 @@ export interface GlbValidationResult {
   version: number;
   sizeBytes: number;
   jsonChunkLength?: number;
+  binChunkLength?: number;
+  meshCount?: number;
+  vertexCount?: number;
+  materialCount?: number;
+  isPrimitiveBox?: boolean;
 }
 
 export const MAX_3D_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -104,15 +109,157 @@ export function validateGlbBuffer(buffer: Buffer): GlbValidationResult {
     }
 
     // Проверяем первый чанк: должен быть JSON (0x4E4F534A)
-    let jsonChunkLength = 0;
-    if (buffer.length >= 20) {
-      jsonChunkLength = buffer.readUInt32LE(12);
-      const chunkType = buffer.readUInt32LE(16);
-      if (chunkType !== 0x4e4f534a) {
+    if (buffer.length < 20) {
+      throw new BadRequestError(
+        "INVALID_GLB_CHUNKS",
+        "Файл GLB повреждён: отсутствует заголовок первого чанка (JSON)."
+      );
+    }
+
+    const jsonChunkLength = buffer.readUInt32LE(12);
+    const chunkType = buffer.readUInt32LE(16);
+    if (chunkType !== 0x4e4f534a) {
+      throw new BadRequestError(
+        "INVALID_GLB_CHUNKS",
+        "Первый чанк GLB-файла должен содержать структуру JSON (0x4E4F534A). Загрузка отклонена."
+      );
+    }
+
+    if (20 + jsonChunkLength > buffer.length) {
+      throw new BadRequestError(
+        "TRUNCATED_GLB_FILE",
+        "JSON-чанк GLB-файла обрезан или его длина превышает размер файла."
+      );
+    }
+
+    // Парсим и валидируем glTF JSON спецификацию
+    const jsonChunkData = buffer.subarray(20, 20 + jsonChunkLength).toString("utf8");
+    let gltf: any;
+    try {
+      gltf = JSON.parse(jsonChunkData);
+    } catch {
+      throw new BadRequestError(
+        "INVALID_GLB_JSON",
+        "JSON-метаданные GLB-файла повреждены и не могут быть распарсены."
+      );
+    }
+
+    if (!gltf || typeof gltf !== "object") {
+      throw new BadRequestError("INVALID_GLB_JSON", "Корень glTF спецификации должен быть объектом.");
+    }
+
+    if (!gltf.asset || typeof gltf.asset.version !== "string" || !gltf.asset.version.startsWith("2.")) {
+      throw new BadRequestError(
+        "UNSUPPORTED_GLTF_VERSION",
+        `В спецификации glTF указана неподдерживаемая версия: ${gltf?.asset?.version || "отсутствует"}. Ожидается glTF 2.0.`
+      );
+    }
+
+    // Проверяем второй чанк (BIN chunk), если файл содержит бинарные буферы
+    // Чанки выровнены по 4 байта
+    const paddedJsonLength = Math.ceil(jsonChunkLength / 4) * 4;
+    const binChunkOffset = 20 + paddedJsonLength;
+    let binChunkLength = 0;
+
+    if (binChunkOffset + 8 <= buffer.length) {
+      binChunkLength = buffer.readUInt32LE(binChunkOffset);
+      const binType = buffer.readUInt32LE(binChunkOffset + 4);
+      if (binType !== 0x004e4942) { // "BIN\0"
         throw new BadRequestError(
           "INVALID_GLB_CHUNKS",
-          "Первый чанк GLB-файла должен содержать структуру JSON. Загрузка отклонена."
+          "Второй чанк GLB-файла должен иметь тип BIN (0x004E4942)."
         );
+      }
+      if (binChunkOffset + 8 + binChunkLength > buffer.length + 4) {
+        throw new BadRequestError(
+          "TRUNCATED_GLB_FILE",
+          "Бинарный чанк (BIN) GLB-файла обрезан."
+        );
+      }
+    }
+
+    // Проверка целостности графа связей: bufferViews, accessors, meshes
+    const bufferViews = Array.isArray(gltf.bufferViews) ? gltf.bufferViews : [];
+    const accessors = Array.isArray(gltf.accessors) ? gltf.accessors : [];
+    const meshes = Array.isArray(gltf.meshes) ? gltf.meshes : [];
+    const materials = Array.isArray(gltf.materials) ? gltf.materials : [];
+
+    // 1. Валидация bufferViews
+    const totalBinSize = binChunkLength || (gltf.buffers?.[0]?.byteLength ?? buffer.length);
+    for (let i = 0; i < bufferViews.length; i++) {
+      const bv = bufferViews[i];
+      if (typeof bv.byteLength !== "number" || bv.byteLength <= 0) {
+        throw new BadRequestError("INVALID_GLB_STRUCTURE", `bufferView[${i}] имеет некорректный byteLength.`);
+      }
+      const offset = bv.byteOffset || 0;
+      if (offset + bv.byteLength > totalBinSize + 8) {
+        throw new BadRequestError(
+          "INVALID_GLB_STRUCTURE",
+          `bufferView[${i}] выходит за пределы бинарного буфера (${offset + bv.byteLength} > ${totalBinSize}).`
+        );
+      }
+    }
+
+    // 2. Валидация accessors
+    for (let i = 0; i < accessors.length; i++) {
+      const acc = accessors[i];
+      if (typeof acc.count !== "number" || acc.count <= 0) {
+        throw new BadRequestError("INVALID_GLB_STRUCTURE", `accessor[${i}] имеет некорректный count (${acc.count}).`);
+      }
+      if (acc.bufferView !== undefined && (acc.bufferView < 0 || acc.bufferView >= bufferViews.length)) {
+        throw new BadRequestError(
+          "INVALID_GLB_STRUCTURE",
+          `accessor[${i}] ссылается на несуществующий bufferView[${acc.bufferView}].`
+        );
+      }
+    }
+
+    // 3. Валидация meshes & primitives
+    let totalVertices = 0;
+    let isPrimitiveBox = false;
+
+    if (meshes.length > 0) {
+      for (let m = 0; m < meshes.length; m++) {
+        const mesh = meshes[m];
+        if (!Array.isArray(mesh.primitives) || mesh.primitives.length === 0) {
+          throw new BadRequestError("INVALID_GLB_STRUCTURE", `mesh[${m}] не содержит примитивов геометрии.`);
+        }
+        for (let p = 0; p < mesh.primitives.length; p++) {
+          const prim = mesh.primitives[p];
+          if (!prim.attributes || typeof prim.attributes !== "object") {
+            throw new BadRequestError("INVALID_GLB_STRUCTURE", `mesh[${m}].primitive[${p}] не содержит атрибутов геометрии.`);
+          }
+          if (prim.attributes.POSITION === undefined) {
+            throw new BadRequestError("INVALID_GLB_STRUCTURE", `mesh[${m}].primitive[${p}] не содержит обязательного атрибута POSITION.`);
+          }
+          const posIdx = prim.attributes.POSITION;
+          if (typeof posIdx !== "number" || posIdx < 0 || posIdx >= accessors.length) {
+            throw new BadRequestError(
+              "INVALID_GLB_STRUCTURE",
+              `mesh[${m}].primitive[${p}] ссылается на несуществующий POSITION accessor[${posIdx}].`
+            );
+          }
+          totalVertices += accessors[posIdx].count;
+
+          if (prim.indices !== undefined && (prim.indices < 0 || prim.indices >= accessors.length)) {
+            throw new BadRequestError(
+              "INVALID_GLB_STRUCTURE",
+              `mesh[${m}].primitive[${p}] ссылается на несуществующий indices accessor[${prim.indices}].`
+            );
+          }
+          if (prim.material !== undefined && (prim.material < 0 || prim.material >= materials.length)) {
+            throw new BadRequestError(
+              "INVALID_GLB_STRUCTURE",
+              `mesh[${m}].primitive[${p}] ссылается на несуществующий material[${prim.material}].`
+            );
+          }
+        }
+      }
+
+      // Определение тестового примитива/куба (куб имеет <= 36 вершин или имя "Cube"/"Box")
+      const firstMeshName = (meshes[0]?.name || "").toLowerCase();
+      if (totalVertices <= 36 || firstMeshName.includes("cube") || firstMeshName.includes("box")) {
+        isPrimitiveBox = true;
       }
     }
 
@@ -122,6 +269,11 @@ export function validateGlbBuffer(buffer: Buffer): GlbValidationResult {
       version,
       sizeBytes: buffer.length,
       jsonChunkLength,
+      binChunkLength,
+      meshCount: meshes.length,
+      vertexCount: totalVertices,
+      materialCount: materials.length,
+      isPrimitiveBox,
     };
   }
 
