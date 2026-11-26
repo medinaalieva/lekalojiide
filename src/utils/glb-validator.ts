@@ -185,7 +185,14 @@ export function validateGlbBuffer(buffer: Buffer): GlbValidationResult {
     const materials = Array.isArray(gltf.materials) ? gltf.materials : [];
 
     // 1. Валидация bufferViews
-    const totalBinSize = binChunkLength || (gltf.buffers?.[0]?.byteLength ?? buffer.length);
+    if (bufferViews.length > 0 && binChunkLength === 0) {
+      throw new BadRequestError(
+        "INVALID_GLB_STRUCTURE",
+        "В GLB-файле объявлены bufferViews, но отсутствует обязательный бинарный чанк данных (BIN)."
+      );
+    }
+
+    const totalBinSize = binChunkLength;
     for (let i = 0; i < bufferViews.length; i++) {
       const bv = bufferViews[i];
       if (typeof bv.byteLength !== "number" || bv.byteLength <= 0) {

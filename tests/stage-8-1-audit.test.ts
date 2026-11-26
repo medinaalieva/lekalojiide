@@ -120,7 +120,8 @@ test("STAGE 8.1: Comprehensive Production Readiness Audit Test Suite", async (t)
       const jsonPadded = jsonStr + " ".repeat(padLen);
       const jsonBuf = Buffer.from(jsonPadded, "utf8");
 
-      const binBuf = binBytes || Buffer.alloc(0);
+      const binSize = binBytes !== undefined ? binBytes.length : (jsonObj.buffers?.[0]?.byteLength || 0);
+      const binBuf = binBytes !== undefined ? binBytes : Buffer.alloc(binSize);
       const binPadLen = (4 - (binBuf.length % 4)) % 4;
       const binPadded = Buffer.concat([binBuf, Buffer.alloc(binPadLen)]);
 

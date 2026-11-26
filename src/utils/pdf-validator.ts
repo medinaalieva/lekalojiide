@@ -156,6 +156,15 @@ export function validatePdfBuffer(buffer: Buffer): PdfValidationResult {
   // Для проверки на пустые суррогаты и неполноценные файлы сканируем контент как строку latin1 (сохраняет 1-байтовую раскладку)
   const fullContent = buffer.toString("latin1");
 
+  // Защита от зашифрованных или запароленных PDF (/Encrypt)
+  // Выкройки должны открываться и печататься покупателями без ввода паролей и DRM-ограничений
+  if (/\/Encrypt\b/.test(fullContent)) {
+    throw new BadRequestError(
+      "ENCRYPTED_PDF_REJECTED",
+      "Файл зашифрован или защищен паролем (/Encrypt). Выкройки для покупателей должны быть открытыми для печати без DRM."
+    );
+  }
+
   // Наличие косвенных объектов (n m obj ... endobj)
   const hasIndirectObjects = /\d+\s+\d+\s+obj\b/.test(fullContent) && /endobj\b/.test(fullContent);
   if (!hasIndirectObjects) {
