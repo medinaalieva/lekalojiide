@@ -45,9 +45,10 @@ export class R2StorageService implements IStorageService {
   private s3Client: S3Client | null = null;
   public readonly config: R2Config;
 
-  // Лимиты размеров файлов
-  public static readonly MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 МБ для фото
-  public static readonly MAX_PATTERN_SIZE_BYTES = 35 * 1024 * 1024; // 35 МБ для лекал и 3D-моделей
+  // Согласованные лимиты размеров файлов (Stage 8.5.1)
+  public static readonly MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 МБ для изображений
+  public static readonly MAX_PDF_SIZE_BYTES = 30 * 1024 * 1024;   // 30 МБ для PDF выкроек
+  public static readonly MAX_GLB_SIZE_BYTES = 50 * 1024 * 1024;   // 50 МБ для 3D GLB моделей
 
   constructor() {
     this.config = getR2Config();
@@ -216,11 +217,18 @@ export class R2StorageService implements IStorageService {
       );
     }
 
-    // 2. Проверка лимитов размеров файлов
+    // 2. Проверка лимитов размеров файлов: PDF 30 МБ, GLB 50 МБ, изображения 10 МБ
     const isImageBucket = params.bucket === this.config.imagesBucket;
-    const maxAllowedSize = isImageBucket
-      ? R2StorageService.MAX_IMAGE_SIZE_BYTES
-      : R2StorageService.MAX_PATTERN_SIZE_BYTES;
+    let maxAllowedSize: number;
+    if (isImageBucket || [".jpg", ".jpeg", ".png", ".webp", ".avif", ".svg"].includes(fileExt)) {
+      maxAllowedSize = R2StorageService.MAX_IMAGE_SIZE_BYTES;
+    } else if (fileExt === ".glb" || fileExt === ".gltf") {
+      maxAllowedSize = R2StorageService.MAX_GLB_SIZE_BYTES;
+    } else if (fileExt === ".pdf") {
+      maxAllowedSize = R2StorageService.MAX_PDF_SIZE_BYTES;
+    } else {
+      maxAllowedSize = R2StorageService.MAX_GLB_SIZE_BYTES;
+    }
 
     if (params.body.length > maxAllowedSize) {
       throw new BadRequestError(

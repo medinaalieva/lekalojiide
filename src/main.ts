@@ -18,7 +18,7 @@ import { AppExceptionFilter } from "./common/filters/app-exception.filter";
 async function bootstrap(): Promise<NestFastifyApplication> {
   const adapter = new FastifyAdapter({
     logger: process.env.NODE_ENV === "development",
-    bodyLimit: 35 * 1024 * 1024, // 35 MB body limit для загрузки фото и PDF-выкроек
+    bodyLimit: 55 * 1024 * 1024, // 55 MB body limit для загрузки фото (10 MB), PDF (30 MB) и 3D-моделей GLB (50 MB)
   });
 
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, adapter);
