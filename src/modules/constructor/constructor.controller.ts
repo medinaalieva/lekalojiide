@@ -276,6 +276,21 @@ export class ConstructorController {
     return { success: true, data };
   }
 
+  @Post("projects/:id/export/production")
+  async exportPatternProduction(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    this.checkAccess(req);
+    const parse = ExportProjectSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException("Неверные параметры производственного экспорта");
+    }
+    const data = await this.constructorService.exportPatternProduction(id, parse.data);
+    return { success: true, data };
+  }
+
   @Post("projects/:id/approve")
   async approveProject(@Param("id") id: string, @Req() req: FastifyRequest) {
     // Only ADMIN can approve projects

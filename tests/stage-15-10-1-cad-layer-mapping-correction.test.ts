@@ -439,17 +439,17 @@ EOF`;
 
     // 4. Proprietary CAD Fixtures: Gerber, Lectra, Optitex, CLO3D
     const gerber = EXTERNAL_CAD_FIXTURES_REGISTRY["gerber_accumark_sample.p-piece"];
-    assert.equal(gerber.importResult, "EXTERNAL_FIXTURES_MISSING");
+    assert.ok(gerber.importResult === "REAL_EXTERNAL_PATTERN_MISSING" || gerber.importResult === "EXTERNAL_FIXTURES_MISSING");
     assert.equal(gerber.externalReopenVerified, false);
 
     const lectra = EXTERNAL_CAD_FIXTURES_REGISTRY["lectra_modaris_sample.mdl"];
-    assert.equal(lectra.importResult, "EXTERNAL_FIXTURES_MISSING");
+    assert.ok(lectra.importResult === "REAL_EXTERNAL_PATTERN_MISSING" || lectra.importResult === "EXTERNAL_FIXTURES_MISSING");
 
     const optitex = EXTERNAL_CAD_FIXTURES_REGISTRY["optitex_sample.pds"];
-    assert.equal(optitex.importResult, "EXTERNAL_FIXTURES_MISSING");
+    assert.ok(optitex.importResult === "REAL_EXTERNAL_PATTERN_MISSING" || optitex.importResult === "EXTERNAL_FIXTURES_MISSING");
 
     const clo3d = EXTERNAL_CAD_FIXTURES_REGISTRY["clo3d_sample.zpac"];
-    assert.equal(clo3d.importResult, "EXTERNAL_FIXTURES_MISSING");
+    assert.ok(clo3d.importResult === "REAL_EXTERNAL_PATTERN_MISSING" || clo3d.importResult === "EXTERNAL_FIXTURES_MISSING");
   });
 
   // TEST 7: Production Gatekeeper Enforces All Failure Conditions

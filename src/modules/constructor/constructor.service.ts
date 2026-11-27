@@ -19,6 +19,28 @@ import {
   GARMENT_CATEGORIES_REGISTRY,
 } from "./config/garment-categories.config";
 
+export type PatternAcceptanceStatus =
+  | "DEMO_ONLY"
+  | "REAL_PATTERN_IMPORTED"
+  | "GEOMETRY_VALIDATED"
+  | "EXTERNAL_CAD_VERIFIED"
+  | "PHYSICAL_PRINT_VERIFIED"
+  | "GRADING_APPROVED"
+  | "PRODUCTION_READY";
+
+export interface PatternAcceptanceStageAudit {
+  currentStage: PatternAcceptanceStatus;
+  stageProgress: Record<
+    PatternAcceptanceStatus,
+    {
+      passed: boolean;
+      status: "COMPLETED" | "IN_PROGRESS" | "BLOCKED" | "NOT_STARTED";
+      reasons: string[];
+    }
+  >;
+  canPromoteToProduction: boolean;
+}
+
 @Injectable()
 export class ConstructorService {
   private readonly logger = new Logger(ConstructorService.name);
@@ -754,8 +776,11 @@ export class ConstructorService {
 
     const isBase = targetSize === project.baseSize && targetHeight === project.baseHeight;
 
-    // Strict Production Export Gatekeeper
-    if (dto.isProductionExport || dto.allowDemoExport === false) {
+    // Strict Production Export Gatekeeper:
+    // Any export is production by default unless allowDemoExport is explicitly true
+    const isProduction = dto.isProductionExport !== false && dto.allowDemoExport !== true;
+
+    if (isProduction) {
       const blockingReasons: string[] = [];
 
       // Condition 1: Rules must exist
@@ -915,6 +940,39 @@ export class ConstructorService {
 
       if (revisions.length === project.pieces.length) {
         for (const rev of revisions) {
+          if (isProduction) {
+            const revMeta = (rev.geometryJson as any)?.metadata;
+            if (revMeta?.sewLinesMixedWithCut) {
+              throw new BadRequestError(
+                "PRODUCTION_EXPORT_BLOCKED",
+                `Ревизия детали ${rev.pieceId}: линии стачивания смешаны с контуром раскроя (SEW_LINES_MIXED_WITH_CUT)`
+              );
+            }
+            if (revMeta?.internalCutoutsLost) {
+              throw new BadRequestError(
+                "PRODUCTION_EXPORT_BLOCKED",
+                `Ревизия детали ${rev.pieceId}: внутренние вырезы потеряны (INTERNAL_CUTOUTS_LOST)`
+              );
+            }
+            if (revMeta?.qualityCurvesInCutGeometry) {
+              throw new BadRequestError(
+                "PRODUCTION_EXPORT_BLOCKED",
+                `Ревизия детали ${rev.pieceId}: кривые валидации качества попали в контур раскроя (QUALITY_CURVES_IN_CUT_GEOMETRY)`
+              );
+            }
+            if (revMeta?.hasUnsupportedCurves) {
+              throw new BadRequestError(
+                "PRODUCTION_EXPORT_BLOCKED",
+                `Ревизия детали ${rev.pieceId}: содержит неподдерживаемые или искажённые кривые (UNSUPPORTED_CURVE)`
+              );
+            }
+            if (revMeta?.hasUnreviewedGaps || revMeta?.reviewStatus === "NEEDS_REVIEW") {
+              throw new BadRequestError(
+                "PRODUCTION_EXPORT_BLOCKED",
+                `Ревизия детали ${rev.pieceId}: содержит неутверждённые разрывы контура (NEEDS_REVIEW)`
+              );
+            }
+          }
           targetPiecesGeometry.set(rev.pieceId, rev.geometryJson);
         }
       } else {
@@ -1088,12 +1146,32 @@ export class ConstructorService {
   }
 
   /**
+   * STAGE 15.11: Explicit Production Pattern Export
+   * Forces isProductionExport: true and allowDemoExport: false
+   */
+  async exportPatternProduction(projectId: string, dto: any) {
+    return this.exportProject(projectId, {
+      ...dto,
+      isProductionExport: true,
+      allowDemoExport: false,
+    });
+  }
+
+  /**
    * Approve and Publish to Storefront Product
    */
   async approveAndPublish(projectId: string, userId?: string) {
     const project = await this.getProject(projectId);
     if (!project.pieces || project.pieces.length === 0) {
       throw new BadRequestException("Нельзя утвердить проект без деталей лекал");
+    }
+
+    // STAGE 15.11: Multi-stage intake & acceptance gate check before publishing
+    const intake = await this.getProjectIntakeStatus(projectId);
+    if (intake.readinessVerdict !== "READY_FOR_SALE" || intake.acceptanceStage !== "PRODUCTION_READY") {
+      throw new BadRequestException(
+        `Проект не готов к публикации на витрине: этап приёмки ${intake.acceptanceStage}. Блокирующие причины: ${intake.blockingReasons.join("; ")}`
+      );
     }
 
     // Verify all pieces geometry
@@ -1857,6 +1935,185 @@ export class ConstructorService {
   }
 
   /**
+   * STAGE 15.11: Strict Multi-Stage Pattern Acceptance Progression Model
+   * DEMO_ONLY -> REAL_PATTERN_IMPORTED -> GEOMETRY_VALIDATED -> EXTERNAL_CAD_VERIFIED -> PHYSICAL_PRINT_VERIFIED -> GRADING_APPROVED -> PRODUCTION_READY
+   */
+  public static evaluatePatternAcceptanceStage(params: {
+    pieces: any[];
+    rawAssets: any[];
+    construction: { invalidCount: number; warningCount: number; validCount: number };
+    calibrations: any[];
+    rules: any[];
+    bom: { status: string; presentInCad: number; totalRequired: number };
+  }): PatternAcceptanceStageAudit {
+    const { pieces, rawAssets, construction, calibrations, rules, bom } = params;
+
+    const approvedRulesCount = rules.filter((r) => r.status === "APPROVED" || r.status === "VERIFIED").length;
+    const confirmedCalibs = calibrations.filter((c) => c.status === "CONFIRMED");
+
+    const stageProgress: Record<
+      PatternAcceptanceStatus,
+      { passed: boolean; status: "COMPLETED" | "IN_PROGRESS" | "BLOCKED" | "NOT_STARTED"; reasons: string[] }
+    > = {
+      DEMO_ONLY: { passed: true, status: "COMPLETED", reasons: [] },
+      REAL_PATTERN_IMPORTED: { passed: false, status: "NOT_STARTED", reasons: [] },
+      GEOMETRY_VALIDATED: { passed: false, status: "NOT_STARTED", reasons: [] },
+      EXTERNAL_CAD_VERIFIED: { passed: false, status: "NOT_STARTED", reasons: [] },
+      PHYSICAL_PRINT_VERIFIED: { passed: false, status: "NOT_STARTED", reasons: [] },
+      GRADING_APPROVED: { passed: false, status: "NOT_STARTED", reasons: [] },
+      PRODUCTION_READY: { passed: false, status: "NOT_STARTED", reasons: [] },
+    };
+
+    // Stage 1: REAL_PATTERN_IMPORTED
+    const validAssets = rawAssets.filter(
+      (a) => (a.format?.includes("DXF") || a.format?.includes("SVG")) && a.fileSizeBytes > 0
+    );
+    const hasImportedRealPieces = pieces.length > 0 && validAssets.length > 0;
+    if (hasImportedRealPieces) {
+      stageProgress.REAL_PATTERN_IMPORTED.passed = true;
+      stageProgress.REAL_PATTERN_IMPORTED.status = "COMPLETED";
+    } else {
+      stageProgress.REAL_PATTERN_IMPORTED.status = "BLOCKED";
+      stageProgress.REAL_PATTERN_IMPORTED.reasons.push(
+        "Отсутствуют зарегистрированные векторные CAD-исходники или детали не импортированы в конструктор"
+      );
+    }
+
+    // Stage 2: GEOMETRY_VALIDATED
+    if (stageProgress.REAL_PATTERN_IMPORTED.passed) {
+      const geoBlockers: string[] = [];
+      if (construction.invalidCount > 0) {
+        geoBlockers.push(`Обнаружено ${construction.invalidCount} деталей с геометрическими ошибками`);
+      }
+      for (const piece of pieces) {
+        const meta = (piece.geometryJson as any)?.metadata;
+        if (meta?.hasUnreviewedGaps || meta?.reviewStatus === "NEEDS_REVIEW") {
+          geoBlockers.push(`Деталь «${piece.name}» содержит неутверждённые разрывы (NEEDS_REVIEW)`);
+        }
+        if (meta?.sewLinesMixedWithCut) {
+          geoBlockers.push(`Деталь «${piece.name}»: линии стачивания смешаны с контуром реза`);
+        }
+        if (meta?.internalCutoutsLost) {
+          geoBlockers.push(`Деталь «${piece.name}»: потеряны внутренние вырезы`);
+        }
+        if (meta?.qualityCurvesInCutGeometry) {
+          geoBlockers.push(`Деталь «${piece.name}»: кривые качества в геометрии реза`);
+        }
+        if (meta?.hasUnsupportedCurves) {
+          geoBlockers.push(`Деталь «${piece.name}»: содержит неподдерживаемые кривые`);
+        }
+      }
+      if (geoBlockers.length === 0) {
+        stageProgress.GEOMETRY_VALIDATED.passed = true;
+        stageProgress.GEOMETRY_VALIDATED.status = "COMPLETED";
+      } else {
+        stageProgress.GEOMETRY_VALIDATED.status = "BLOCKED";
+        stageProgress.GEOMETRY_VALIDATED.reasons = geoBlockers;
+      }
+    }
+
+    // Stage 3: EXTERNAL_CAD_VERIFIED
+    if (stageProgress.GEOMETRY_VALIDATED.passed) {
+      const hasExternalCadProof =
+        validAssets.some((a) => {
+          const meta = a.metadataJson || {};
+          const fn = (a.originalFileName || "").toLowerCase();
+          return (
+            meta.externalReopenVerified === true ||
+            meta.authoringApp ||
+            fn.includes("librecad") ||
+            fn.includes("qcad") ||
+            fn.includes("autocad") ||
+            fn.includes("external")
+          );
+        }) ||
+        pieces.some((p) => {
+          const meta = (p.geometryJson as any)?.metadata;
+          return (
+            meta?.externalCadVerified === true ||
+            meta?.profileId === "ANSI_AAMA_292A_LEGACY" ||
+            meta?.profileId === "ASTM_D6673_10_LEGACY"
+          );
+        });
+
+      if (hasExternalCadProof) {
+        stageProgress.EXTERNAL_CAD_VERIFIED.passed = true;
+        stageProgress.EXTERNAL_CAD_VERIFIED.status = "COMPLETED";
+      } else {
+        stageProgress.EXTERNAL_CAD_VERIFIED.status = "BLOCKED";
+        stageProgress.EXTERNAL_CAD_VERIFIED.reasons.push(
+          "Отсутствует подтверждение совместимости и открытия в независимой CAD-системе (EXTERNAL_CAD_VERIFIED)"
+        );
+      }
+    }
+
+    // Stage 4: PHYSICAL_PRINT_VERIFIED
+    if (stageProgress.EXTERNAL_CAD_VERIFIED.passed) {
+      if (confirmedCalibs.length > 0) {
+        stageProgress.PHYSICAL_PRINT_VERIFIED.passed = true;
+        stageProgress.PHYSICAL_PRINT_VERIFIED.status = "COMPLETED";
+      } else {
+        stageProgress.PHYSICAL_PRINT_VERIFIED.status = "BLOCKED";
+        stageProgress.PHYSICAL_PRINT_VERIFIED.reasons.push(
+          "Отсутствуют подтверждённые акты физической поверки калибровочного квадрата 100 × 100 мм линейкой (PHYSICAL_PRINT_VERIFIED)"
+        );
+      }
+    }
+
+    // Stage 5: GRADING_APPROVED
+    if (stageProgress.PHYSICAL_PRINT_VERIFIED.passed) {
+      if (rules.length > 0 && approvedRulesCount === rules.length) {
+        stageProgress.GRADING_APPROVED.passed = true;
+        stageProgress.GRADING_APPROVED.status = "COMPLETED";
+      } else {
+        stageProgress.GRADING_APPROVED.status = "BLOCKED";
+        if (rules.length === 0) {
+          stageProgress.GRADING_APPROVED.reasons.push("Таблица правил градации отсутствует (GRADING_RULES_MISSING)");
+        } else {
+          stageProgress.GRADING_APPROVED.reasons.push(
+            `Таблица градации содержит ${rules.length - approvedRulesCount} неутверждённых правил (DEMO)`
+          );
+        }
+      }
+    }
+
+    // Stage 6: PRODUCTION_READY
+    if (stageProgress.GRADING_APPROVED.passed) {
+      if (bom.status === "COMPLETE") {
+        stageProgress.PRODUCTION_READY.passed = true;
+        stageProgress.PRODUCTION_READY.status = "COMPLETED";
+      } else {
+        stageProgress.PRODUCTION_READY.status = "BLOCKED";
+        stageProgress.PRODUCTION_READY.reasons.push(
+          `Неполная комплектация деталей: загружено ${bom.presentInCad} из ${bom.totalRequired}`
+        );
+      }
+    }
+
+    // Determine current progression stage
+    let currentStage: PatternAcceptanceStatus = "DEMO_ONLY";
+    if (stageProgress.PRODUCTION_READY.passed) {
+      currentStage = "PRODUCTION_READY";
+    } else if (stageProgress.GRADING_APPROVED.passed) {
+      currentStage = "GRADING_APPROVED";
+    } else if (stageProgress.PHYSICAL_PRINT_VERIFIED.passed) {
+      currentStage = "PHYSICAL_PRINT_VERIFIED";
+    } else if (stageProgress.EXTERNAL_CAD_VERIFIED.passed) {
+      currentStage = "EXTERNAL_CAD_VERIFIED";
+    } else if (stageProgress.GEOMETRY_VALIDATED.passed) {
+      currentStage = "GEOMETRY_VALIDATED";
+    } else if (stageProgress.REAL_PATTERN_IMPORTED.passed) {
+      currentStage = "REAL_PATTERN_IMPORTED";
+    }
+
+    return {
+      currentStage,
+      stageProgress,
+      canPromoteToProduction: currentStage === "PRODUCTION_READY",
+    };
+  }
+
+  /**
    * STAGE 15.5: Unified Project Intake & Production Readiness Status
    */
   async getProjectIntakeStatus(projectId: string) {
@@ -1869,6 +2126,16 @@ export class ConstructorService {
 
     const rules = await this.prisma.gradingRule.findMany({ where: { projectId } });
     const approvedRulesCount = rules.filter((r) => r.status === "APPROVED" || r.status === "VERIFIED").length;
+
+    // Multi-stage acceptance progression evaluation
+    const acceptanceAudit = ConstructorService.evaluatePatternAcceptanceStage({
+      pieces: project.pieces,
+      rawAssets,
+      construction,
+      calibrations,
+      rules,
+      bom,
+    });
 
     // Consolidated list of production blockers
     const blockingReasons: string[] = [];
@@ -1901,8 +2168,10 @@ export class ConstructorService {
       projectId,
       projectTitle: project.title,
       projectStatus: project.status,
+      acceptanceStage: acceptanceAudit.currentStage,
+      acceptanceAudit,
       readinessVerdict,
-      isStorefrontReady: readinessVerdict === "READY_FOR_SALE",
+      isStorefrontReady: readinessVerdict === "READY_FOR_SALE" && acceptanceAudit.currentStage === "PRODUCTION_READY",
       blockingReasons,
       bom,
       construction,

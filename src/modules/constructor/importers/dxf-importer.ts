@@ -687,7 +687,7 @@ export class DxfImporter {
       let grainline: GrainLine2D | undefined = undefined;
       const grainEntities = entities.filter((e) => {
         const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
-        return sem.role === "GRAINLINE" && e.points.length >= 2;
+        return (sem.isGrainline || sem.role === "GRAINLINE") && e.points.length >= 2;
       });
 
       for (const ge of grainEntities) {
@@ -732,7 +732,11 @@ export class DxfImporter {
       const pieceCutouts: Array<{ points: Point2D[] }> = [];
       const intEntities = entities.filter((e) => {
         const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
-        return sem.role === "INTERNAL_LINE" || sem.role === "INTERNAL_CUTOUT" || sem.role === "DRILL_HOLE";
+        return (
+          (sem.isInternalConstructionLine || sem.role === "INTERNAL_LINE" || sem.role === "INTERNAL_CUTOUT" || sem.role === "DRILL_HOLE") &&
+          !sem.isGrainline &&
+          sem.role !== "GRAINLINE"
+        );
       });
 
       let lineCounter = 0;
