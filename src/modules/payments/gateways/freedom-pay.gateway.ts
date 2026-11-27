@@ -22,32 +22,46 @@ export class FreedomPayGateway implements IPaymentGateway {
   readonly isTestMode: boolean;
 
   constructor() {
-    this.merchantId =
-      process.env.FREEDOM_PAY_MERCHANT_ID ||
-      process.env.FREEDOMPAY_MERCHANT_ID ||
-      "TEST_MERCHANT";
-    this.secretKey =
-      process.env.FREEDOM_PAY_SECRET_KEY ||
-      process.env.FREEDOMPAY_SECRET_KEY ||
-      "test_secret_key_lekalozhiide";
-    this.apiUrl =
-      process.env.FREEDOM_PAY_API_URL ||
-      process.env.FREEDOMPAY_API_URL ||
-      "https://test-api.freedompay.kg";
     this.isTestMode =
       process.env.FREEDOM_PAY_TEST_MODE !== "false" &&
       process.env.FREEDOMPAY_TEST_MODE !== "false";
+
+    this.merchantId = (
+      process.env.FREEDOM_PAY_MERCHANT_ID ||
+      process.env.FREEDOMPAY_MERCHANT_ID ||
+      ""
+    ).trim();
+    this.secretKey = (
+      process.env.FREEDOM_PAY_SECRET_KEY ||
+      process.env.FREEDOMPAY_SECRET_KEY ||
+      ""
+    ).trim();
+
+    let configuredUrl =
+      process.env.FREEDOM_PAY_API_URL ||
+      process.env.FREEDOMPAY_API_URL ||
+      "https://test-api.freedompay.kg";
+
+    // Защита: в тестовом режиме запрещено переключение на боевой production endpoint
+    if (this.isTestMode && !configuredUrl.includes("test-api")) {
+      configuredUrl = "https://test-api.freedompay.kg";
+    }
+    this.apiUrl = configuredUrl;
   }
 
   /**
    * Проверка наличия сконфигурированных боевых или выделенных тестовых Merchant API credentials
    */
   public hasCredentials(): boolean {
+    const m = (this.merchantId || "").trim();
+    const s = (this.secretKey || "").trim();
     return Boolean(
-      this.merchantId &&
-      this.merchantId !== "TEST_MERCHANT" &&
-      this.secretKey &&
-      this.secretKey !== "test_secret_key_lekalozhiide"
+      m &&
+      m !== "TEST_MERCHANT" &&
+      m !== "replace-with-merchant-id" &&
+      s &&
+      s !== "test_secret_key_lekalozhiide" &&
+      s !== "replace-with-secret-key"
     );
   }
 
@@ -61,7 +75,7 @@ export class FreedomPayGateway implements IPaymentGateway {
     params: Record<string, any>,
     secretOverride?: string
   ): string {
-    const secret = secretOverride || this.secretKey;
+    const secret = secretOverride || this.secretKey || "test_secret_key_lekalozhiide";
 
     function extractValues(obj: any): string[] {
       if (obj === null || obj === undefined || obj === "") {

@@ -18,6 +18,7 @@
     "test:cart-orders": "ts-node tests/cart-orders.test.ts && ts-node tests/cart-orders-e2e.test.ts",
     "test:payments": "ts-node tests/payment.test.ts && ts-node tests/payment-e2e.test.ts",
     "test:cabinet": "ts-node tests/cabinet.test.ts && ts-node tests/cabinet-e2e.test.ts",
+    "probe:freedompay": "ts-node scripts/freedom-pay-sandbox-probe.ts",
     "typecheck": "tsc --noEmit"
   },
   "prisma": {
