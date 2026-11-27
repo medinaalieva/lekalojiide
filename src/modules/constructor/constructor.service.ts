@@ -267,6 +267,27 @@ export class ConstructorService {
         ...dto.geometryJson,
         seamPoints: seamPts,
       };
+
+      // STAGE 15.12: Strict Geometric Invalidation
+      // Any mutation of base piece points/geometry obsoletes all prior graded revisions
+      // and revokes previous APPROVAL status of the project, requiring fresh acceptance.
+      await this.prisma.gradedPieceRevision.deleteMany({
+        where: { pieceId },
+      });
+
+      const currentProj = await this.prisma.garmentProject.findUnique({
+        where: { id: piece.projectId },
+        select: { status: true },
+      });
+      if (currentProj?.status === "APPROVED") {
+        await this.prisma.garmentProject.update({
+          where: { id: piece.projectId },
+          data: {
+            status: "IN_PROGRESS",
+            version: { increment: 1 },
+          },
+        });
+      }
     }
 
     const updated = await this.prisma.patternPiece.update({
@@ -294,6 +315,27 @@ export class ConstructorService {
   async deletePiece(pieceId: string, userId?: string) {
     const piece = await this.prisma.patternPiece.findUnique({ where: { id: pieceId } });
     if (!piece) throw new NotFoundException("Деталь не найдена");
+
+    // STAGE 15.12: Invalidate cascaded revisions, rules and approved status
+    await this.prisma.gradedPieceRevision.deleteMany({ where: { pieceId } });
+    await this.prisma.gradingRule.deleteMany({ where: { pieceId } });
+    await this.prisma.seamConnection.deleteMany({
+      where: { OR: [{ pieceAId: pieceId }, { pieceBId: pieceId }] },
+    });
+
+    const currentProj = await this.prisma.garmentProject.findUnique({
+      where: { id: piece.projectId },
+      select: { status: true },
+    });
+    if (currentProj?.status === "APPROVED") {
+      await this.prisma.garmentProject.update({
+        where: { id: piece.projectId },
+        data: {
+          status: "IN_PROGRESS",
+          version: { increment: 1 },
+        },
+      });
+    }
 
     await this.prisma.patternPiece.delete({ where: { id: pieceId } });
     await this.logAudit(piece.projectId, userId, "DELETE_PIECE", { pieceId });
