@@ -9,6 +9,11 @@ import { PdfPatternGenerator } from "./exporters/pdf-pattern-generator";
 import { GlbGarmentExporter } from "./exporters/glb-garment-exporter";
 import { slugify } from "../../utils/slug";
 import { BadRequestError } from "../../utils/errors";
+import {
+  getGarmentCategoryConfig,
+  getAllGarmentCategories,
+  GARMENT_CATEGORIES_REGISTRY,
+} from "./config/garment-categories.config";
 
 @Injectable()
 export class ConstructorService {
@@ -1057,185 +1062,87 @@ export class ConstructorService {
   }
 
   /**
-   * STAGE 15.5: Full Pattern Piece Bill of Materials (BOM) Specification
-   * Verifies all 13 industrial pieces required for production vs present CAD templates.
+   * STAGE 15.5 & 15.6: Universal Pattern Piece Bill of Materials (BOM) Specification
+   * Verifies all industrial pieces required for production vs present CAD templates
+   * across 10 universal garment categories (coats, dresses, skirts, trousers, etc.)
    */
   async getPatternPieceBOM(projectId: string) {
     const project = await this.getProject(projectId);
     const existingPieces = project.pieces || [];
+    const categoryConfig = getGarmentCategoryConfig(project.category);
 
-    // Master industrial piece list for Coat «Чолпон» (WOMENS_COAT)
-    const requiredSpecs = [
-      // 1. Детали верха (Shell Fabric)
-      {
-        name: "Полочка (Передняя деталь)",
-        pieceCategory: "FRONT",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "SHELL",
-        materialName: "Шерстяное сукно (Пальто)",
-        expectedSeamAllowanceMm: 15,
-        expectedNotchesCount: 4,
-        description: "Основная деталь переда. Содержит лацкан, срез борта и разметку прорезного кармана.",
-      },
-      {
-        name: "Спинка со средним швом",
-        pieceCategory: "BACK",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "SHELL",
-        materialName: "Шерстяное сукно (Пальто)",
-        expectedSeamAllowanceMm: 15,
-        expectedNotchesCount: 3,
-        description: "Основная деталь спинки со средним швом и шлицей внизу (припуск шлицы 40 мм).",
-      },
-      {
-        name: "Рукав рубашечного кроя",
-        pieceCategory: "SLEEVE",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "SHELL",
-        materialName: "Шерстяное сукно (Пальто)",
-        expectedSeamAllowanceMm: 15,
-        expectedNotchesCount: 3,
-        description: "Рукав со спущенной проймой. Подгибка низа 40 мм, посадка по переднему и заднему перекату.",
-      },
-      {
-        name: "Воротник отложной со стойкой",
-        pieceCategory: "COLLAR",
-        quantity: 2,
-        isSymmetric: false,
-        materialType: "SHELL",
-        materialName: "Шерстяное сукно (Пальто)",
-        expectedSeamAllowanceMm: 10,
-        expectedNotchesCount: 2,
-        description: "Отложной воротник с цельнокроеной стойкой (верхний и нижний воротники).",
-      },
-      {
-        name: "Стойка воротника отрезная",
-        pieceCategory: "COLLAR",
-        quantity: 2,
-        isSymmetric: false,
-        materialType: "SHELL",
-        materialName: "Шерстяное сукно (Пальто)",
-        expectedSeamAllowanceMm: 10,
-        expectedNotchesCount: 2,
-        description: "Отрезная стойка воротника для фиксации анатомического прилегания к шее.",
-      },
-      {
-        name: "Подборт цельнокроеный / притачной",
-        pieceCategory: "FACING",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "SHELL",
-        materialName: "Шерстяное сукно (Пальто)",
-        expectedSeamAllowanceMm: 10,
-        expectedNotchesCount: 3,
-        description: "Внутренняя деталь обработки борта с разметкой пуговиц и петель.",
-      },
-      {
-        name: "Листочка прорезного кармана",
-        pieceCategory: "POCKET",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "SHELL",
-        materialName: "Шерстяное сукно (Пальто)",
-        expectedSeamAllowanceMm: 10,
-        expectedNotchesCount: 2,
-        description: "Видимая планка кармана размером 160 × 30 мм в готовом виде.",
-      },
-      {
-        name: "Подзор прорезного кармана",
-        pieceCategory: "POCKET",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "SHELL",
-        materialName: "Шерстяное сукно (Пальто)",
-        expectedSeamAllowanceMm: 10,
-        expectedNotchesCount: 0,
-        description: "Внутренняя планка кармана из основной ткани для скрытия подкладки при раскрытии.",
-      },
-
-      // 2. Детали подкладки (Lining Fabric)
-      {
-        name: "Подкладка полочки",
-        pieceCategory: "FACING",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "LINING",
-        materialName: "Вискозный шёлк (Подкладка)",
-        expectedSeamAllowanceMm: 15,
-        expectedNotchesCount: 2,
-        description: "Подкладка переда с вычетом ширины подборта и припуском на притачивание 15 мм.",
-      },
-      {
-        name: "Подкладка спинки со складкой",
-        pieceCategory: "BACK",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "LINING",
-        materialName: "Вискозный шёлк (Подкладка)",
-        expectedSeamAllowanceMm: 15,
-        expectedNotchesCount: 2,
-        description: "Подкладка спинки со складкой 20 мм по среднему шву на свободу движения.",
-      },
-      {
-        name: "Подкладка рукава",
-        pieceCategory: "SLEEVE",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "LINING",
-        materialName: "Вискозный шёлк (Подкладка)",
-        expectedSeamAllowanceMm: 15,
-        expectedNotchesCount: 2,
-        description: "Подкладка рукава, укороченная на 40 мм по отношению к верху для образования напуска.",
-      },
-      {
-        name: "Мешковина кармана верхняя",
-        pieceCategory: "POCKET",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "LINING",
-        materialName: "Карманное полотно / Вискоза",
-        expectedSeamAllowanceMm: 15,
-        expectedNotchesCount: 1,
-        description: "Верхняя деталь мешковины прорезного кармана.",
-      },
-      {
-        name: "Мешковина кармана нижняя",
-        pieceCategory: "POCKET",
-        quantity: 2,
-        isSymmetric: true,
-        materialType: "LINING",
-        materialName: "Карманное полотно / Вискоза",
-        expectedSeamAllowanceMm: 15,
-        expectedNotchesCount: 1,
-        description: "Нижняя деталь мешковины кармана, притачиваемая к листочке.",
-      },
-    ];
+    const requiredSpecs = categoryConfig?.standardBOM || [];
+    const usedPieceIds = new Set<string>();
 
     let presentCount = 0;
-    const items = requiredSpecs.map((spec, index) => {
-      // Look for a matching piece in CAD project by category or name
+    const items: any[] = [];
+
+    // 1. Process standard required specs for the category
+    for (let index = 0; index < requiredSpecs.length; index++) {
+      const spec = requiredSpecs[index];
+
+      // Match against existing pieces in CAD
       const matchedPiece = existingPieces.find((p) => {
+        if (usedPieceIds.has(p.id)) return false;
         const pName = p.name.toLowerCase();
         const specName = spec.name.toLowerCase();
-        if (spec.pieceCategory === "FRONT" && spec.materialType === "SHELL") {
-          return pName.includes("полочк") || pName.includes("перед");
+
+        // Exact or strong name match
+        if (pName === specName || pName.includes(specName) || specName.includes(pName)) {
+          return true;
         }
-        if (spec.pieceCategory === "BACK" && spec.materialType === "SHELL") {
-          return pName.includes("спинк") && !pName.includes("подкладк");
+
+        // Category-specific heuristic match
+        if (spec.pieceCategory === p.pieceCategory) {
+          // Check material type alignment
+          if (spec.materialType === "LINING" && (pName.includes("подклад") || p.materialName?.toLowerCase().includes("подклад"))) {
+            return true;
+          }
+          if (spec.materialType !== "LINING" && !pName.includes("подклад")) {
+            return true;
+          }
         }
-        if (spec.pieceCategory === "SLEEVE" && spec.materialType === "SHELL") {
-          return pName.includes("рукав") && !pName.includes("подкладк");
+
+        // Semantic garment-specific keywords
+        if (spec.pieceCategory === "FRONT" && (pName.includes("полочк") || pName.includes("перед"))) {
+          return !pName.includes("подклад");
         }
-        if (spec.pieceCategory === "COLLAR" && spec.name.includes("отложной")) {
-          return pName.includes("воротник");
+        if (spec.pieceCategory === "BACK" && pName.includes("спинк")) {
+          return !pName.includes("подклад");
         }
-        return pName === specName;
+        if (spec.pieceCategory === "SLEEVE" && pName.includes("рукав")) {
+          return !pName.includes("подклад");
+        }
+        if (spec.pieceCategory === "COLLAR" && (pName.includes("воротник") || pName.includes("стойка"))) {
+          return true;
+        }
+        if (spec.pieceCategory === "WAISTBAND" && (pName.includes("пояс") || p.pieceCategory === "WAISTBAND")) {
+          return true;
+        }
+        if (spec.pieceCategory === "SKIRT_FRONT" && (pName.includes("передн") || p.pieceCategory === "FRONT" || p.pieceCategory === "SKIRT_FRONT")) {
+          return !pName.includes("задн");
+        }
+        if (spec.pieceCategory === "SKIRT_BACK" && (pName.includes("задн") || p.pieceCategory === "BACK" || p.pieceCategory === "SKIRT_BACK")) {
+          return true;
+        }
+        if (spec.pieceCategory === "PANTS_FRONT" && (pName.includes("передн") || p.pieceCategory === "PANTS_FRONT")) {
+          return true;
+        }
+        if (spec.pieceCategory === "PANTS_BACK" && (pName.includes("задн") || p.pieceCategory === "PANTS_BACK")) {
+          return true;
+        }
+        if (spec.pieceCategory === "BODICE_FRONT" && (pName.includes("лиф") || pName.includes("перед"))) {
+          return true;
+        }
+        if (spec.pieceCategory === "BODICE_BACK" && (pName.includes("лиф") || pName.includes("спинк"))) {
+          return true;
+        }
+
+        return false;
       });
 
       if (matchedPiece) {
+        usedPieceIds.add(matchedPiece.id);
         presentCount++;
         const geo = matchedPiece.geometryJson as any;
         const hasSeamAllowance = (geo?.seamAllowanceMm ?? 0) > 0;
@@ -1243,7 +1150,7 @@ export class ConstructorService {
         const hasNotches = notchesCount > 0;
         const hasGrainline = !!geo?.grainline;
 
-        return {
+        items.push({
           index: index + 1,
           name: spec.name,
           pieceCategory: spec.pieceCategory,
@@ -1264,45 +1171,81 @@ export class ConstructorService {
           checkStatus: "IN_PROGRESS_TEMPLATE" as const,
           description: spec.description,
           notes: "Базовый шаблон загружен в САПР. Требуется финальная проверка конструктором.",
-        };
+        });
+      } else {
+        items.push({
+          index: index + 1,
+          name: spec.name,
+          pieceCategory: spec.pieceCategory,
+          quantity: spec.quantity,
+          isSymmetric: spec.isSymmetric,
+          materialType: spec.materialType,
+          materialName: spec.materialName,
+          hasCadSource: false,
+          hasBaseGeometry: false,
+          cadPieceId: null,
+          hasSeamAllowance: false,
+          seamAllowanceMm: 0,
+          hasNotches: false,
+          notchesCount: 0,
+          hasGrainline: false,
+          areaMm2: 0,
+          perimeterMm: 0,
+          checkStatus: "MISSING_SOURCE" as const,
+          description: spec.description,
+          notes: "ОТСУТСТВУЕТ В ИСХОДНИКАХ. Требуется предоставление векторного лекала от конструктора.",
+        });
       }
+    }
 
-      return {
-        index: index + 1,
-        name: spec.name,
-        pieceCategory: spec.pieceCategory,
-        quantity: spec.quantity,
-        isSymmetric: spec.isSymmetric,
-        materialType: spec.materialType,
-        materialName: spec.materialName,
-        hasCadSource: false,
-        hasBaseGeometry: false,
-        cadPieceId: null,
-        hasSeamAllowance: false,
-        seamAllowanceMm: 0,
-        hasNotches: false,
-        notchesCount: 0,
-        hasGrainline: false,
-        areaMm2: 0,
-        perimeterMm: 0,
-        checkStatus: "MISSING_SOURCE" as const,
-        description: spec.description,
-        notes: "ОТСУТСТВУЕТ В ИСХОДНИКАХ. Требуется предоставление векторного лекала от конструктора.",
-      };
-    });
+    // 2. Add extra custom/asymmetric CAD pieces that aren't in category's standard specs
+    const unmatchedPieces = existingPieces.filter((p) => !usedPieceIds.has(p.id));
+    for (const extraPiece of unmatchedPieces) {
+      presentCount++;
+      const geo = extraPiece.geometryJson as any;
+      const hasSeamAllowance = (geo?.seamAllowanceMm ?? 0) > 0;
+      const notchesCount = (geo?.notches || []).length;
+      const hasNotches = notchesCount > 0;
+      const hasGrainline = !!geo?.grainline;
 
-    const totalRequired = requiredSpecs.length;
-    const missingCount = totalRequired - presentCount;
-    const completenessPercentage = Math.round((presentCount / totalRequired) * 100);
+      items.push({
+        index: items.length + 1,
+        name: extraPiece.name,
+        pieceCategory: extraPiece.pieceCategory,
+        quantity: extraPiece.quantity,
+        isSymmetric: extraPiece.isSymmetric,
+        materialType: (extraPiece.materialName?.toLowerCase().includes("подклад") ? "LINING" : "SHELL") as any,
+        materialName: extraPiece.materialName || "Основная ткань",
+        hasCadSource: true,
+        hasBaseGeometry: true,
+        cadPieceId: extraPiece.id,
+        hasSeamAllowance,
+        seamAllowanceMm: geo?.seamAllowanceMm ?? 0,
+        hasNotches,
+        notchesCount,
+        hasGrainline,
+        areaMm2: extraPiece.areaMm2,
+        perimeterMm: extraPiece.perimeterMm,
+        checkStatus: "IN_PROGRESS_TEMPLATE" as const,
+        description: `Пользовательская / асимметричная деталь «${extraPiece.name}»`,
+        notes: "Индивидуальная деталь проекта оцифрована в САПР.",
+      });
+    }
+
+    const totalRequired = Math.max(requiredSpecs.length, items.length);
+    const missingCount = items.filter((it) => it.checkStatus === "MISSING_SOURCE").length;
+    const completenessPercentage = totalRequired > 0 ? Math.round((presentCount / totalRequired) * 100) : 100;
 
     return {
       projectId,
       projectTitle: project.title,
+      category: project.category,
+      categoryLabel: categoryConfig.label,
       totalRequired,
       presentInCad: presentCount,
       missingCount,
       completenessPercentage,
-      status: presentCount === totalRequired ? "COMPLETE" : "INCOMPLETE_MISSING_PARTS",
+      status: missingCount === 0 ? "COMPLETE" : "INCOMPLETE_MISSING_PARTS",
       items,
       missingPiecesSummary: items
         .filter((it) => it.checkStatus === "MISSING_SOURCE")
@@ -1344,17 +1287,38 @@ export class ConstructorService {
   }
 
   /**
-   * STAGE 15.5: Production Variant Matrix (16 Variants Verification)
-   * 4 Sizes (42, 44, 46, 48) × 2 Heights (164-170, 170-176) × 2 Formats (A4, PLOTTER_900)
+   * STAGE 15.5 & 15.6: Universal Production Variant Matrix
+   * Dynamically derives SKU prefix, size grid, and height groups from category and project.
    */
   async getProductionVariantMatrix(projectId: string) {
     const project = await this.getProject(projectId);
+    const categoryConfig = getGarmentCategoryConfig(project.category);
     const rules = await this.prisma.gradingRule.findMany({ where: { projectId } });
     const revisions = await this.prisma.gradedPieceRevision.findMany({ where: { projectId } });
     const calibrations = await this.prisma.physicalCalibrationRecord.findMany({ where: { projectId } });
 
-    const sizes = ["42", "44", "46", "48"];
-    const heights = ["164-170", "170-176"];
+    // Dynamic SKU prefix: if project has slug/title, use it; fallback to category or CHOLPON for Cholpon coat
+    const isCholpon =
+      (project.slug && project.slug.toLowerCase().includes("cholpon")) ||
+      (project.title && project.title.toLowerCase().includes("чолпон"));
+    const rawSlug = isCholpon
+      ? "CHOLPON"
+      : project.slug || slugify(project.title) || project.category || "GARMENT";
+    const skuPrefix = rawSlug
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "");
+
+    // Dynamic sizes and heights based on category and project configuration
+    const sizes =
+      categoryConfig.defaultSizeGrid && categoryConfig.defaultSizeGrid.length > 0
+        ? categoryConfig.defaultSizeGrid.slice(0, 4)
+        : ["42", "44", "46", "48"];
+    const heights =
+      categoryConfig.defaultHeightGroups && categoryConfig.defaultHeightGroups.length > 0
+        ? categoryConfig.defaultHeightGroups.slice(0, 2)
+        : ["164-170", "170-176"];
     const formats = ["A4", "PLOTTER_900"];
 
     const approvedRulesCount = rules.filter((r) => r.status === "APPROVED" || r.status === "VERIFIED").length;
@@ -1365,7 +1329,7 @@ export class ConstructorService {
     for (const size of sizes) {
       for (const height of heights) {
         for (const format of formats) {
-          const sku = `CHOLPON-${size}-${height}-${format}`;
+          const sku = `${skuPrefix}-${size}-${height}-${format}`;
 
           // Check revisions for this size/height
           const matchingRevs = revisions.filter(
@@ -1384,7 +1348,7 @@ export class ConstructorService {
           const blockReasons: string[] = [];
           if (!isBomComplete) {
             blockReasons.push(
-              `Комплект лекал неполон: загружено ${bom.presentInCad} из ${bom.totalRequired} деталей (отсутствуют подкладка и карманы)`
+              `Комплект лекал неполон: загружено ${bom.presentInCad} из ${bom.totalRequired} деталей для ${categoryConfig.label} (отсутствуют: ${bom.missingPiecesSummary.slice(0, 2).join(", ")}...)`
             );
           }
           if (rules.length === 0) {
@@ -1401,7 +1365,8 @@ export class ConstructorService {
             blockReasons.push("Не подтверждена физическая калибровка контрольного квадрата 100 × 100 мм линейкой");
           }
 
-          const exportPermission = blockReasons.length === 0 ? ("READY_FOR_PRODUCTION" as const) : ("BLOCKED_BY_CONSTRUCTOR" as const);
+          const exportPermission =
+            blockReasons.length === 0 ? ("READY_FOR_PRODUCTION" as const) : ("BLOCKED_BY_CONSTRUCTOR" as const);
 
           variants.push({
             sku,
@@ -1708,7 +1673,7 @@ export class ConstructorService {
     const blockingReasons: string[] = [];
     if (bom.status !== "COMPLETE") {
       blockingReasons.push(
-        `Неполная комплектация лекал: в САПР загружено ${bom.presentInCad} из ${bom.totalRequired} деталей (недостаёт: ${bom.missingPiecesSummary.slice(0, 3).join(", ")}...)`
+        `Неполная комплектация лекал («${project.title}»): в САПР загружено ${bom.presentInCad} из ${bom.totalRequired} деталей (недостаёт: ${bom.missingPiecesSummary.slice(0, 3).join(", ")}...)`
       );
     }
     if (rawAssets.length === 0) {
@@ -1752,6 +1717,13 @@ export class ConstructorService {
         status: rules.length === 0 ? "MISSING" : approvedRulesCount === rules.length ? "APPROVED" : "NOT_APPROVED",
       },
     };
+  }
+
+  /**
+   * STAGE 15.6: Get Universal Garment Categories Metadata
+   */
+  async getCategories() {
+    return getAllGarmentCategories();
   }
 
   async listTemplates() {

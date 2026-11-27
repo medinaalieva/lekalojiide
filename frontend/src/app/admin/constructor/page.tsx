@@ -52,13 +52,18 @@ interface TemplateItem {
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
-  WOMENS_COAT: "Женское пальто / Тренч",
-  WOMENS_DRESS: "Женское платье / Сарафан",
-  WOMENS_PANTS: "Женские брюки",
-  WOMENS_SKIRT: "Женская юбка",
+  WOMENS_COAT: "Пальто и куртки",
+  WOMENS_DRESS: "Платья и сарафаны",
+  WOMENS_SKIRT: "Юбки",
+  WOMENS_PANTS: "Брюки и шорты",
+  BLOUSE_SHIRT: "Блузки и рубашки",
+  BLAZER_JACKET: "Жакеты и пиджаки",
+  VEST: "Жилеты",
+  JUMPSUIT: "Комбинезоны",
+  SUIT_SET: "Костюмы (комплекты)",
+  KIDS_WEAR: "Детская одежда",
   MENS_SHIRT: "Мужская сорочка / Рубашка",
   MENS_PANTS: "Мужские брюки",
-  KIDS_WEAR: "Детская одежда",
   ACCESSORIES: "Текстильные аксессуары",
 };
 
@@ -508,14 +513,16 @@ export default function ConstructorProjectsPage() {
                     onChange={(e) => setNewCategory(e.target.value)}
                     className="w-full text-xs p-2.5 border border-atelier-border rounded bg-white text-brand-950 focus:outline-none focus:ring-1 focus:ring-brand-500"
                   >
-                    <option value="WOMENS_COAT">Женское пальто / Тренч</option>
-                    <option value="WOMENS_DRESS">Женское платье / Сарафан</option>
-                    <option value="WOMENS_PANTS">Женские брюки</option>
-                    <option value="WOMENS_SKIRT">Женская юбка</option>
-                    <option value="MENS_SHIRT">Мужская сорочка</option>
-                    <option value="MENS_PANTS">Мужские брюки</option>
+                    <option value="WOMENS_COAT">Пальто и куртки</option>
+                    <option value="WOMENS_DRESS">Платья и сарафаны</option>
+                    <option value="WOMENS_SKIRT">Юбки</option>
+                    <option value="WOMENS_PANTS">Брюки и шорты</option>
+                    <option value="BLOUSE_SHIRT">Блузки и рубашки</option>
+                    <option value="BLAZER_JACKET">Жакеты и пиджаки</option>
+                    <option value="VEST">Жилеты</option>
+                    <option value="JUMPSUIT">Комбинезоны</option>
+                    <option value="SUIT_SET">Костюмы (комплекты)</option>
                     <option value="KIDS_WEAR">Детская одежда</option>
-                    <option value="ACCESSORIES">Текстильные аксессуары</option>
                   </select>
                 </div>
 

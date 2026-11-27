@@ -1548,14 +1548,16 @@ export default function ConstructorWorkspacePage() {
                     Stage 15.5 • Приёмка лекал & Производственная готовность
                   </span>
                   <span className="text-neutral-500">•</span>
-                  <span className="text-[11px] text-neutral-400 font-mono">13 деталей BOM • 16 вариантов • True Scale 1:1</span>
+                  <span className="text-[11px] text-neutral-400 font-mono">
+                    {intakeData?.bom?.totalRequired ?? project.pieces.length} деталей BOM • {intakeData?.matrix?.totalVariants ?? 16} вариантов • True Scale 1:1
+                  </span>
                 </div>
                 <h2 className="font-serif text-xl font-bold text-neutral-100 flex items-center gap-2 mt-1">
                   <ShieldAlert className="w-5 h-5 text-amber-400" />
                   <span>Приёмка профессиональных лекал и производственный контроль</span>
                 </h2>
                 <p className="text-xs text-neutral-400 mt-0.5">
-                  Полная ведомость деталей (BOM), аудит исходных векторных CAD-файлов, таблица градации ГОСТ и матрица 16 вариантов.
+                  Полная ведомость деталей (BOM), аудит исходных векторных CAD-файлов, таблица градации ГОСТ и производственная матрица.
                 </p>
               </div>
 
@@ -1584,7 +1586,7 @@ export default function ConstructorWorkspacePage() {
                 </span>
               </div>
               <p className="text-[12px] text-red-300 leading-relaxed">
-                Пальто оверсайз «Чолпон» находится в статусе инженерной подготовки. Выкройка <strong>не допущена к производственному раскрою и продаже</strong> в соответствии с регламентом ГОСТ / ISO.
+                Изделие «{project.title}» ({intakeData?.bom?.categoryLabel || project.category}) находится в статусе инженерной подготовки. Выкройка <strong>не допущена к производственному раскрою и продаже</strong> в соответствии с регламентом ГОСТ / ISO.
               </p>
               {intakeData?.blockingReasons && intakeData.blockingReasons.length > 0 && (
                 <div className="bg-red-900/30 border border-red-800/50 rounded-lg p-3 space-y-1.5">
@@ -1605,10 +1607,10 @@ export default function ConstructorWorkspacePage() {
               <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
                 <p className="text-neutral-400 text-[11px]">Комплектность BOM</p>
                 <p className="text-xl font-bold text-amber-400 mt-1">
-                  {intakeData?.bom?.presentInCad ?? project.pieces.length} / {intakeData?.bom?.totalRequired ?? 13}
+                  {intakeData?.bom?.presentInCad ?? project.pieces.length} / {intakeData?.bom?.totalRequired ?? project.pieces.length}
                 </p>
                 <p className="text-[10px] text-neutral-500 mt-0.5">
-                  Готовность: {intakeData?.bom?.completenessPercentage ?? Math.round((project.pieces.length / 13) * 100)}% ({intakeData?.bom?.status ?? "INCOMPLETE"})
+                  Готовность: {intakeData?.bom?.completenessPercentage ?? 100}% ({intakeData?.bom?.status ?? "INCOMPLETE"})
                 </p>
               </div>
 
@@ -1635,7 +1637,7 @@ export default function ConstructorWorkspacePage() {
               <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
                 <p className="text-neutral-400 text-[11px]">Матрица вариантов</p>
                 <p className="text-xl font-bold text-red-400 mt-1">
-                  0 / 16 допущено
+                  0 / {intakeData?.matrix?.totalVariants ?? 16} допущено
                 </p>
                 <p className="text-[10px] text-red-400/80 mt-0.5">
                   100% BLOCKED BY CONSTRUCTOR
@@ -1649,16 +1651,16 @@ export default function ConstructorWorkspacePage() {
                 <div className="flex items-center gap-2">
                   <ClipboardList className="w-4 h-4 text-amber-400" />
                   <h3 className="font-semibold text-sm text-neutral-100">
-                    1. Ведомость деталей пальто «Чолпон» (Master Pattern BOM)
+                    1. Ведомость деталей «{project.title}» (Master Pattern BOM)
                   </h3>
                 </div>
                 <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-950 text-amber-300 border border-amber-800">
-                  {intakeData?.bom?.presentInCad ?? 4} из {intakeData?.bom?.totalRequired ?? 13} деталей в наличии
+                  {intakeData?.bom?.presentInCad ?? project.pieces.length} из {intakeData?.bom?.totalRequired ?? project.pieces.length} деталей в наличии
                 </span>
               </div>
 
               <p className="text-xs text-neutral-400 leading-relaxed">
-                Серийное производство пальто оверсайз требует полного комплекта из 13 деталей верха и подкладки. На данный момент в САПР оцифрованы только 4 базовых шаблона верха. Недостающие детали должны быть предоставлены конструктором.
+                Серийное производство требует полного комплекта из {intakeData?.bom?.totalRequired ?? project.pieces.length} деталей кроя (верха, подкладки и вспомогательных элементов) для категории «{intakeData?.bom?.categoryLabel || project.category}». В САПР загружено {intakeData?.bom?.presentInCad ?? project.pieces.length} деталей.
               </p>
 
               <div className="overflow-x-auto">
@@ -1787,17 +1789,17 @@ export default function ConstructorWorkspacePage() {
               </div>
             </div>
 
-            {/* SECTION 3: 16-VARIANT PRODUCTION MATRIX */}
+            {/* SECTION 3: PRODUCTION VARIANT MATRIX */}
             <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">
               <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
                 <div className="flex items-center gap-2">
                   <Layers className="w-4 h-4 text-amber-400" />
                   <h3 className="font-semibold text-sm text-neutral-100">
-                    3. Матрица 16 производственных вариантов (Production Variant Matrix)
+                    3. Матрица производственных вариантов ({intakeData?.matrix?.totalVariants ?? 16} вариантов)
                   </h3>
                 </div>
                 <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-red-950 text-red-300 border border-red-800">
-                  16 вариантов заблокировано
+                  {intakeData?.matrix?.blockedCount ?? (intakeData?.matrix?.totalVariants ?? 16)} вариантов заблокировано
                 </span>
               </div>
 

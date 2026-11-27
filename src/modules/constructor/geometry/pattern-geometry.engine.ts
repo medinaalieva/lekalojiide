@@ -700,9 +700,30 @@ export class PatternGeometryEngine {
       for (let i = 1; i < series.length; i++) {
         const prev = series[i - 1];
         const curr = series[i];
-        const isPrimary = ["FRONT", "BACK", "SLEEVE", "SKIRT_FRONT", "SKIRT_BACK", "PANTS_FRONT", "PANTS_BACK"].includes(
-          curr.pieceCategory
-        );
+        const isPrimary = [
+          "FRONT",
+          "BACK",
+          "SLEEVE",
+          "SKIRT_FRONT",
+          "SKIRT_BACK",
+          "SKIRT_PANEL",
+          "PANTS_FRONT",
+          "PANTS_BACK",
+          "TROUSER_FRONT",
+          "TROUSER_BACK",
+          "DRESS_FRONT",
+          "DRESS_BACK",
+          "BODICE_FRONT",
+          "BODICE_BACK",
+          "BLOUSE_FRONT",
+          "BLOUSE_BACK",
+          "SHIRT_FRONT",
+          "SHIRT_BACK",
+          "VEST_FRONT",
+          "VEST_BACK",
+          "JUMPSUIT_TOP",
+          "JUMPSUIT_BOTTOM",
+        ].includes(curr.pieceCategory);
 
         const deltaArea = curr.areaMm2 - prev.areaMm2;
         const deltaWidth = curr.widthMm - prev.widthMm;
@@ -865,7 +886,30 @@ export class PatternGeometryEngine {
         errors.push(`Монтажная надсечка №${i + 1} (${n.name || "без имени"}) удалена от среза на ${minDist.toFixed(1)} мм (допуск ≤ 3.0 мм).`);
       }
     }
-    if (notches.length === 0 && (piece.pieceCategory === "FRONT" || piece.pieceCategory === "SLEEVE" || piece.pieceCategory === "BACK")) {
+    const isMainPiece = [
+      "FRONT",
+      "BACK",
+      "SLEEVE",
+      "SKIRT_FRONT",
+      "SKIRT_BACK",
+      "SKIRT_PANEL",
+      "PANTS_FRONT",
+      "PANTS_BACK",
+      "TROUSER_FRONT",
+      "TROUSER_BACK",
+      "DRESS_FRONT",
+      "DRESS_BACK",
+      "BODICE_FRONT",
+      "BODICE_BACK",
+      "BLOUSE_FRONT",
+      "BLOUSE_BACK",
+      "SHIRT_FRONT",
+      "SHIRT_BACK",
+      "VEST_FRONT",
+      "VEST_BACK",
+    ].includes(piece.pieceCategory || "FRONT");
+
+    if (notches.length === 0 && isMainPiece) {
       warnings.push(`На основной детали «${piece.name}» отсутствуют монтажные надсечки.`);
     }
 

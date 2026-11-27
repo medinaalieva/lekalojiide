@@ -45,6 +45,13 @@ export class ConstructorController {
     return user;
   }
 
+  @Get("categories")
+  async getCategories(@Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.getCategories();
+    return { success: true, data };
+  }
+
   @Get("templates")
   async getTemplates(@Req() req: FastifyRequest) {
     this.checkAccess(req);
