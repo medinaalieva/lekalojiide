@@ -53,6 +53,11 @@ export class S3StorageService implements IStorageService {
       );
     }
 
+    const forcePathStyle =
+      process.env.S3_FORCE_PATH_STYLE !== undefined
+        ? process.env.S3_FORCE_PATH_STYLE === "true"
+        : true; // true по умолчанию для Supabase и Cloudflare R2
+
     this.s3Client = new S3Client({
       endpoint: this.endpoint,
       region: this.region,
@@ -60,7 +65,7 @@ export class S3StorageService implements IStorageService {
         accessKeyId: this.accessKeyId,
         secretAccessKey: this.secretAccessKey,
       },
-      forcePathStyle: true, // Обязательно для Supabase S3 API
+      forcePathStyle,
     });
   }
 
@@ -221,6 +226,10 @@ export class S3StorageService implements IStorageService {
    * Получение прямого публичного CDN URL файла (для картинок)
    */
   getPublicUrl(bucket: string, key: string): string {
+    if (process.env.S3_PUBLIC_DOMAIN) {
+      const domain = process.env.S3_PUBLIC_DOMAIN.replace(/\/+$/, "");
+      return `${domain}/${key}`;
+    }
     const endpoint = this.endpoint.replace(/\/+$/, "");
     if (endpoint.includes(".supabase.co")) {
       const base = endpoint.replace(/\/storage\/v1\/s3$/, "").replace(/\/s3$/, "");
