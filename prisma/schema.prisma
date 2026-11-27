@@ -16,6 +16,7 @@ generator client {
 enum Role {
   CUSTOMER
   CONTENT_MANAGER
+  CONSTRUCTOR
   ADMIN
 }
 
@@ -40,6 +41,7 @@ model User {
   downloadLogs    DownloadLog[]
   auditLogs       AuditLog[]
   refundsCreated  Refund[]              @relation("RefundCreatedByUser")
+  garmentProjects GarmentProject[]
 
   @@map("users")
 }
@@ -120,6 +122,7 @@ model Product {
   variants         ProductVariant[]
   technicalDrawings ProductTechnicalDrawing[]
   models3d         ProductModel3D[]
+  garmentProjects  GarmentProject[]
 
   @@map("products")
 }
@@ -604,4 +607,188 @@ model HomepageConfig {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
   @@map("homepage_config")
+}
+
+// ==========================================
+// 10. ПРОФЕССИОНАЛЬНЫЙ 2D/3D-КОНСТРУКТОР (STAGES 15-23)
+// ==========================================
+
+enum ProjectStatus {
+  DRAFT
+  IN_PROGRESS
+  NEEDS_REVIEW
+  APPROVED
+  PUBLISHED
+  ARCHIVED
+}
+
+model GarmentProject {
+  id               String            @id @default(uuid()) @db.Uuid
+  title            String            @db.VarChar(255)
+  slug             String            @unique @db.VarChar(255)
+  category         String            @db.VarChar(100)
+  constructionType String            @map("construction_type") @db.VarChar(100)
+  status           ProjectStatus     @default(DRAFT)
+  baseSize         String            @default("44") @map("base_size") @db.VarChar(50)
+  baseHeight       String            @default("170-176") @map("base_height") @db.VarChar(50)
+  units            String            @default("mm") @db.VarChar(10)
+  description      String?           @db.Text
+  version          Int               @default(1)
+  
+  productId        String?           @map("product_id") @db.Uuid
+  product          Product?          @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  authorId         String?           @map("author_id") @db.Uuid
+  author           User?             @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  pieces           PatternPiece[]
+  seams            SeamConnection[]
+  gradingRules     GradingRule[]
+  simulationRuns   SimulationRun[]
+  auditLogs        ConstructorAuditLog[]
+
+  @@map("garment_projects")
+}
+
+model PatternPiece {
+  id             String         @id @default(uuid()) @db.Uuid
+  projectId      String         @map("project_id") @db.Uuid
+  project        GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name           String         @db.VarChar(150)
+  pieceCategory  String         @default("FRONT") @map("piece_category") @db.VarChar(50)
+  quantity       Int            @default(1)
+  isSymmetric    Boolean        @default(false) @map("is_symmetric")
+  materialName   String?        @map("material_name") @db.VarChar(100)
+  colorHex       String?        @map("color_hex") @db.VarChar(30)
+  displayOrder   Int            @default(0) @map("display_order")
+  geometryJson   Json           @map("geometry_json")
+  areaMm2        Float          @default(0) @map("area_mm2")
+  perimeterMm    Float          @default(0) @map("perimeter_mm")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("pattern_pieces")
+}
+
+model PatternTemplate {
+  id               String   @id @default(uuid()) @db.Uuid
+  title            String   @db.VarChar(255)
+  category         String   @db.VarChar(100)
+  constructionType String   @map("construction_type") @db.VarChar(100)
+  description      String?  @db.Text
+  thumbnailUrl     String?  @map("thumbnail_url") @db.VarChar(1000)
+  baseDataJson     Json     @map("base_data_json")
+  isSystem         Boolean  @default(true) @map("is_system")
+  version          Int      @default(1)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("pattern_templates")
+}
+
+model SeamConnection {
+  id              String         @id @default(uuid()) @db.Uuid
+  projectId       String         @map("project_id") @db.Uuid
+  project         GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name            String         @db.VarChar(150)
+  pieceAId        String         @map("piece_a_id") @db.Uuid
+  segmentAIndex   Int            @map("segment_a_index")
+  rangeAStart     Float          @default(0.0) @map("range_a_start")
+  rangeAEnd       Float          @default(1.0) @map("range_a_end")
+  pieceBId        String         @map("piece_b_id") @db.Uuid
+  segmentBIndex   Int            @map("segment_b_index")
+  rangeBStart     Float          @default(0.0) @map("range_b_start")
+  rangeBEnd       Float          @default(1.0) @map("range_b_end")
+  direction       String         @default("SAME") @db.VarChar(20)
+  seamType        String         @default("STANDARD") @map("seam_type") @db.VarChar(50)
+  lengthMm        Float          @default(0.0) @map("length_mm")
+  mismatchMm      Float          @default(0.0) @map("mismatch_mm")
+  status          String         @default("VALID") @db.VarChar(30)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("seam_connections")
+}
+
+model GradingRule {
+  id               String         @id @default(uuid()) @db.Uuid
+  projectId        String         @map("project_id") @db.Uuid
+  project          GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  pieceId          String         @map("piece_id") @db.Uuid
+  pointIndex       Int            @map("point_index")
+  deltaXPerSize    Float          @default(0.0) @map("delta_x_per_size")
+  deltaYPerSize    Float          @default(0.0) @map("delta_y_per_size")
+  deltaXPerHeight  Float          @default(0.0) @map("delta_x_per_height")
+  deltaYPerHeight  Float          @default(0.0) @map("delta_y_per_height")
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("grading_rules")
+}
+
+model FabricMaterial {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @unique @db.VarChar(150)
+  composition     String?  @db.VarChar(255)
+  gsm             Float    @default(200.0)
+  thicknessMm     Float    @default(1.0) @map("thickness_mm")
+  warpStretch     Float    @default(500.0) @map("warp_stretch")
+  weftStretch     Float    @default(400.0) @map("weft_stretch")
+  bendingRigidity Float    @default(10.0) @map("bending_rigidity")
+  shearStiffness  Float    @default(100.0) @map("shear_stiffness")
+  friction        Float    @default(0.5)
+  colorHex        String   @default("#B77D78") @map("color_hex") @db.VarChar(30)
+  textureUrl      String?  @map("texture_url") @db.VarChar(1000)
+  isSystem        Boolean  @default(true) @map("is_system")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("fabric_materials")
+}
+
+model AvatarProfile {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @db.VarChar(150)
+  gender          String   @default("FEMALE") @db.VarChar(30)
+  heightMm        Float    @default(1720.0) @map("height_mm")
+  bustMm          Float    @default(880.0) @map("bust_mm")
+  waistMm         Float    @default(680.0) @map("waist_mm")
+  hipsMm          Float    @default(960.0) @map("hips_mm")
+  shoulderWidthMm Float    @default(380.0) @map("shoulder_width_mm")
+  backLengthMm    Float    @default(410.0) @map("back_length_mm")
+  sleeveLengthMm  Float    @default(590.0) @map("sleeve_length_mm")
+  isDefault       Boolean  @default(false) @map("is_default")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("avatar_profiles")
+}
+
+model SimulationRun {
+  id               String         @id @default(uuid()) @db.Uuid
+  projectId        String         @map("project_id") @db.Uuid
+  project          GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  status           String         @default("PENDING") @db.VarChar(50)
+  progress         Int            @default(0)
+  settingsJson     Json?          @map("settings_json")
+  resultGlbKey     String?        @map("result_glb_key") @db.VarChar(500)
+  resultGlbUrl     String?        @map("result_glb_url") @db.VarChar(1000)
+  strainMaxPercent Float?         @map("strain_max_percent")
+  fitStatus        String?        @map("fit_status") @db.VarChar(50)
+  errorMessage     String?        @map("error_message") @db.Text
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  completedAt      DateTime?      @map("completed_at") @db.Timestamptz
+
+  @@map("simulation_runs")
+}
+
+model ConstructorAuditLog {
+  id          String         @id @default(uuid()) @db.Uuid
+  projectId   String         @map("project_id") @db.Uuid
+  project     GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId      String?        @map("user_id") @db.Uuid
+  action      String         @db.VarChar(100)
+  detailsJson Json?          @map("details_json")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("constructor_audit_logs")
 }

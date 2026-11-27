@@ -1,0 +1,86 @@
+import { z } from "zod";
+
+export const CreateProjectSchema = z.object({
+  title: z.string().min(1, "Название проекта обязательно").max(255),
+  category: z.string().min(1, "Категория изделия обязательна").max(100),
+  constructionType: z.string().min(1, "Тип конструкции обязателен").max(100),
+  baseSize: z.string().default("44"),
+  baseHeight: z.string().default("170-176"),
+  description: z.string().max(2000).optional().nullable(),
+  productId: z.string().uuid().optional().nullable(),
+  templateId: z.string().uuid().optional().nullable(),
+});
+
+export const UpdateProjectSchema = z.object({
+  title: z.string().min(1).max(255).optional(),
+  category: z.string().max(100).optional(),
+  constructionType: z.string().max(100).optional(),
+  status: z.enum(["DRAFT", "IN_PROGRESS", "NEEDS_REVIEW", "APPROVED", "PUBLISHED", "ARCHIVED"]).optional(),
+  baseSize: z.string().optional(),
+  baseHeight: z.string().optional(),
+  description: z.string().max(2000).optional().nullable(),
+  productId: z.string().uuid().optional().nullable(),
+});
+
+export const CreatePieceSchema = z.object({
+  name: z.string().min(1, "Название детали обязательно").max(150),
+  pieceCategory: z.string().default("FRONT"),
+  quantity: z.number().int().min(1).max(10).default(1),
+  isSymmetric: z.boolean().default(false),
+  materialName: z.string().max(100).optional().nullable(),
+  colorHex: z.string().max(30).optional().nullable(),
+  displayOrder: z.number().int().default(0),
+  geometryJson: z.object({
+    points: z.array(z.object({
+      id: z.string().optional(),
+      x: z.number(),
+      y: z.number(),
+      type: z.enum(["CORNER", "SMOOTH", "CONTROL"]).optional(),
+    })),
+    seamAllowanceMm: z.number().min(0).max(100).default(10),
+    grainline: z.object({
+      x1: z.number(),
+      y1: z.number(),
+      x2: z.number(),
+      y2: z.number(),
+    }).optional(),
+    notches: z.array(z.object({
+      id: z.string().optional(),
+      x: z.number(),
+      y: z.number(),
+      type: z.string().optional(),
+      name: z.string().optional(),
+    })).optional(),
+    internalLines: z.array(z.any()).optional(),
+  }),
+});
+
+export const UpdatePieceSchema = CreatePieceSchema.partial();
+
+export const CreateSeamSchema = z.object({
+  name: z.string().min(1, "Название шва обязательно").max(150),
+  pieceAId: z.string().uuid(),
+  segmentAIndex: z.number().int().min(0),
+  rangeAStart: z.number().min(0).max(1).default(0.0),
+  rangeAEnd: z.number().min(0).max(1).default(1.0),
+  pieceBId: z.string().uuid(),
+  segmentBIndex: z.number().int().min(0),
+  rangeBStart: z.number().min(0).max(1).default(0.0),
+  rangeBEnd: z.number().min(0).max(1).default(1.0),
+  direction: z.enum(["SAME", "REVERSED"]).default("SAME"),
+  seamType: z.string().default("STANDARD"),
+});
+
+export const RunSimulationSchema = z.object({
+  avatarId: z.string().uuid().optional().nullable(),
+  fabricMaterialId: z.string().uuid().optional().nullable(),
+  gravity: z.number().default(9800),
+  substeps: z.number().int().min(1).max(20).default(5),
+  collisionDamping: z.number().min(0).max(1).default(0.2),
+});
+
+export const ExportProjectSchema = z.object({
+  format: z.enum(["PDF_A4", "PLOTTER_900", "DXF", "GLB", "TECH_PACK"]),
+  sizeCode: z.string().default("44"),
+  heightCode: z.string().default("170-176"),
+});

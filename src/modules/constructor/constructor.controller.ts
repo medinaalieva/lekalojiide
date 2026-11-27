@@ -1,0 +1,202 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Param,
+  Body,
+  Req,
+  HttpCode,
+  HttpStatus,
+  BadRequestException,
+} from "@nestjs/common";
+import { FastifyRequest } from "fastify";
+import { Role } from "@prisma/client";
+import { ConstructorService } from "./constructor.service";
+import { extractAuthUser, checkRolePermissions } from "../auth/auth.guard";
+import {
+  CreateProjectSchema,
+  UpdateProjectSchema,
+  CreatePieceSchema,
+  UpdatePieceSchema,
+  CreateSeamSchema,
+  RunSimulationSchema,
+  ExportProjectSchema,
+} from "./constructor.dto";
+
+@Controller("constructor")
+export class ConstructorController {
+  constructor(private readonly constructorService: ConstructorService) {}
+
+  private checkAccess(req: FastifyRequest, allowedRoles: Role[] = [Role.ADMIN, Role.CONSTRUCTOR]) {
+    let authHeader = req.headers.authorization;
+    if (!authHeader && (req as any).cookies?.accessToken) {
+      authHeader = `Bearer ${(req as any).cookies.accessToken}`;
+    }
+    const user = extractAuthUser(authHeader);
+    checkRolePermissions(user.role, allowedRoles);
+    return user;
+  }
+
+  @Get("templates")
+  async getTemplates(@Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.listTemplates();
+    return { success: true, data };
+  }
+
+  @Get("materials")
+  async getMaterials(@Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.listMaterials();
+    return { success: true, data };
+  }
+
+  @Get("avatars")
+  async getAvatars(@Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.listAvatars();
+    return { success: true, data };
+  }
+
+  @Get("projects")
+  async listProjects(@Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.listProjects();
+    return { success: true, data };
+  }
+
+  @Get("projects/:id")
+  async getProject(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.getProject(id);
+    return { success: true, data };
+  }
+
+  @Post("projects")
+  @HttpCode(HttpStatus.CREATED)
+  async createProject(@Body() body: unknown, @Req() req: FastifyRequest) {
+    const user = this.checkAccess(req);
+    const parse = CreateProjectSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.issues[0]?.message || "Неверные данные проекта");
+    }
+    const data = await this.constructorService.createProject(parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Patch("projects/:id")
+  async updateProject(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = UpdateProjectSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.issues[0]?.message || "Неверные данные обновления");
+    }
+    const data = await this.constructorService.updateProject(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/pieces")
+  @HttpCode(HttpStatus.CREATED)
+  async addPiece(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = CreatePieceSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.issues[0]?.message || "Неверные данные детали");
+    }
+    const data = await this.constructorService.addPiece(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Patch("pieces/:pieceId")
+  async updatePiece(
+    @Param("pieceId") pieceId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = UpdatePieceSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.issues[0]?.message || "Неверные данные детали");
+    }
+    const data = await this.constructorService.updatePiece(pieceId, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Delete("pieces/:pieceId")
+  async deletePiece(@Param("pieceId") pieceId: string, @Req() req: FastifyRequest) {
+    const user = this.checkAccess(req);
+    const data = await this.constructorService.deletePiece(pieceId, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/seams")
+  @HttpCode(HttpStatus.CREATED)
+  async addSeam(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = CreateSeamSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.issues[0]?.message || "Неверные данные шва");
+    }
+    const data = await this.constructorService.addSeam(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Delete("seams/:seamId")
+  async deleteSeam(@Param("seamId") seamId: string, @Req() req: FastifyRequest) {
+    const user = this.checkAccess(req);
+    const data = await this.constructorService.deleteSeam(seamId, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/simulation")
+  async runSimulation(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    this.checkAccess(req);
+    const parse = RunSimulationSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException("Неверные параметры симуляции");
+    }
+    const data = await this.constructorService.runSimulation(id, parse.data);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/export")
+  async exportProject(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    this.checkAccess(req);
+    const parse = ExportProjectSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException("Неверные параметры экспорта");
+    }
+    const data = await this.constructorService.exportProject(id, parse.data);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/approve")
+  async approveProject(@Param("id") id: string, @Req() req: FastifyRequest) {
+    // Only ADMIN can approve projects
+    const user = this.checkAccess(req, [Role.ADMIN]);
+    const data = await this.constructorService.approveAndPublish(id, user.sub);
+    return { success: true, data };
+  }
+}
