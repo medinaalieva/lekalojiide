@@ -133,39 +133,70 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/cart" className="hover:text-brand-chocolate transition-colors">
-                  Корзина заказа
+                <Link href="/delivery" className="hover:text-brand-chocolate transition-colors">
+                  Инструкция по печати A4/Плоттер
+                </Link>
+              </li>
+              <li>
+                <Link href="/returns" className="hover:text-brand-chocolate transition-colors">
+                  Правила возврата цифровых товаров
                 </Link>
               </li>
             </ul>
           </div>
 
-          {/* Technical Info */}
+          {/* Legal and Support Info */}
           <div>
             <h5 className="text-xs font-semibold uppercase tracking-wider text-brand-chocolate mb-3.5">
-              Стандарты и форматы
+              Информация и поддержка
             </h5>
             <ul className="space-y-2 text-[13px] text-brand-graphite/80">
               <li>
+                <Link href="/terms" className="hover:text-brand-chocolate transition-colors">
+                  Публичная оферта и условия
+                </Link>
+              </li>
+              <li>
+                <Link href="/privacy" className="hover:text-brand-chocolate transition-colors">
+                  Политика конфиденциальности
+                </Link>
+              </li>
+              <li>
+                <Link href="/contacts" className="hover:text-brand-chocolate transition-colors">
+                  Контакты и реквизиты
+                </Link>
+              </li>
+              <li className="pt-2 text-xs text-brand-graphite/60">
                 <span>Валюта расчётов: KGS (сом)</span>
               </li>
-              <li>
-                <span>Бишкек, Кыргызская Республика</span>
-              </li>
-              <li>
-                <span>Форматы: A4 / Плоттер (600 / 900 мм)</span>
-              </li>
-              <li>
-                <span>Припуски 1 см заложены во всех выкройках</span>
+              <li className="text-xs text-brand-graphite/60">
+                <span>г. Бишкек, Кыргызстан</span>
               </li>
             </ul>
           </div>
         </div>
 
-        {/* Bottom copyright line */}
-        <div className="mt-12 pt-6 border-t border-[#EAE5DC] flex flex-col sm:flex-row items-center justify-between text-xs text-brand-graphite/60">
+        {/* Bottom copyright line and legal links */}
+        <div className="mt-12 pt-6 border-t border-[#EAE5DC] flex flex-col md:flex-row items-center justify-between text-xs text-brand-graphite/60 gap-4">
           <p>© {new Date().getFullYear()} LEKALOZHIYDE. Все права защищены.</p>
-          <p className="mt-2 sm:mt-0 italic font-serif text-brand-chocolate/80" style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}>
+          <div className="flex flex-wrap gap-4 text-xs text-brand-graphite/70">
+            <Link href="/terms" className="hover:text-brand-chocolate transition-colors">
+              Оферта
+            </Link>
+            <Link href="/privacy" className="hover:text-brand-chocolate transition-colors">
+              Конфиденциальность
+            </Link>
+            <Link href="/returns" className="hover:text-brand-chocolate transition-colors">
+              Возврат
+            </Link>
+            <Link href="/delivery" className="hover:text-brand-chocolate transition-colors">
+              Доставка
+            </Link>
+            <Link href="/contacts" className="hover:text-brand-chocolate transition-colors">
+              Контакты
+            </Link>
+          </div>
+          <p className="italic font-serif text-brand-chocolate/80" style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}>
             Твоя идея. Твоя форма.
           </p>
         </div>
