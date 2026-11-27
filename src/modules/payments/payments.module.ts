@@ -10,8 +10,12 @@ import { PaymentAdminController } from "./payment-admin.controller";
 const gatewayProvider: Provider = {
   provide: PAYMENT_GATEWAY,
   useFactory: (mockGw: MockPaymentGateway, fpGw: FreedomPayGateway): IPaymentGateway => {
-    const provider = process.env.PAYMENT_GATEWAY_PROVIDER?.toUpperCase().trim();
-    if (provider === "FREEDOM_PAY" || provider === "PAYBOX") {
+    const provider = (
+      process.env.PAYMENT_GATEWAY_PROVIDER ||
+      process.env.PAYMENT_GATEWAY ||
+      ""
+    ).toUpperCase().trim();
+    if (provider === "FREEDOM_PAY" || provider === "FREEDOMPAY" || provider === "PAYBOX") {
       return fpGw;
     }
     return mockGw;

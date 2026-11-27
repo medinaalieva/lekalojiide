@@ -321,8 +321,28 @@ describe("STAGE 8.5.2: Full Application-Level Cloudflare R2 E2E Suite", () => {
     assert.strictEqual(fileVersion.s3Key, uploadedS3Key);
     assert.strictEqual(fileVersion.checksumSha256, testPdfSha256);
     assert.strictEqual(Number(fileVersion.fileSizeBytes), testPdfBuffer.length);
-    assert.strictEqual(fileVersion.isVerified, true);
+    // По умолчанию файл не верифицирован (защита от автоматического ввода в продажу)
+    assert.strictEqual(fileVersion.isVerified, false);
     assert.strictEqual(fileVersion.digitalFile.currentVersionId, fileVersion.id);
+
+    // Ручное подтверждение реального масштаба печати через API верификации
+    const verifyRes = await fetch(
+      `${backendUrl}/api/v1/admin/storage/variants/${testVariant.id}/files/${fileVersion.id}/verify`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          isVerified: true,
+          verificationNote: "Масштаб калибровочного квадрата 100% подтвержден",
+        }),
+      }
+    );
+    assert.strictEqual(verifyRes.status, 200, "Scale verification must succeed");
+    const verifiedDb = await prisma.fileVersion.findUnique({ where: { id: fileVersion.id } });
+    assert.strictEqual(verifiedDb?.isVerified, true);
   });
 
   // --------------------------------------------------------------------------

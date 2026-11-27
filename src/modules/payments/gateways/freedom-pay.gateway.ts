@@ -16,35 +16,80 @@ import { PaymentStatus } from "@prisma/client";
 export class FreedomPayGateway implements IPaymentGateway {
   readonly gatewayName = "FREEDOM_PAY";
 
-  private readonly merchantId: string;
-  private readonly secretKey: string;
-  private readonly apiUrl: string;
-  private readonly isTestMode: boolean;
+  readonly merchantId: string;
+  readonly secretKey: string;
+  readonly apiUrl: string;
+  readonly isTestMode: boolean;
 
   constructor() {
-    this.merchantId = process.env.FREEDOMPAY_MERCHANT_ID || "TEST_MERCHANT";
-    this.secretKey = process.env.FREEDOMPAY_SECRET_KEY || "test_secret_key_lekalozhiide";
-    this.apiUrl = process.env.FREEDOMPAY_API_URL || "https://api.freedompay.kg";
-    this.isTestMode = process.env.FREEDOMPAY_TEST_MODE !== "false";
+    this.merchantId =
+      process.env.FREEDOM_PAY_MERCHANT_ID ||
+      process.env.FREEDOMPAY_MERCHANT_ID ||
+      "TEST_MERCHANT";
+    this.secretKey =
+      process.env.FREEDOM_PAY_SECRET_KEY ||
+      process.env.FREEDOMPAY_SECRET_KEY ||
+      "test_secret_key_lekalozhiide";
+    this.apiUrl =
+      process.env.FREEDOM_PAY_API_URL ||
+      process.env.FREEDOMPAY_API_URL ||
+      "https://test-api.freedompay.kg";
+    this.isTestMode =
+      process.env.FREEDOM_PAY_TEST_MODE !== "false" &&
+      process.env.FREEDOMPAY_TEST_MODE !== "false";
   }
 
   /**
-   * Генерация контрольной цифровой подписи (pg_sig) по спецификации Freedom Pay / PayBox
-   * Алгоритм: сортировка параметров по алфавиту ключей -> склейка значений через ';' -> md5(script_name;values;secret_key)
+   * Проверка наличия сконфигурированных боевых или выделенных тестовых Merchant API credentials
    */
-  public generateSignature(scriptName: string, params: Record<string, any>): string {
-    const keys = Object.keys(params)
-      .filter((k) => k !== "pg_sig" && params[k] !== undefined && params[k] !== null && params[k] !== "")
-      .sort();
+  public hasCredentials(): boolean {
+    return Boolean(
+      this.merchantId &&
+      this.merchantId !== "TEST_MERCHANT" &&
+      this.secretKey &&
+      this.secretKey !== "test_secret_key_lekalozhiide"
+    );
+  }
 
-    const parts: string[] = [scriptName];
-    for (const key of keys) {
-      parts.push(String(params[key]));
+  /**
+   * Генерация контрольной цифровой подписи (pg_sig) по спецификации Freedom Pay / PayBox Merchant API
+   * Алгоритм: сортировка параметров по алфавиту ключей -> склейка значений через ';' -> md5(script_name;values;secret_key)
+   * Формат: MD5 в нижнем регистре (hex) длиной 32 символа.
+   */
+  public generateSignature(
+    scriptName: string,
+    params: Record<string, any>,
+    secretOverride?: string
+  ): string {
+    const secret = secretOverride || this.secretKey;
+
+    function extractValues(obj: any): string[] {
+      if (obj === null || obj === undefined || obj === "") {
+        return [];
+      }
+      if (typeof obj !== "object") {
+        return [String(obj)];
+      }
+      if (Array.isArray(obj)) {
+        const vals: string[] = [];
+        for (const item of obj) {
+          vals.push(...extractValues(item));
+        }
+        return vals;
+      }
+      const keys = Object.keys(obj).sort();
+      const vals: string[] = [];
+      for (const k of keys) {
+        if (k === "pg_sig") continue;
+        vals.push(...extractValues(obj[k]));
+      }
+      return vals;
     }
-    parts.push(this.secretKey);
 
+    const values = extractValues(params);
+    const parts = [scriptName, ...values, secret];
     const strToHash = parts.join(";");
-    return crypto.createHash("md5").update(strToHash, "utf8").digest("hex");
+    return crypto.createHash("md5").update(strToHash, "utf8").digest("hex").toLowerCase();
   }
 
   /**
@@ -69,10 +114,10 @@ export class FreedomPayGateway implements IPaymentGateway {
     const signature = this.generateSignature("init_payment.php", requestData);
     requestData.pg_sig = signature;
 
-    // В тестовом режиме или при отсутствии боевых ключей отдаем предсказуемый безопасный URL
-    if (this.merchantId === "TEST_MERCHANT" || this.isTestMode) {
+    // В тестовом режиме без внешних credentials отдаем детерминированный безопасный URL
+    if (!this.hasCredentials()) {
       return {
-        paymentUrl: `https://pay.freedompay.kg/sandbox?order=${params.orderNumber}&amount=${params.amount}&key=${params.idempotencyKey}`,
+        paymentUrl: `${this.apiUrl}/paybox/sandbox?order=${encodeURIComponent(params.orderNumber)}&amount=${params.amount}&key=${params.idempotencyKey}`,
         externalId: `FP-SANDBOX-${params.idempotencyKey.slice(0, 12)}`,
         gatewayPayload: requestData,
       };
@@ -86,18 +131,24 @@ export class FreedomPayGateway implements IPaymentGateway {
       });
 
       const responseText = await response.text();
-      // Ответ Freedom Pay XML/JSON
       let paymentUrl = "";
       let externalId = "";
 
-      const redirectMatch = responseText.match(/<pg_redirect_url>([^<]+)<\/pg_redirect_url>/);
-      const paymentIdMatch = responseText.match(/<pg_payment_id>([^<]+)<\/pg_payment_id>/);
+      const redirectMatch = responseText.match(/<pg_redirect_url>([^<]+)<\/pg_redirect_url>/i);
+      const paymentIdMatch = responseText.match(/<pg_payment_id>([^<]+)<\/pg_payment_id>/i);
 
       if (redirectMatch) {
         paymentUrl = redirectMatch[1];
         externalId = paymentIdMatch ? paymentIdMatch[1] : `FP-${Date.now()}`;
       } else {
-        paymentUrl = `https://pay.freedompay.kg/pay?order=${params.orderNumber}`;
+        try {
+          const json = JSON.parse(responseText);
+          paymentUrl = json.pg_redirect_url || `${this.apiUrl}/pay?order=${params.orderNumber}`;
+          externalId = json.pg_payment_id || `FP-${Date.now()}`;
+        } catch {
+          paymentUrl = `${this.apiUrl}/pay?order=${params.orderNumber}`;
+          externalId = `FP-${Date.now()}`;
+        }
       }
 
       return {
@@ -107,7 +158,7 @@ export class FreedomPayGateway implements IPaymentGateway {
       };
     } catch {
       return {
-        paymentUrl: `https://pay.freedompay.kg/checkout?order=${params.orderNumber}`,
+        paymentUrl: `${this.apiUrl}/checkout?order=${params.orderNumber}`,
         externalId: `FP-FALLBACK-${Date.now()}`,
         gatewayPayload: requestData,
       };
@@ -124,14 +175,24 @@ export class FreedomPayGateway implements IPaymentGateway {
     if (!rawBody || typeof rawBody !== "object") return false;
     const body = rawBody as Record<string, any>;
     const receivedSig = body.pg_sig;
-    if (!receivedSig) return false;
+    if (!receivedSig || typeof receivedSig !== "string") return false;
 
-    // Входящий скрипт для Result URL: result или result.php
-    const scriptName = "result";
-    const expectedSig = this.generateSignature(scriptName, body);
-    const expectedSigAlt = this.generateSignature("result.php", body);
+    // Входящий скрипт для Result URL: result, result.php, freedompay
+    const possibleScriptNames = ["result", "result.php", "freedompay", "index.php"];
+    const receivedBuf = Buffer.from(receivedSig.toLowerCase(), "utf8");
 
-    return receivedSig === expectedSig || receivedSig === expectedSigAlt;
+    for (const script of possibleScriptNames) {
+      const expected = this.generateSignature(script, body);
+      const expectedBuf = Buffer.from(expected.toLowerCase(), "utf8");
+      if (
+        receivedBuf.length === expectedBuf.length &&
+        crypto.timingSafeEqual(receivedBuf, expectedBuf)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /**
@@ -151,6 +212,32 @@ export class FreedomPayGateway implements IPaymentGateway {
       currency: String(b.pg_currency || "KGS").toUpperCase(),
       rawPayload: b,
     };
+  }
+
+  /**
+   * Генерация XML/JSON ответа для Result URL Freedom Pay
+   */
+  public generateWebhookResponse(
+    status: "ok" | "error" | "rejected",
+    description?: string,
+    salt?: string
+  ): { xml: string; json: Record<string, string> } {
+    const pg_salt = salt || crypto.randomBytes(8).toString("hex");
+    const pg_status = status;
+    const pg_description =
+      description || (status === "ok" ? "Платеж успешно обработан" : "Ошибка обработки");
+
+    const responseParams: Record<string, string> = {
+      pg_status,
+      pg_description,
+      pg_salt,
+    };
+    const pg_sig = this.generateSignature("result", responseParams);
+    responseParams.pg_sig = pg_sig;
+
+    const xml = `<?xml version="1.0" encoding="utf-8"?>\n<response>\n  <pg_status>${pg_status}</pg_status>\n  <pg_description>${pg_description}</pg_description>\n  <pg_salt>${pg_salt}</pg_salt>\n  <pg_sig>${pg_sig}</pg_sig>\n</response>`;
+
+    return { xml, json: responseParams };
   }
 
   /**

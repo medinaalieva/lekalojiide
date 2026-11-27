@@ -9,6 +9,7 @@ import {
   PAYMENT_GATEWAY,
 } from "./interfaces/payment-gateway.interface";
 import { MockPaymentGateway } from "./gateways/mock-payment.gateway";
+import { FreedomPayGateway } from "./gateways/freedom-pay.gateway";
 import { AdminWebhookEventsQueryDto } from "./payments.dto";
 import {
   NotFoundError,
@@ -50,13 +51,16 @@ export interface OrderPaymentStatusResponse {
 export class PaymentsService {
   private prisma: PrismaClient;
   private gateway: IPaymentGateway;
+  private freedomPayGateway: FreedomPayGateway;
 
   constructor(
     @Optional() @Inject(PAYMENT_GATEWAY) gateway?: IPaymentGateway,
     @Optional() prismaService?: PrismaService,
-    @Optional() customPrisma?: PrismaClient
+    @Optional() customPrisma?: PrismaClient,
+    @Optional() freedomPayGateway?: FreedomPayGateway
   ) {
     this.gateway = gateway || new MockPaymentGateway();
+    this.freedomPayGateway = freedomPayGateway || new FreedomPayGateway();
     if (customPrisma) {
       this.prisma = customPrisma;
     } else if (prismaService?.client) {
@@ -67,12 +71,25 @@ export class PaymentsService {
   }
 
   /**
+   * Разрешение адаптера по имени шлюза
+   */
+  public getGateway(gatewayName?: string): IPaymentGateway {
+    if (!gatewayName) return this.gateway;
+    const normalized = gatewayName.toUpperCase().replace(/[-_]/g, "");
+    if (normalized === "FREEDOMPAY" || normalized === "PAYBOX") {
+      return this.freedomPayGateway;
+    }
+    return this.gateway;
+  }
+
+  /**
    * Инициализация платёжной попытки для существующего заказа
    */
   async initiatePayment(
     user: AccessTokenPayload,
     orderId: string,
-    isRetry = false
+    isRetry = false,
+    gatewayName?: string
   ): Promise<InitiatePaymentResponse> {
     // 1. Поиск заказа и истории платежей
     const order = await this.prisma.order.findUnique({
@@ -146,11 +163,12 @@ export class PaymentsService {
 
     // 6. Формирование нового idempotencyKey и создание записи Payment
     const idempotencyKey = `pay_${order.id.slice(0, 8)}_${crypto.randomBytes(8).toString("hex")}`;
+    const gateway = this.getGateway(gatewayName);
 
     const payment = await this.prisma.payment.create({
       data: {
         orderId: order.id,
-        paymentGateway: this.gateway.gatewayName,
+        paymentGateway: gateway.gatewayName,
         idempotencyKey,
         amount: order.totalAmount, // Серверная сумма из заказа!
         currency: order.currency, // KGS
@@ -159,7 +177,7 @@ export class PaymentsService {
     });
 
     // 7. Инициализация в платёжном адаптере
-    const gatewayResult = await this.gateway.initiatePayment({
+    const gatewayResult = await gateway.initiatePayment({
       orderId: order.id,
       orderNumber: order.orderNumber,
       amount: Number(order.totalAmount),
@@ -264,7 +282,8 @@ export class PaymentsService {
     });
 
     // 2. Проверка криптографической подписи вебхука
-    const isSignatureValid = this.gateway.verifyWebhookSignature(headers, rawBody);
+    const gateway = this.getGateway(gatewayName);
+    const isSignatureValid = gateway.verifyWebhookSignature(headers, rawBody);
     if (!isSignatureValid) {
       await this.prisma.paymentWebhookEvent.update({
         where: { id: webhookEvent.id },
@@ -282,7 +301,7 @@ export class PaymentsService {
     }
 
     // 3. Разбор полезной нагрузки
-    const parsed = this.gateway.parseWebhookPayload(rawBody);
+    const parsed = gateway.parseWebhookPayload(rawBody);
 
     // 4. Атомарное обновление в рамках транзакции PostgreSQL
     return await this.prisma.$transaction(async (tx) => {

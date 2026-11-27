@@ -47,6 +47,7 @@ const BulkUploadItemSchema = z.object({
   variantId: z.string().uuid().optional(),
   allowOverwrite: z.boolean().optional().default(false),
   changelog: z.string().max(500).optional().nullable(),
+  isVerified: z.boolean().optional().default(false),
 });
 
 const UploadPatternsBulkSchema = z.object({
@@ -74,6 +75,7 @@ const UploadPatternSchema = z.object({
   variantId: z.string().uuid(),
   productId: z.string().uuid().optional(),
   changelog: z.string().max(500).optional().nullable(),
+  isVerified: z.boolean().optional().default(false),
   // Вариант 1: Загрузка с компьютера (Base64)
   fileBase64: z.string().optional(),
   fileName: z.string().optional(),
@@ -512,7 +514,7 @@ export class StorageAdminController {
         fileSizeBytes: BigInt(uploadRes.fileSizeBytes),
         checksumSha256: uploadRes.sha256Hash,
         mimeType: "application/pdf",
-        isVerified: true,
+        isVerified: dto.isVerified ?? false,
         pdfPageCount: pdfValidation.pageCount,
         pdfVersion: pdfValidation.version,
         changelog: dto.changelog || (nextVersionNumber === 1 ? "Первоначальная загрузка" : `Обновление версии v${nextVersionNumber}`),
@@ -819,7 +821,7 @@ export class StorageAdminController {
               uploadRes.sha256Hash ||
               crypto.createHash("sha256").update(fileBuffer).digest("hex"),
             mimeType: "application/pdf",
-            isVerified: true,
+            isVerified: item.isVerified ?? false,
             pdfPageCount: pdfValidation?.pageCount || null,
             pdfVersion: pdfValidation?.version || null,
             changelog:

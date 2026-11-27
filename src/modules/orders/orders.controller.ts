@@ -119,7 +119,10 @@ export class OrdersController {
   ) {
     this.checkOrigin(req);
     const user = extractAuthUser(req.headers.authorization);
-    const data = await this.paymentsService.initiatePayment(user, orderId, false);
+    const body = (req.body || {}) as Record<string, any>;
+    const query = (req.query || {}) as Record<string, any>;
+    const gateway = body.gateway || query.gateway;
+    const data = await this.paymentsService.initiatePayment(user, orderId, false, gateway);
 
     return {
       success: true,
@@ -140,7 +143,10 @@ export class OrdersController {
   ) {
     this.checkOrigin(req);
     const user = extractAuthUser(req.headers.authorization);
-    const data = await this.paymentsService.retryPayment(user, orderId);
+    const body = (req.body || {}) as Record<string, any>;
+    const query = (req.query || {}) as Record<string, any>;
+    const gateway = body.gateway || query.gateway;
+    const data = await this.paymentsService.initiatePayment(user, orderId, true, gateway);
 
     return {
       success: true,
