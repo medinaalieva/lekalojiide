@@ -751,7 +751,7 @@ export class ConstructorService {
     const isBase = targetSize === project.baseSize && targetHeight === project.baseHeight;
 
     // Strict Production Export Gatekeeper
-    if (dto.isProductionExport) {
+    if (dto.isProductionExport || dto.allowDemoExport === false) {
       const blockingReasons: string[] = [];
 
       // Condition 1: Rules must exist

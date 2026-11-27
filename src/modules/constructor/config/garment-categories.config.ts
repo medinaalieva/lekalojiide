@@ -1026,3 +1026,81 @@ export function getAllGarmentCategories() {
     standardPiecesCount: cat.standardBOM.length,
   }));
 }
+
+/**
+ * STAGE 15.7: Extensible Constructive Piece Roles Registry
+ * Decouples geometric kernel from hardcoded string arrays.
+ */
+export interface ConstructiveRoleSpec {
+  roleCode: string;
+  label: string;
+  description: string;
+  isPrimaryPanel: boolean;
+  requiresNotches: boolean;
+  defaultSeamAllowanceMm: number;
+}
+
+export const CONSTRUCTIVE_ROLES_REGISTRY: Record<string, ConstructiveRoleSpec> = {
+  FRONT: { roleCode: "FRONT", label: "Полочка / Перед", description: "Основная передняя деталь лифа или полотна", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  BACK: { roleCode: "BACK", label: "Спинка", description: "Основная задняя деталь лифа или полотна", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  SLEEVE: { roleCode: "SLEEVE", label: "Рукав", description: "Втачной, рубашечный или реглан рукав", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  BODICE_FRONT: { roleCode: "BODICE_FRONT", label: "Лиф переда", description: "Передняя деталь лифа платья или комбинезона", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  BODICE_BACK: { roleCode: "BODICE_BACK", label: "Лиф спинки", description: "Спинка лифа платья или комбинезона", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  SKIRT_FRONT: { roleCode: "SKIRT_FRONT", label: "Переднее полотнище юбки", description: "Переднее полотнище юбки или платья", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  SKIRT_BACK: { roleCode: "SKIRT_BACK", label: "Заднее полотнище юбки", description: "Заднее полотнище юбки или платья", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  SKIRT_PANEL: { roleCode: "SKIRT_PANEL", label: "Клин / панель юбки", description: "Клинья юбки годе или ярусы", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  PANTS_FRONT: { roleCode: "PANTS_FRONT", label: "Передняя половинка брюк", description: "Передняя половинка брюк или шорт", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  PANTS_BACK: { roleCode: "PANTS_BACK", label: "Задняя половинка брюк", description: "Задняя половинка брюк или шорт", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  TROUSER_FRONT: { roleCode: "TROUSER_FRONT", label: "Передняя половинка брюк", description: "Передняя половинка брюк", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  TROUSER_BACK: { roleCode: "TROUSER_BACK", label: "Задняя половинка брюк", description: "Задняя половинка брюк", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  BLOUSE_FRONT: { roleCode: "BLOUSE_FRONT", label: "Полочка блузки", description: "Передняя деталь блузки", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 12 },
+  BLOUSE_BACK: { roleCode: "BLOUSE_BACK", label: "Спинка блузки", description: "Спинка блузки", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 12 },
+  SHIRT_FRONT: { roleCode: "SHIRT_FRONT", label: "Полочка рубашки", description: "Передняя деталь рубашки", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 12 },
+  SHIRT_BACK: { roleCode: "SHIRT_BACK", label: "Спинка рубашки", description: "Спинка рубашки", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 12 },
+  VEST_FRONT: { roleCode: "VEST_FRONT", label: "Полочка жилета", description: "Передняя деталь жилета", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  VEST_BACK: { roleCode: "VEST_BACK", label: "Спинка жилета", description: "Спинка жилета", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+  COLLAR: { roleCode: "COLLAR", label: "Воротник", description: "Отложной, стойка, пиджачный воротник", isPrimaryPanel: false, requiresNotches: true, defaultSeamAllowanceMm: 10 },
+  WAISTBAND: { roleCode: "WAISTBAND", label: "Пояс", description: "Притачной или цельнокроеный пояс", isPrimaryPanel: false, requiresNotches: true, defaultSeamAllowanceMm: 10 },
+  CUFF: { roleCode: "CUFF", label: "Манжета", description: "Манжета рукава", isPrimaryPanel: false, requiresNotches: true, defaultSeamAllowanceMm: 8 },
+  YOKE: { roleCode: "YOKE", label: "Кокетка", description: "Плечевая или талиевая кокетка", isPrimaryPanel: false, requiresNotches: true, defaultSeamAllowanceMm: 10 },
+  FACING: { roleCode: "FACING", label: "Подборт / Обтачка", description: "Внутренняя деталь чистой обработки края", isPrimaryPanel: false, requiresNotches: true, defaultSeamAllowanceMm: 10 },
+  POCKET: { roleCode: "POCKET", label: "Карман / Мешковина / Листочка", description: "Детали прорезных и накладных карманов", isPrimaryPanel: false, requiresNotches: false, defaultSeamAllowanceMm: 10 },
+  STRAP: { roleCode: "STRAP", label: "Хлястик / Бретель", description: "Вспомогательный ремешок или бретель", isPrimaryPanel: false, requiresNotches: false, defaultSeamAllowanceMm: 8 },
+  HOOD: { roleCode: "HOOD", label: "Капюшон", description: "Боковые и центральные детали капюшона", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 10 },
+  LINING: { roleCode: "LINING", label: "Подкладка", description: "Внутренний чехол изделия", isPrimaryPanel: true, requiresNotches: true, defaultSeamAllowanceMm: 15 },
+};
+
+export interface PieceRoleMetadata {
+  isPrimary?: boolean;
+  requiresNotches?: boolean;
+  [key: string]: any;
+}
+
+export function isPrimaryPanelRole(pieceCategory: string, metadata?: PieceRoleMetadata): boolean {
+  if (typeof metadata?.isPrimary === "boolean") {
+    return metadata.isPrimary;
+  }
+  const norm = (pieceCategory || "FRONT").trim().toUpperCase();
+  if (CONSTRUCTIVE_ROLES_REGISTRY[norm]) {
+    return CONSTRUCTIVE_ROLES_REGISTRY[norm].isPrimaryPanel;
+  }
+  return (
+    norm.includes("FRONT") ||
+    norm.includes("BACK") ||
+    norm.includes("SLEEVE") ||
+    norm.includes("PANEL") ||
+    norm.includes("LEG") ||
+    norm.includes("BODICE")
+  );
+}
+
+export function requiresNotchesRole(pieceCategory: string, metadata?: PieceRoleMetadata): boolean {
+  if (typeof metadata?.requiresNotches === "boolean") {
+    return metadata.requiresNotches;
+  }
+  const norm = (pieceCategory || "FRONT").trim().toUpperCase();
+  if (CONSTRUCTIVE_ROLES_REGISTRY[norm]) {
+    return CONSTRUCTIVE_ROLES_REGISTRY[norm].requiresNotches;
+  }
+  return isPrimaryPanelRole(pieceCategory, metadata);
+}
