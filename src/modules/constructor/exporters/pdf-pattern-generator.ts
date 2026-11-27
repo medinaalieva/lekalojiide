@@ -76,26 +76,29 @@ export class PdfPatternGenerator {
       // Content stream
       let stream = "";
 
-      // 1. Calibration square on Page 1 (100x100mm)
+      // 1. Calibration square on Page 1 (100x100mm = calSqPt x calSqPt)
       if (pIdx === 0) {
-        stream += `q\n0.5 w\n0 0 0 RG\n50 500 ${calSqPt} ${calSqPt} re\nS\nQ\n`;
+        stream += `q\n0.75 w\n0 0 0 RG\n50 500 ${calSqPt} ${calSqPt} re\nS\n`;
+        // Axial crosshairs at exactly 50mm midpoint
+        const half = calSqPt / 2;
+        stream += `0.25 w\n[2 2] 0 d\n${50 + half} 500 m ${50 + half} ${500 + calSqPt} l\n50 ${500 + half} m ${50 + calSqPt} ${500 + half} l\nS\nQ\n`;
       }
 
       // 2. Alignment border & crosshairs (10mm margins)
       const mPt = this.mmToPt(10);
       stream += `q\n0.25 w\n[3 3] 0 d\n0.6 0.6 0.6 RG\n${mPt} ${mPt} ${widthPt - 2 * mPt} ${heightPt - 2 * mPt} re\nS\nQ\n`;
 
-      // 3. Draw piece geometry (scaled to fit within margins)
+      // 3. Draw piece geometry at True 1:1 Scale (Metric Unscaled)
       const pts = piece.geometry.points || [];
       if (pts.length >= 3) {
         stream += `q\n1.5 w\n0 0 0 RG\n`;
-        const startX = mPt + 20 + this.mmToPt(pts[0].x * 0.35);
-        const startY = mPt + 50 + this.mmToPt(pts[0].y * 0.35);
+        const startX = mPt + 20 + this.mmToPt(pts[0].x);
+        const startY = mPt + 40 + this.mmToPt(pts[0].y);
         stream += `${startX.toFixed(2)} ${startY.toFixed(2)} m\n`;
 
         for (let k = 1; k < pts.length; k++) {
-          const px = mPt + 20 + this.mmToPt(pts[k].x * 0.35);
-          const py = mPt + 50 + this.mmToPt(pts[k].y * 0.35);
+          const px = mPt + 20 + this.mmToPt(pts[k].x);
+          const py = mPt + 40 + this.mmToPt(pts[k].y);
           stream += `${px.toFixed(2)} ${py.toFixed(2)} l\n`;
         }
         stream += `h\nS\nQ\n`;
@@ -144,27 +147,32 @@ export class PdfPatternGenerator {
     // Outer cutting frame
     stream += `50 50 ${widthPt - 100} ${heightPt - 100} re\nS\nQ\n`;
 
-    // Calibration square 100x100mm
+    // Calibration square 100x100mm with crosshairs
     const calSqPt = this.mmToPt(100);
-    stream += `q\n1.0 w\n0 0 0 RG\n100 ${heightPt - 400} ${calSqPt} ${calSqPt} re\nS\nQ\n`;
+    stream += `q\n1.0 w\n0 0 0 RG\n100 ${heightPt - 400} ${calSqPt} ${calSqPt} re\nS\n`;
+    const halfCal = calSqPt / 2;
+    stream += `0.3 w\n[2 2] 0 d\n${100 + halfCal} ${heightPt - 400} m ${100 + halfCal} ${heightPt - 400 + calSqPt} l\n100 ${heightPt - 400 + halfCal} m ${100 + calSqPt} ${heightPt - 400 + halfCal} l\nS\nQ\n`;
 
-    // Draw all pieces laid out across the 900mm roll
+    // Draw all pieces laid out across the 900mm roll at True 1:1 Scale
     let currentX = 100;
     for (const piece of options.pieces) {
       const pts = piece.geometry.points || [];
       if (pts.length >= 3) {
         stream += `q\n1.5 w\n0 0 0 RG\n`;
-        const startX = currentX + this.mmToPt(pts[0].x * 0.8);
-        const startY = 200 + this.mmToPt(pts[0].y * 0.8);
+        const startX = currentX + this.mmToPt(pts[0].x);
+        const startY = 150 + this.mmToPt(pts[0].y);
         stream += `${startX.toFixed(2)} ${startY.toFixed(2)} m\n`;
 
         for (let k = 1; k < pts.length; k++) {
-          const px = currentX + this.mmToPt(pts[k].x * 0.8);
-          const py = 200 + this.mmToPt(pts[k].y * 0.8);
+          const px = currentX + this.mmToPt(pts[k].x);
+          const py = 150 + this.mmToPt(pts[k].y);
           stream += `${px.toFixed(2)} ${py.toFixed(2)} l\n`;
         }
         stream += `h\nS\nQ\n`;
-        currentX += 500;
+
+        const maxPieceX = Math.max(...pts.map((p) => p.x));
+        const minPieceX = Math.min(...pts.map((p) => p.x));
+        currentX += this.mmToPt(Math.max(150, maxPieceX - minPieceX + 30));
       }
     }
 

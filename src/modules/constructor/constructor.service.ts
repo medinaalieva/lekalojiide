@@ -517,6 +517,7 @@ export class ConstructorService {
     }
 
     const sizeSequences: Array<{ sizeCode: string; areaMm2: number; perimeterMm: number }> = [];
+    const detailedSequenceItems: any[] = [];
 
     for (const sizeCode of sizeCodes) {
       const { sizeStep, heightStep } = PatternGeometryEngine.calculateGradingSteps(
@@ -552,9 +553,23 @@ export class ConstructorService {
         if (!audit.isClosedLoop) {
           blockingReasons.push(`Деталь «${piece.name}» имеет разомкнутый контур в размере ${sizeCode}`);
         }
+        if (audit.outOfBoundsElements.length > 0) {
+          blockingReasons.push(`Деталь «${piece.name}» в размере ${sizeCode}: ${audit.outOfBoundsElements.join("; ")}`);
+        }
 
         totalArea += audit.areaMm2;
         totalPerimeter += audit.perimeterMm;
+
+        detailedSequenceItems.push({
+          sizeCode,
+          pieceName: piece.name,
+          pieceCategory: piece.pieceCategory,
+          areaMm2: audit.areaMm2,
+          perimeterMm: audit.perimeterMm,
+          widthMm: audit.controlMeasurements.widthMm,
+          heightMm: audit.controlMeasurements.heightMm,
+          outOfBoundsElements: audit.outOfBoundsElements,
+        });
 
         piecesAudit.push({
           pieceId: piece.id,
@@ -563,19 +578,22 @@ export class ConstructorService {
           heightCode,
           areaMm2: audit.areaMm2,
           perimeterMm: audit.perimeterMm,
+          widthMm: audit.controlMeasurements.widthMm,
+          heightMm: audit.controlMeasurements.heightMm,
           rulesApplied: audit.rulesAppliedCount,
           orphanRules: audit.orphanRulesCount,
           isSelfIntersect: audit.isSelfIntersect,
           isClosedLoop: audit.isClosedLoop,
+          outOfBoundsElements: audit.outOfBoundsElements,
         });
       }
 
       sizeSequences.push({ sizeCode, areaMm2: totalArea, perimeterMm: totalPerimeter });
     }
 
-    const sequenceAudit = PatternGeometryEngine.verifyGradingSequence(sizeSequences);
+    const sequenceAudit = PatternGeometryEngine.verifyGradingSequenceDetailed(detailedSequenceItems);
     if (!sequenceAudit.isMonotonic) {
-      blockingReasons.push(...sequenceAudit.violations);
+      blockingReasons.push(...sequenceAudit.errors);
     }
 
     const isReadyForProduction = blockingReasons.length === 0;
@@ -779,6 +797,9 @@ export class ConstructorService {
         if (audit.isSelfIntersect) {
           blockingReasons.push(`Деталь «${piece.name}» имеет самопересекающийся контур в размере ${targetSize}`);
         }
+        if (audit.outOfBoundsElements.length > 0) {
+          blockingReasons.push(`Деталь «${piece.name}» в размере ${targetSize}: ${audit.outOfBoundsElements.join("; ")}`);
+        }
       }
 
       // Condition 5 & 6: Revision exists and SHA-256 integrity matches
@@ -791,6 +812,12 @@ export class ConstructorService {
           blockingReasons.push(`Ревизии градации для размера ${targetSize} (${targetHeight}) не сформированы или неполны (${revisions.length}/${project.pieces.length})`);
         } else {
           for (const rev of revisions) {
+            if (rev.status !== "APPROVED" && rev.status !== "VERIFIED") {
+              blockingReasons.push(`Ревизия детали ${rev.pieceId} имеет статус «${rev.status}». Для производственного экспорта требуется VERIFIED/APPROVED.`);
+            }
+            if (rev.validationStatus !== "VALID") {
+              blockingReasons.push(`Ревизия детали ${rev.pieceId} имеет ошибку геометрии: ${rev.validationStatus}`);
+            }
             const expectedHash = PatternGeometryEngine.computeRevisionHash(rev.geometryJson);
             if (rev.checksumSha256 !== expectedHash) {
               blockingReasons.push(`Несоответствие контрольной суммы SHA-256 для детали ${rev.pieceId}: ожидалось ${expectedHash}, получено ${rev.checksumSha256}`);

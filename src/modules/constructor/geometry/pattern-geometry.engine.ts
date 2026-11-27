@@ -71,6 +71,39 @@ export interface GradedGeometryResult {
   orphanRulesCount: number;
   missingPointIds: string[];
   duplicatePointIds: string[];
+  outOfBoundsElements: string[];
+  controlMeasurements: {
+    widthMm: number;
+    heightMm: number;
+    areaMm2: number;
+    perimeterMm: number;
+  };
+}
+
+export interface SequenceItemAudit {
+  sizeCode: string;
+  pieceName: string;
+  pieceCategory: string;
+  areaMm2: number;
+  perimeterMm: number;
+  widthMm: number;
+  heightMm: number;
+  outOfBoundsElements?: string[];
+}
+
+export interface DetailedSequenceAuditResult {
+  isMonotonic: boolean;
+  errors: string[];
+  warnings: string[];
+  controlMeasurements: Array<{
+    sizeCode: string;
+    pieceName: string;
+    pieceCategory: string;
+    widthMm: number;
+    heightMm: number;
+    areaMm2: number;
+    perimeterMm: number;
+  }>;
 }
 
 export interface GeometryAuditResult {
@@ -223,6 +256,107 @@ export class PatternGeometryEngine {
       perimeterMm: perimeter,
       errors,
       warnings,
+    };
+  }
+
+  /**
+   * Calculate minimum Euclidean distance from point P to line segment AB
+   */
+  public static pointToSegmentDistance(p: Point2D, a: Point2D, b: Point2D): number {
+    const vx = b.x - a.x;
+    const vy = b.y - a.y;
+    const l2 = vx * vx + vy * vy;
+    if (l2 === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+    let t = ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2;
+    t = Math.max(0, Math.min(1, t));
+    const projX = a.x + t * vx;
+    const projY = a.y + t * vy;
+    return Math.hypot(p.x - projX, p.y - projY);
+  }
+
+  /**
+   * Determine if a 2D point is inside or on the boundary of a closed polygon
+   */
+  public static isPointInsidePolygon(point: Point2D, polygon: Point2D[], toleranceMm: number = 1.0): boolean {
+    if (!polygon || polygon.length < 3) return false;
+
+    const n = polygon.length;
+    // 1. Boundary check: distance to any segment <= toleranceMm
+    for (let i = 0; i < n; i++) {
+      const a = polygon[i];
+      const b = polygon[(i + 1) % n];
+      const dist = this.pointToSegmentDistance(point, a, b);
+      if (dist <= toleranceMm) return true;
+    }
+
+    // 2. Standard ray casting
+    let inside = false;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = polygon[i].x, yi = polygon[i].y;
+      const xj = polygon[j].x, yj = polygon[j].y;
+
+      const intersect = ((yi > point.y) !== (yj > point.y)) &&
+        (point.x < ((xj - xi) * (point.y - yi)) / (yj - yi || 1e-9) + xi);
+      if (intersect) inside = !inside;
+    }
+
+    return inside;
+  }
+
+  /**
+   * Edge-bind notch to contour segment
+   * Preserves parametric position t along edge and normal distance
+   */
+  public static bindNotchToContour(notch: Notch2D, baseContour: Point2D[], gradedContour: Point2D[]): Notch2D {
+    if (!baseContour || baseContour.length < 3 || !gradedContour || gradedContour.length !== baseContour.length) {
+      return notch;
+    }
+
+    const n = baseContour.length;
+    let bestEdge = 0;
+    let bestDist = Infinity;
+    let bestT = 0;
+    let bestSignedDist = 0;
+
+    for (let i = 0; i < n; i++) {
+      const a = baseContour[i];
+      const b = baseContour[(i + 1) % n];
+      const vx = b.x - a.x;
+      const vy = b.y - a.y;
+      const len2 = vx * vx + vy * vy;
+      if (len2 === 0) continue;
+
+      let t = ((notch.x - a.x) * vx + (notch.y - a.y) * vy) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const projX = a.x + t * vx;
+      const projY = a.y + t * vy;
+      const dist = Math.hypot(notch.x - projX, notch.y - projY);
+
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestEdge = i;
+        bestT = t;
+        const len = Math.sqrt(len2);
+        bestSignedDist = ((notch.x - a.x) * (-vy) + (notch.y - a.y) * vx) / len;
+      }
+    }
+
+    const ga = gradedContour[bestEdge];
+    const gb = gradedContour[(bestEdge + 1) % n];
+    const gvx = gb.x - ga.x;
+    const gvy = gb.y - ga.y;
+    const glen = Math.hypot(gvx, gvy) || 1;
+
+    const gnx = -gvy / glen;
+    const gny = gvx / glen;
+
+    const newX = ga.x + bestT * gvx + bestSignedDist * gnx;
+    const newY = ga.y + bestT * gvy + bestSignedDist * gny;
+
+    return {
+      ...notch,
+      x: Number(newX.toFixed(3)),
+      y: Number(newY.toFixed(3)),
     };
   }
 
@@ -381,53 +515,105 @@ export class PatternGeometryEngine {
       };
     });
 
-    // 4. Calculate centroid shift
-    let baseSumX = 0;
-    let baseSumY = 0;
-    let gradSumX = 0;
-    let gradSumY = 0;
-    const n = Math.max(1, basePts.length);
-    for (let i = 0; i < basePts.length; i++) {
-      baseSumX += basePts[i].x;
-      baseSumY += basePts[i].y;
-      gradSumX += gradedPoints[i].x;
-      gradSumY += gradedPoints[i].y;
-    }
-    const dxCenter = Number(((gradSumX - baseSumX) / n).toFixed(3));
-    const dyCenter = Number(((gradSumY - baseSumY) / n).toFixed(3));
+    // 4. Calculate bounding boxes and metrics
+    const outOfBoundsElements: string[] = [];
 
-    // 5. Shift grainline
+    let baseMinX = Infinity, baseMaxX = -Infinity, baseMinY = Infinity, baseMaxY = -Infinity;
+    for (const p of basePts) {
+      if (p.x < baseMinX) baseMinX = p.x;
+      if (p.x > baseMaxX) baseMaxX = p.x;
+      if (p.y < baseMinY) baseMinY = p.y;
+      if (p.y > baseMaxY) baseMaxY = p.y;
+    }
+    const baseSpanX = Math.max(1, baseMaxX - baseMinX);
+    const baseSpanY = Math.max(1, baseMaxY - baseMinY);
+
+    let gradMinX = Infinity, gradMaxX = -Infinity, gradMinY = Infinity, gradMaxY = -Infinity;
+    for (const p of gradedPoints) {
+      if (p.x < gradMinX) gradMinX = p.x;
+      if (p.x > gradMaxX) gradMaxX = p.x;
+      if (p.y < gradMinY) gradMinY = p.y;
+      if (p.y > gradMaxY) gradMaxY = p.y;
+    }
+    const gradSpanX = Math.max(1, gradMaxX - gradMinX);
+    const gradSpanY = Math.max(1, gradMaxY - gradMinY);
+
+    // 5. Oriented Grainline Transformation & Bounding Check
     let grainline: GrainLine2D | undefined;
     if (baseGeometry.grainline) {
+      const gl = baseGeometry.grainline;
+      const baseCenterGlX = (gl.x1 + gl.x2) / 2;
+      const baseCenterGlY = (gl.y1 + gl.y2) / 2;
+      const ug = (baseCenterGlX - baseMinX) / baseSpanX;
+      const vg = (baseCenterGlY - baseMinY) / baseSpanY;
+
+      const gradCenterGlX = gradMinX + ug * gradSpanX;
+      const gradCenterGlY = gradMinY + vg * gradSpanY;
+
+      const lenGl = Math.hypot(gl.x2 - gl.x1, gl.y2 - gl.y1);
+      const angleGl = Math.atan2(gl.y2 - gl.y1, gl.x2 - gl.x1);
+      const gradScaleY = gradSpanY / baseSpanY;
+      const newLenGl = lenGl * gradScaleY;
+
+      const p1 = {
+        x: Number((gradCenterGlX - (newLenGl / 2) * Math.cos(angleGl)).toFixed(3)),
+        y: Number((gradCenterGlY - (newLenGl / 2) * Math.sin(angleGl)).toFixed(3)),
+      };
+      const p2 = {
+        x: Number((gradCenterGlX + (newLenGl / 2) * Math.cos(angleGl)).toFixed(3)),
+        y: Number((gradCenterGlY + (newLenGl / 2) * Math.sin(angleGl)).toFixed(3)),
+      };
+
+      if (!this.isPointInsidePolygon(p1, gradedPoints, 5.0) || !this.isPointInsidePolygon(p2, gradedPoints, 5.0)) {
+        outOfBoundsElements.push(
+          `Долевая линия (${p1.x}, ${p1.y}) - (${p2.x}, ${p2.y}) выходит за пределы контура детали`
+        );
+      }
+
       grainline = {
-        x1: Number((baseGeometry.grainline.x1 + dxCenter).toFixed(3)),
-        y1: Number((baseGeometry.grainline.y1 + dyCenter).toFixed(3)),
-        x2: Number((baseGeometry.grainline.x2 + dxCenter).toFixed(3)),
-        y2: Number((baseGeometry.grainline.y2 + dyCenter).toFixed(3)),
+        x1: p1.x,
+        y1: p1.y,
+        x2: p2.x,
+        y2: p2.y,
       };
     }
 
-    // 6. Shift notches
+    // 6. Parametric Edge-bound Notch Transformation
     let notches: Notch2D[] | undefined;
     if (baseGeometry.notches && baseGeometry.notches.length > 0) {
-      notches = baseGeometry.notches.map((notch) => ({
-        ...notch,
-        x: Number((notch.x + dxCenter).toFixed(3)),
-        y: Number((notch.y + dyCenter).toFixed(3)),
-      }));
+      notches = baseGeometry.notches.map((notch) => {
+        const boundNotch = this.bindNotchToContour(notch, basePts, gradedPoints);
+        if (!this.isPointInsidePolygon({ x: boundNotch.x, y: boundNotch.y }, gradedPoints, 5.0)) {
+          outOfBoundsElements.push(
+            `Надсечка «${notch.name || "Монтажная надсечка"}» (${boundNotch.x}, ${boundNotch.y}) выходит за пределы контура детали`
+          );
+        }
+        return boundNotch;
+      });
     }
 
-    // 7. Shift internal lines
+    // 7. Bilinear Proportional Deformation of Internal Lines
     let internalLines: Array<{ name?: string; points: Point2D[] }> | undefined;
     if (baseGeometry.internalLines && baseGeometry.internalLines.length > 0) {
-      internalLines = baseGeometry.internalLines.map((il) => ({
-        name: il.name,
-        points: (il.points || []).map((pt) => ({
-          ...pt,
-          x: Number((pt.x + dxCenter).toFixed(3)),
-          y: Number((pt.y + dyCenter).toFixed(3)),
-        })),
-      }));
+      internalLines = baseGeometry.internalLines.map((il) => {
+        const transformedPts = (il.points || []).map((pt) => {
+          const u = (pt.x - baseMinX) / baseSpanX;
+          const v = (pt.y - baseMinY) / baseSpanY;
+          const gx = Number((gradMinX + u * gradSpanX).toFixed(3));
+          const gy = Number((gradMinY + v * gradSpanY).toFixed(3));
+          const newPt = { ...pt, x: gx, y: gy };
+          if (!this.isPointInsidePolygon(newPt, gradedPoints, 5.0)) {
+            outOfBoundsElements.push(
+              `Точка (${gx}, ${gy}) линии «${il.name || "Разметка"}» выходит за пределы контура детали`
+            );
+          }
+          return newPt;
+        });
+        return {
+          name: il.name,
+          points: transformedPts,
+        };
+      });
     }
 
     // 8. Geometric evaluations
@@ -439,6 +625,14 @@ export class PatternGeometryEngine {
     // 9. Recompute seam allowance contour
     const seamAllowanceMm = baseGeometry.seamAllowanceMm || 10;
     const seamPoints = this.computeSeamAllowance(gradedPoints, seamAllowanceMm);
+
+    // 10. Control Measurements
+    const controlMeasurements = {
+      widthMm: Number((gradMaxX - gradMinX).toFixed(3)),
+      heightMm: Number((gradMaxY - gradMinY).toFixed(3)),
+      areaMm2,
+      perimeterMm,
+    };
 
     return {
       points: gradedPoints,
@@ -454,6 +648,95 @@ export class PatternGeometryEngine {
       orphanRulesCount,
       missingPointIds,
       duplicatePointIds,
+      outOfBoundsElements,
+      controlMeasurements,
+    };
+  }
+
+  /**
+   * Verify Monotonicity and Construction Accuracy across sizes
+   * Separates hard blockers (ERRORS) from advisory alerts (WARNINGS).
+   */
+  public static verifyGradingSequenceDetailed(
+    items: SequenceItemAudit[]
+  ): DetailedSequenceAuditResult {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const controlMeasurements: Array<{
+      sizeCode: string;
+      pieceName: string;
+      pieceCategory: string;
+      widthMm: number;
+      heightMm: number;
+      areaMm2: number;
+      perimeterMm: number;
+    }> = [];
+
+    const piecesMap = new Map<string, SequenceItemAudit[]>();
+    for (const item of items) {
+      if (!piecesMap.has(item.pieceName)) {
+        piecesMap.set(item.pieceName, []);
+      }
+      piecesMap.get(item.pieceName)!.push(item);
+
+      controlMeasurements.push({
+        sizeCode: item.sizeCode,
+        pieceName: item.pieceName,
+        pieceCategory: item.pieceCategory,
+        widthMm: item.widthMm,
+        heightMm: item.heightMm,
+        areaMm2: item.areaMm2,
+        perimeterMm: item.perimeterMm,
+      });
+
+      if (item.outOfBoundsElements && item.outOfBoundsElements.length > 0) {
+        errors.push(
+          `Деталь «${item.pieceName}» (размер ${item.sizeCode}): элементы вышли за границы контура: ${item.outOfBoundsElements.join("; ")}`
+        );
+      }
+    }
+
+    for (const [pieceName, series] of piecesMap.entries()) {
+      for (let i = 1; i < series.length; i++) {
+        const prev = series[i - 1];
+        const curr = series[i];
+        const isPrimary = ["FRONT", "BACK", "SLEEVE", "SKIRT_FRONT", "SKIRT_BACK", "PANTS_FRONT", "PANTS_BACK"].includes(
+          curr.pieceCategory
+        );
+
+        const deltaArea = curr.areaMm2 - prev.areaMm2;
+        const deltaWidth = curr.widthMm - prev.widthMm;
+
+        if (isPrimary) {
+          if (deltaArea < -0.1) {
+            errors.push(
+              `Деталь «${pieceName}» (${curr.pieceCategory}): недопустимое уменьшение площади в размере ${curr.sizeCode} (${curr.areaMm2.toFixed(1)} мм² против ${prev.areaMm2.toFixed(1)} мм² в размере ${prev.sizeCode})`
+            );
+          }
+          if (deltaWidth < -0.5) {
+            errors.push(
+              `Деталь «${pieceName}» (${curr.pieceCategory}): уменьшение ширины в размере ${curr.sizeCode} (${curr.widthMm.toFixed(1)} мм против ${prev.widthMm.toFixed(1)} мм)`
+            );
+          }
+        } else {
+          if (curr.areaMm2 < prev.areaMm2 * 0.95) {
+            errors.push(
+              `Деталь «${pieceName}» (${curr.pieceCategory}): критическое сокращение площади более чем на 5% в размере ${curr.sizeCode} (${curr.areaMm2.toFixed(1)} < ${prev.areaMm2.toFixed(1)})`
+            );
+          } else if (deltaArea <= 0) {
+            warnings.push(
+              `Деталь «${pieceName}» (${curr.pieceCategory}): площадь в размере ${curr.sizeCode} (${curr.areaMm2.toFixed(1)} мм²) зафиксирована или слегка скорректирована относительно размера ${prev.sizeCode} (${prev.areaMm2.toFixed(1)} мм²), что допустимо для вспомогательных деталей`
+            );
+          }
+        }
+      }
+    }
+
+    return {
+      isMonotonic: errors.length === 0,
+      errors,
+      warnings,
+      controlMeasurements,
     };
   }
 

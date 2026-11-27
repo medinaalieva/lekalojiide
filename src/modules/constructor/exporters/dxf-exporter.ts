@@ -29,7 +29,7 @@ export class DxfExporter {
     lines.push("2", "TABLES");
     lines.push("0", "TABLE");
     lines.push("2", "LAYER");
-    lines.push("70", "5");
+    lines.push("70", "6");
 
     // Layer 1: CUT (Border with seam allowance)
     this.addLayer(lines, "1", 7); // White/Black
@@ -37,6 +37,8 @@ export class DxfExporter {
     this.addLayer(lines, "2", 1); // Red
     // Layer 8: GRAIN (Grainline)
     this.addLayer(lines, "8", 3); // Green
+    // Layer 9: INTERNAL (Internal style lines, darts, pockets)
+    this.addLayer(lines, "9", 4); // Cyan
     // Layer 11: NOTCH (Notches)
     this.addLayer(lines, "11", 5); // Blue
     // Layer 13: TEXT (Markings and piece names)
@@ -85,7 +87,27 @@ export class DxfExporter {
         }
       }
 
-      // 5. Layer 13: TEXT (Piece annotation)
+      // 5. Layer 9: INTERNAL LINES (Darts, pocket placements)
+      if (piece.geometry.internalLines) {
+        for (const il of piece.geometry.internalLines) {
+          if (il.points && il.points.length >= 2) {
+            lines.push("0", "POLYLINE");
+            lines.push("8", "9"); // Layer 9: Internal line
+            lines.push("66", "1");
+            lines.push("70", "0"); // Open polyline
+            for (const pt of il.points) {
+              lines.push("0", "VERTEX");
+              lines.push("8", "9");
+              lines.push("10", (pt.x + offsetX).toFixed(2));
+              lines.push("20", pt.y.toFixed(2));
+              lines.push("30", "0.0");
+            }
+            lines.push("0", "SEQEND");
+          }
+        }
+      }
+
+      // 6. Layer 13: TEXT (Piece annotation)
       const centerX = pts.reduce((s, p) => s + p.x, 0) / pts.length + offsetX;
       const centerY = pts.reduce((s, p) => s + p.y, 0) / pts.length;
 

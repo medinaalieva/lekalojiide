@@ -1188,6 +1188,21 @@ export default function ConstructorWorkspacePage() {
                 </div>
               )}
 
+              {/* Advisory Warnings */}
+              {gradingAudit && gradingAudit.sequenceAudit?.warnings?.length > 0 && (
+                <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-800/50 text-xs text-amber-300 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5 text-amber-200">
+                    <AlertTriangle className="w-4 h-4 text-amber-400" />
+                    <span>Предупреждения конструкторского контроля (не блокируют экспорт):</span>
+                  </div>
+                  <ul className="list-disc list-inside space-y-0.5 pl-2 text-[11px] text-amber-200/90">
+                    {gradingAudit.sequenceAudit.warnings.map((w: string, i: number) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {/* Ready message */}
               {gradingAudit && gradingAudit.isReadyForProduction && (
                 <div className="p-3 rounded-lg bg-emerald-950/40 border border-emerald-800/60 text-xs text-emerald-300">

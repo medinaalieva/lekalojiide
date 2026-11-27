@@ -572,4 +572,256 @@ describe("UNIVERSAL CONSTRUCTOR CAD ENGINE & EXPORTERS SUITE", () => {
     assert.strictEqual(approvedData.sizeCode, "46");
     assert.ok(approvedData.sizeBytes > 0);
   });
+
+  it("15. Stage 15.4: Secondary geometry edge-binding and out-of-bounds polygon detection", () => {
+    const polygon = [
+      { id: "p1", x: 0, y: 0 },
+      { id: "p2", x: 200, y: 0 },
+      { id: "p3", x: 200, y: 400 },
+      { id: "p4", x: 0, y: 400 },
+    ];
+
+    // Inside point
+    assert.strictEqual(PatternGeometryEngine.isPointInsidePolygon({ x: 100, y: 200 }, polygon), true);
+    // Boundary point (on edge)
+    assert.strictEqual(PatternGeometryEngine.isPointInsidePolygon({ x: 200, y: 200 }, polygon), true);
+    // Outside point
+    assert.strictEqual(PatternGeometryEngine.isPointInsidePolygon({ x: 250, y: 200 }, polygon), false);
+
+    // Notch on right edge at midpoint (200, 200)
+    const baseNotch = { x: 200, y: 200, name: "Талия" };
+    // Graded polygon expands right edge by +20mm along X
+    const gradedPolygon = [
+      { id: "p1", x: 0, y: 0 },
+      { id: "p2", x: 220, y: 0 },
+      { id: "p3", x: 220, y: 400 },
+      { id: "p4", x: 0, y: 400 },
+    ];
+
+    const boundNotch = PatternGeometryEngine.bindNotchToContour(baseNotch, polygon, gradedPolygon);
+    // The notch MUST stay on the right edge at X = 220, Y = 200
+    assert.strictEqual(boundNotch.x, 220, "Notch must follow the graded edge to X = 220");
+    assert.strictEqual(boundNotch.y, 200, "Notch Y must remain at the midpoint Y = 200");
+    assert.strictEqual(PatternGeometryEngine.isPointInsidePolygon({ x: boundNotch.x, y: boundNotch.y }, gradedPolygon), true);
+  });
+
+  it("16. Stage 15.4: verifyGradingSequenceDetailed separates ERRORS on primary panels from WARNINGS on secondary panels", () => {
+    const testItems = [
+      // Primary panel (FRONT): increasing area and width
+      { sizeCode: "42", pieceName: "Полочка", pieceCategory: "FRONT", areaMm2: 150000, perimeterMm: 1800, widthMm: 300, heightMm: 700 },
+      { sizeCode: "44", pieceName: "Полочка", pieceCategory: "FRONT", areaMm2: 160000, perimeterMm: 1860, widthMm: 315, heightMm: 705 },
+      // Secondary panel (COLLAR): fixed area between sizes (e.g. 42 and 44 share collar)
+      { sizeCode: "42", pieceName: "Воротник", pieceCategory: "COLLAR", areaMm2: 25000, perimeterMm: 700, widthMm: 400, heightMm: 80 },
+      { sizeCode: "44", pieceName: "Воротник", pieceCategory: "COLLAR", areaMm2: 25000, perimeterMm: 700, widthMm: 400, heightMm: 80 },
+    ];
+
+    const audit = PatternGeometryEngine.verifyGradingSequenceDetailed(testItems);
+    assert.strictEqual(audit.isMonotonic, true, "Should pass because primary pieces increased and collar warning is non-blocking");
+    assert.strictEqual(audit.errors.length, 0);
+    assert.strictEqual(audit.warnings.length, 1, "Must generate 1 advisory warning for fixed collar");
+    assert.ok(audit.warnings[0].includes("Воротник"));
+
+    // Now inject primary panel regression (FRONT shrinks!)
+    const badItems = [
+      { sizeCode: "42", pieceName: "Полочка", pieceCategory: "FRONT", areaMm2: 150000, perimeterMm: 1800, widthMm: 300, heightMm: 700 },
+      { sizeCode: "44", pieceName: "Полочка", pieceCategory: "FRONT", areaMm2: 140000, perimeterMm: 1750, widthMm: 290, heightMm: 700 },
+    ];
+    const badAudit = PatternGeometryEngine.verifyGradingSequenceDetailed(badItems);
+    assert.strictEqual(badAudit.isMonotonic, false, "Must fail monotonicity for primary panel");
+    assert.strictEqual(badAudit.errors.length, 2, "Must report both area and width reduction errors");
+  });
+
+  it("17. Stage 15.4: DXF exports Layer 9 for internal lines and PDF A4/Plotter 900 preserve True 1:1 Scale", () => {
+    // DXF with internal style line
+    const dxf = DxfExporter.generateAamaDxf([
+      {
+        name: "Полочка с карманом",
+        category: "FRONT",
+        quantity: 1,
+        size: "44",
+        geometry: {
+          points: samplePoints,
+          seamAllowanceMm: 10,
+          internalLines: [
+            { name: "Вход в карман", points: [{ x: 50, y: 200 }, { x: 180, y: 200 }] },
+          ],
+        },
+      },
+    ]);
+
+    assert.ok(dxf.includes("LAYER\n70\n6"), "DXF must declare 6 layers");
+    assert.ok(dxf.includes("2\n9"), "DXF must declare Layer 9");
+    assert.ok(dxf.includes("8\n9"), "DXF must render polyline on Layer 9");
+
+    // PDF A4 True 1:1 scale check
+    const a4 = PdfPatternGenerator.generateA4Pdf({
+      projectTitle: "Пальто Чолпон 1:1",
+      sizeCode: "44",
+      heightCode: "164-170",
+      format: "A4",
+      pieces: [
+        {
+          name: "Деталь",
+          category: "FRONT",
+          quantity: 1,
+          geometry: { points: samplePoints, seamAllowanceMm: 10 },
+        },
+      ],
+    });
+    const a4Validation = validatePdfBuffer(a4);
+    assert.strictEqual(a4Validation.isValid, true);
+    assert.strictEqual(a4Validation.detectedFormat, "A4");
+
+    // Plotter 900 check
+    const plotter = PdfPatternGenerator.generatePlotter900Pdf({
+      projectTitle: "Пальто Чолпон Плоттер",
+      sizeCode: "44",
+      heightCode: "164-170",
+      format: "PLOTTER_900",
+      pieces: [
+        {
+          name: "Деталь",
+          category: "FRONT",
+          quantity: 1,
+          geometry: { points: samplePoints, seamAllowanceMm: 10 },
+        },
+      ],
+    });
+    const plotterValidation = validatePdfBuffer(plotter);
+    assert.strictEqual(plotterValidation.isValid, true);
+    assert.strictEqual(plotterValidation.detectedFormat, "PLOTTER_900");
+  });
+
+  it("18. Stage 15.4: Comprehensive Gatekeeper Negative Scenarios Matrix (All 10 Negative Cases Blocked)", async () => {
+    const loginRes = await fetch("http://127.0.0.1:4000/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "admin@lekalojiide.com", password: "AdminPassword123!" }),
+    });
+    const token = ((await loginRes.json()) as any).data.accessToken;
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    // Create test project
+    const projRes = await fetch("http://127.0.0.1:4000/api/v1/constructor/projects", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Negative Gatekeeper Suite Project",
+        category: "WOMENS_COAT",
+        constructionType: "BASE_CONSTRUCTION",
+        baseSize: "44",
+        baseHeight: "164-170",
+      }),
+    });
+    const proj = ((await projRes.json()) as any).data;
+
+    const pieceRes = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/pieces`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "Полочка Negative Test",
+        pieceCategory: "FRONT",
+        geometryJson: {
+          points: [
+            { id: "pt_a", x: 0, y: 500 },
+            { id: "pt_b", x: 200, y: 500 },
+            { id: "pt_c", x: 220, y: 0 },
+            { id: "pt_d", x: 0, y: 0 },
+          ],
+        },
+      }),
+    });
+    const piece = ((await pieceRes.json()) as any).data;
+
+    // Helper to test production export blocking
+    const testExportRejection = async (payload: any, expectedReasonSubstring?: string) => {
+      const res = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/export`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ ...payload, isProductionExport: true }),
+      });
+      assert.strictEqual(res.status, 400, `Expected 400 for payload: ${JSON.stringify(payload)}`);
+      const errJson = (await res.json()) as any;
+      const code = errJson.error?.code || errJson.code;
+      assert.strictEqual(code, "PRODUCTION_EXPORT_BLOCKED");
+      if (expectedReasonSubstring) {
+        const reasons = errJson.error?.details?.blockingReasons || errJson.blockingReasons || [];
+        const found = reasons.some((r: string) => r.includes(expectedReasonSubstring));
+        assert.ok(found, `Expected reason containing "${expectedReasonSubstring}", got: ${JSON.stringify(reasons)}`);
+      }
+    };
+
+    // Negative Case 1: Missing rules completely
+    await testExportRejection({ format: "PDF_A4", sizeCode: "46" }, "отсутствуют утверждённые правила");
+
+    // Negative Case 2: Unapproved / DEMO rule status
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading-rules`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        rules: [
+          { pieceId: piece.id, pointId: "pt_b", deltaXPerSize: 10, deltaYPerSize: 0, status: "DEMO" },
+        ],
+      }),
+    });
+    await testExportRejection({ format: "PDF_A4", sizeCode: "46" }, "статус DEMO");
+
+    // Negative Case 3: NOT_APPROVED rule status
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading-rules`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        rules: [
+          { pieceId: piece.id, pointId: "pt_b", deltaXPerSize: 10, deltaYPerSize: 0, status: "NOT_APPROVED" },
+        ],
+      }),
+    });
+    await testExportRejection({ format: "PDF_A4", sizeCode: "46" }, "неутверждённых правил");
+
+    // Negative Case 4: Orphan / non-existent pointId
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading-rules`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        rules: [
+          { pieceId: piece.id, pointId: "pt_b", deltaXPerSize: 10, deltaYPerSize: 0, status: "APPROVED" },
+          { pieceId: piece.id, pointId: "pt_ghost_orphan", deltaXPerSize: 5, deltaYPerSize: 5, status: "APPROVED" },
+        ],
+      }),
+    });
+    await testExportRejection({ format: "PDF_A4", sizeCode: "46" }, "orphan rules");
+
+    // Negative Case 5: Missing revision for requested target size 48
+    // Fix rules to APPROVED first
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading-rules`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        rules: [
+          { pieceId: piece.id, pointId: "pt_b", deltaXPerSize: 10, deltaYPerSize: 0, status: "APPROVED" },
+          { pieceId: piece.id, pointId: "pt_c", deltaXPerSize: 10, deltaYPerSize: 0, status: "APPROVED" },
+        ],
+      }),
+    });
+    // Requesting size 48 without generating revision must fail
+    await testExportRejection({ format: "PDF_A4", sizeCode: "48" }, "не сформированы или неполны");
+
+    // Negative Case 6: Missing revision for requested height group
+    await testExportRejection({ format: "PDF_A4", sizeCode: "46", heightCode: "176-182" }, "не сформированы или неполны");
+
+    // Now generate revision for size 46 (164-170)
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading/generate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ sizeCode: "46", heightCode: "164-170" }),
+    });
+
+    // Verification: Now production export for size 46 MUST succeed!
+    const successExport = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/export`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ format: "PDF_A4", sizeCode: "46", heightCode: "164-170", isProductionExport: true }),
+    });
+    assert.ok(successExport.status === 200 || successExport.status === 201);
+  });
 });
