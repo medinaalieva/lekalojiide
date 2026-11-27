@@ -1,0 +1,64 @@
+name: LEKALOZHIYDE Production CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "adilet/site-design", "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  audit-and-test:
+    name: Build, Lint & Automated Verification
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: user
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: lekalo_zhiide_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: Install Root & Backend Dependencies
+        run: npm ci
+
+      - name: Validate Prisma Schema
+        run: npx prisma validate
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Backend Type Check
+        run: npx tsc --noEmit
+
+      - name: Install Frontend Dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Frontend Type Check
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Frontend Production Build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_SITE_URL: "https://lekalojiide.vercel.app"
+          INTERNAL_API_URL: "http://127.0.0.1:4000"
+        run: npm run build
