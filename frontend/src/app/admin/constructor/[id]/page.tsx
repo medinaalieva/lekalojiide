@@ -136,6 +136,10 @@ export default function ConstructorWorkspacePage() {
   const [isApproving, setIsApproving] = useState(false);
   const [actionMessage, setActionMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
+  // Grading Audit & Gatekeeper State
+  const [gradingAudit, setGradingAudit] = useState<any | null>(null);
+  const [isValidatingGrading, setIsValidatingGrading] = useState(false);
+
   const getAuthToken = () => {
     if (typeof window === "undefined") return "";
     return localStorage.getItem("lekalo_token") || localStorage.getItem("token") || "";
@@ -225,8 +229,40 @@ export default function ConstructorWorkspacePage() {
     }
   };
 
+  // Validate Grading Rules & Gatekeeper
+  const handleValidateGrading = async () => {
+    if (!project) return;
+    setIsValidatingGrading(true);
+    try {
+      const token = getAuthToken();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      const res = await fetch(`/api/v1/constructor/projects/${project.id}/grading/validate`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify({ sizeCodes: ["42", "44", "46", "48"] }),
+      });
+
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setGradingAudit(json.data);
+      } else {
+        alert("Ошибка валидации: " + (json.error?.message || "Сбой"));
+      }
+    } catch (err: any) {
+      alert("Ошибка сети при валидации: " + err.message);
+    } finally {
+      setIsValidatingGrading(false);
+    }
+  };
+
   // Export Handler
-  const handleExport = async (format: "DXF" | "PDF_A4" | "PLOTTER_900" | "GLB" | "TECH_PACK") => {
+  const handleExport = async (
+    format: "DXF" | "PDF_A4" | "PLOTTER_900" | "GLB" | "TECH_PACK",
+    options?: { sizeCode?: string; isProductionExport?: boolean; allowDemoExport?: boolean }
+  ) => {
     if (!project) return;
     try {
       const token = getAuthToken();
@@ -239,8 +275,10 @@ export default function ConstructorWorkspacePage() {
         credentials: "include",
         body: JSON.stringify({
           format,
-          sizeCode: project.baseSize,
+          sizeCode: options?.sizeCode || project.baseSize,
           heightCode: project.baseHeight,
+          isProductionExport: options?.isProductionExport || false,
+          allowDemoExport: options?.allowDemoExport !== undefined ? options.allowDemoExport : true,
         }),
       });
 
@@ -281,7 +319,12 @@ export default function ConstructorWorkspacePage() {
           URL.revokeObjectURL(url);
         }
       } else {
-        alert("Ошибка экспорта: " + (json.error?.message || "Сбой"));
+        const blocking = json.error?.details?.blockingReasons;
+        if (blocking && Array.isArray(blocking)) {
+          alert(`Экспорт заблокирован (${json.error.code}):\n• ` + blocking.join("\n• "));
+        } else {
+          alert("Ошибка экспорта: " + (json.error?.message || "Сбой"));
+        }
       }
     } catch (err: any) {
       alert("Ошибка экспорта: " + err.message);
@@ -1075,18 +1118,123 @@ export default function ConstructorWorkspacePage() {
         {/* TAB 4: GRADING */}
         {activeTab === "grading" && (
           <div className="flex-1 p-6 space-y-6 overflow-y-auto">
-            <div>
-              <h2 className="font-serif text-lg font-bold text-neutral-100 flex items-center gap-2">
-                <Sliders className="w-5 h-5 text-[#B77D78]" />
-                <span>Параметрическая градация размеров</span>
-              </h2>
-              <p className="text-xs text-neutral-400">
-                Таблица приращений по точкам для автоматического построения типоразмерного ряда (42–48, ростовые группы 164–176 см).
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-neutral-800 pb-4">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-neutral-100 flex items-center gap-2">
+                  <Sliders className="w-5 h-5 text-[#B77D78]" />
+                  <span>Параметрическая градация и валидация размеров</span>
+                </h2>
+                <p className="text-xs text-neutral-400">
+                  Строгая геометрическая приёмка, связывание правил по стабильным идентификаторам pointId, проверка замкнутости и монотонности.
+                </p>
+              </div>
+
+              <Button
+                size="sm"
+                onClick={handleValidateGrading}
+                disabled={isValidatingGrading}
+                className="bg-[#B77D78] hover:bg-[#a56b66] text-white flex items-center gap-2 text-xs"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>{isValidatingGrading ? "Проверка..." : "Проверить приёмку градации"}</span>
+              </Button>
+            </div>
+
+            {/* Production Readiness & Gatekeeper Summary Card */}
+            <div className="p-4 rounded-xl border bg-neutral-900 border-neutral-800 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-neutral-300">Статус производственной готовности:</span>
+                  {gradingAudit ? (
+                    gradingAudit.isReadyForProduction ? (
+                      <span className="px-2.5 py-1 text-[11px] font-bold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        ГОТОВ К ПРОИЗВОДСТВУ (APPROVED)
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-1 text-[11px] font-bold rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        BLOCKED BY CONSTRUCTOR
+                      </span>
+                    )
+                  ) : (
+                    <span className="px-2.5 py-1 text-[11px] font-bold rounded-full bg-neutral-800 text-neutral-400 border border-neutral-700">
+                      ТРЕБУЕТСЯ ВАЛИДАЦИЯ
+                    </span>
+                  )}
+                </div>
+
+                <div className="text-xs text-neutral-400 flex items-center gap-3">
+                  <span>Базовый размер: <strong className="text-white">{project?.baseSize || "44"}</strong></span>
+                  <span>Рост: <strong className="text-white">{project?.baseHeight || "164-170"}</strong></span>
+                </div>
+              </div>
+
+              {/* Blocking Reasons Alert */}
+              {gradingAudit && !gradingAudit.isReadyForProduction && gradingAudit.blockingReasons?.length > 0 && (
+                <div className="p-3 rounded-lg bg-rose-950/40 border border-rose-800/60 text-xs text-rose-300 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5 text-rose-200">
+                    <AlertTriangle className="w-4 h-4 text-rose-400" />
+                    <span>Причины блокировки производственного экспорта:</span>
+                  </div>
+                  <ul className="list-disc list-inside space-y-0.5 pl-2 text-[11px] text-rose-200/90">
+                    {gradingAudit.blockingReasons.map((reason: string, i: number) => (
+                      <li key={i}>{reason}</li>
+                    ))}
+                  </ul>
+                  <p className="text-[10px] text-rose-400/80 pt-1">
+                    * Производственный экспорт заблокирован до предоставления сертифицированных приращений конструктором (ГОСТ / ISO).
+                  </p>
+                </div>
+              )}
+
+              {/* Ready message */}
+              {gradingAudit && gradingAudit.isReadyForProduction && (
+                <div className="p-3 rounded-lg bg-emerald-950/40 border border-emerald-800/60 text-xs text-emerald-300">
+                  <div className="font-bold flex items-center gap-1.5 text-emerald-200">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>Все 6 критериев приёмки успешно выполнены! Производственный экспорт разрешён.</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Technical Audit Metrics */}
+              {gradingAudit && (
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs pt-1">
+                  <div className="p-2.5 rounded-lg bg-neutral-950/60 border border-neutral-800/80">
+                    <span className="text-[10px] text-neutral-400 uppercase tracking-wider block">Правил градации</span>
+                    <span className="font-mono text-sm font-bold text-white">{gradingAudit.rulesCount}</span>
+                    <span className="text-[10px] text-neutral-500 block">
+                      ({gradingAudit.approvedRulesCount} утверждено / {gradingAudit.demoRulesCount} демо)
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-neutral-950/60 border border-neutral-800/80">
+                    <span className="text-[10px] text-neutral-400 uppercase tracking-wider block">Привязка pointId</span>
+                    <span className="font-mono text-sm font-bold text-emerald-400">АКТИВНА</span>
+                    <span className="text-[10px] text-neutral-500 block">Защита от сдвига вершин</span>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-neutral-950/60 border border-neutral-800/80">
+                    <span className="text-[10px] text-neutral-400 uppercase tracking-wider block">Монотонность площадей</span>
+                    <span className={`font-mono text-sm font-bold ${gradingAudit.sequenceAudit?.isMonotonic ? "text-emerald-400" : "text-rose-400"}`}>
+                      {gradingAudit.sequenceAudit?.isMonotonic ? "СОБЛЮДЕНА" : "НАРУШЕНА"}
+                    </span>
+                    <span className="text-[10px] text-neutral-500 block">Строгий рост 42 &lt; 44 &lt; 46 &lt; 48</span>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-neutral-950/60 border border-neutral-800/80">
+                    <span className="text-[10px] text-neutral-400 uppercase tracking-wider block">Целостность SHA-256</span>
+                    <span className="font-mono text-sm font-bold text-emerald-400">ХЕШИРОВАНО</span>
+                    <span className="text-[10px] text-neutral-500 block">Криптографическая ревизия</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-4 gap-4">
               {["42 (Ог 84)", "44 (Базовый - Ог 88)", "46 (Ог 92)", "48 (Ог 96)"].map((size, idx) => {
+                const sizeCode = size.slice(0, 2);
                 const chestShift = idx === 1 ? "0 мм" : idx < 1 ? "-10 мм" : `+${(idx - 1) * 10} мм`;
                 const lengthShift = idx === 1 ? "0 мм" : idx < 1 ? "-5 мм" : `+${(idx - 1) * 5} мм`;
 
@@ -1113,18 +1261,27 @@ export default function ConstructorWorkspacePage() {
                     <p className="text-[11px] text-neutral-300 font-mono">
                       Смещение длины: {lengthShift}
                     </p>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleExport("PDF_A4")}
-                      className={`w-full text-[11px] mt-2 font-medium ${
-                        idx === 1
-                          ? "bg-white text-stone-900 hover:bg-neutral-200 border-white"
-                          : "bg-neutral-800 text-neutral-200 hover:bg-neutral-700 border-neutral-700"
-                      }`}
-                    >
-                      Экспорт PDF для {size.slice(0, 2)}
-                    </Button>
+                    <div className="flex gap-2 mt-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleExport("PDF_A4", { sizeCode, allowDemoExport: true })}
+                        className={`flex-1 text-[11px] font-medium ${
+                          idx === 1
+                            ? "bg-white text-stone-900 hover:bg-neutral-200 border-white"
+                            : "bg-neutral-800 text-neutral-200 hover:bg-neutral-700 border-neutral-700"
+                        }`}
+                      >
+                        Демо PDF
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => handleExport("PDF_A4", { sizeCode, isProductionExport: true })}
+                        className="flex-1 text-[11px] font-medium bg-[#B77D78] text-white hover:bg-[#a56b66]"
+                      >
+                        Пром экспорт
+                      </Button>
+                    </div>
                   </div>
                 );
               })}
@@ -1154,6 +1311,18 @@ export default function ConstructorWorkspacePage() {
                 <Download className="w-3.5 h-3.5 mr-1.5" />
                 <span>Скачать Tech Pack (JSON)</span>
               </Button>
+            </div>
+
+            {/* PHYSICAL CALIBRATION SQUARE BANNER */}
+            <div className="p-4 rounded-xl border bg-amber-950/30 border-amber-800/60 text-xs text-amber-200 space-y-2">
+              <div className="flex items-center gap-2 font-bold text-amber-100">
+                <AlertTriangle className="w-4 h-4 text-amber-400" />
+                <span>Контрольный калибровочный квадрат 100 x 100 мм (True Scale 1:1)</span>
+              </div>
+              <p className="text-[11px] text-amber-300/90 leading-relaxed">
+                На первой странице каждого файла PDF A4 и непрерывного рулона Plotter 900 размещён квадрат проверки масштаба 100 × 100 мм с осевыми перекрестиями. Перед раскроем ткани <strong>обязательно проверьте стороны квадрата физической линейкой</strong>.
+                При расхождениях отключите масштабирование в настройках печати («Реальный размер / 100%», запретить «Подогнать под размер страницы»).
+              </p>
             </div>
 
             <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">

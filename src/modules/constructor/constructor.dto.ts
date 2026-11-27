@@ -85,16 +85,18 @@ export const ExportProjectSchema = z.object({
   sizeCode: z.string().default("44"),
   heightCode: z.string().default("170-176"),
   allowDemoExport: z.boolean().default(false),
+  isProductionExport: z.boolean().default(false),
 });
 
 export const GradingRuleItemSchema = z.object({
   pieceId: z.string().uuid(),
-  pointIndex: z.number().int().min(0),
+  pointIndex: z.number().int().min(0).default(0),
+  pointId: z.string().max(100).optional().nullable(),
   deltaXPerSize: z.number(),
   deltaYPerSize: z.number(),
   deltaXPerHeight: z.number().default(0),
   deltaYPerHeight: z.number().default(0),
-  status: z.enum(["DEMO", "VERIFIED", "BLOCKED_BY_CONSTRUCTOR"]).default("DEMO"),
+  status: z.enum(["DEMO", "VERIFIED", "APPROVED", "NOT_APPROVED", "BLOCKED_BY_CONSTRUCTOR"]).default("DEMO"),
   description: z.string().max(255).optional().nullable(),
 });
 
@@ -106,4 +108,10 @@ export const GenerateGradedRevisionSchema = z.object({
   sizeCode: z.string().min(1),
   heightCode: z.string().min(1),
   allowDemo: z.boolean().default(false),
+  requireApprovedRules: z.boolean().default(false),
+});
+
+export const ValidateProjectGradingSchema = z.object({
+  sizeCodes: z.array(z.string()).default(["42", "44", "46", "48"]),
+  heightCode: z.string().default("164-170"),
 });

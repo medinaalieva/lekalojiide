@@ -25,6 +25,7 @@ import {
   ExportProjectSchema,
   SetGradingRulesSchema,
   GenerateGradedRevisionSchema,
+  ValidateProjectGradingSchema,
 } from "./constructor.dto";
 
 @Controller("constructor")
@@ -213,6 +214,28 @@ export class ConstructorController {
       throw new BadRequestException("Неверные параметры размерной градации");
     }
     const data = await this.constructorService.generateGradedRevision(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/grading/validate")
+  async validateGradingGet(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.validateProjectGrading(id, {});
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/grading/validate")
+  async validateGrading(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    this.checkAccess(req);
+    const parse = ValidateProjectGradingSchema.safeParse(body || {});
+    if (!parse.success) {
+      throw new BadRequestException("Неверные параметры валидации градации");
+    }
+    const data = await this.constructorService.validateProjectGrading(id, parse.data);
     return { success: true, data };
   }
 

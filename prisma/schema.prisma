@@ -721,12 +721,13 @@ model GradingRule {
   project          GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
   pieceId          String         @map("piece_id") @db.Uuid
   piece            PatternPiece   @relation(fields: [pieceId], references: [id], onDelete: Cascade)
-  pointIndex       Int            @map("point_index")
+  pointIndex       Int            @default(0) @map("point_index")
+  pointId          String?        @map("point_id") @db.VarChar(100)
   deltaXPerSize    Float          @default(0.0) @map("delta_x_per_size")
   deltaYPerSize    Float          @default(0.0) @map("delta_y_per_size")
   deltaXPerHeight  Float          @default(0.0) @map("delta_x_per_height")
   deltaYPerHeight  Float          @default(0.0) @map("delta_y_per_height")
-  status           String         @default("DEMO") @db.VarChar(30) // "DEMO", "VERIFIED", "BLOCKED_BY_CONSTRUCTOR"
+  status           String         @default("DEMO") @db.VarChar(30) // "DEMO", "APPROVED", "NOT_APPROVED", "BLOCKED_BY_CONSTRUCTOR"
   description      String?        @db.VarChar(255)
   createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
 
@@ -745,8 +746,11 @@ model GradedPieceRevision {
   areaMm2           Float          @map("area_mm2")
   perimeterMm       Float          @map("perimeter_mm")
   isSelfIntersect   Boolean        @default(false) @map("is_self_intersect")
-  status            String         @default("DEMO") @db.VarChar(30) // "DEMO", "VERIFIED", "BLOCKED_BY_CONSTRUCTOR"
+  isClosedLoop      Boolean        @default(true) @map("is_closed_loop")
+  validationStatus  String         @default("VALID") @map("validation_status") @db.VarChar(30) // "VALID", "INVALID_SELF_INTERSECT", "INVALID_OPEN", "INVALID_ORPHAN_POINTS"
+  status            String         @default("DEMO") @db.VarChar(30) // "DEMO", "APPROVED", "NOT_APPROVED", "BLOCKED_BY_CONSTRUCTOR"
   rulesAppliedCount Int            @default(0) @map("rules_applied_count")
+  orphanRulesCount  Int            @default(0) @map("orphan_rules_count")
   checksumSha256    String         @map("checksum_sha256") @db.VarChar(64)
   createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz

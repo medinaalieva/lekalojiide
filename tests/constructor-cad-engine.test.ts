@@ -350,4 +350,226 @@ describe("UNIVERSAL CONSTRUCTOR CAD ENGINE & EXPORTERS SUITE", () => {
       "Must state BLOCKED BY CONSTRUCTOR"
     );
   });
+
+  it("11. Stage 15.3: applyGradingWithFullAudit with stable pointId, orphan detection, and secondary geometry transformation", () => {
+    const baseGeo = {
+      points: [
+        { id: "pt_neck_center", x: 0, y: 700, type: "CORNER" as const },
+        { id: "pt_shoulder_tip", x: 200, y: 700, type: "CORNER" as const },
+        { id: "pt_armpit_side", x: 280, y: 450, type: "SMOOTH" as const },
+        { id: "pt_waist_side", x: 270, y: 250, type: "SMOOTH" as const },
+        { id: "pt_hem_side", x: 300, y: 0, type: "CORNER" as const },
+        { id: "pt_hem_center", x: 0, y: 0, type: "CORNER" as const },
+      ],
+      seamAllowanceMm: 15,
+      grainline: { x1: 50, y1: 100, x2: 50, y2: 600 },
+      notches: [{ x: 270, y: 250, type: "SINGLE" as const, name: "Талия" }],
+      internalLines: [{ name: "Линия талии", points: [{ x: 0, y: 250 }, { x: 270, y: 250 }] }],
+    };
+
+    const rules = [
+      { pointId: "pt_shoulder_tip", deltaXPerSize: 8, deltaYPerSize: 4 },
+      { pointId: "pt_armpit_side", deltaXPerSize: 10, deltaYPerSize: 2 },
+      { pointId: "pt_hem_side", deltaXPerSize: 12, deltaYPerSize: -5 },
+      { pointId: "pt_non_existent", deltaXPerSize: 5, deltaYPerSize: 5 }, // Orphan rule
+    ];
+
+    const audit = PatternGeometryEngine.applyGradingWithFullAudit(baseGeo, rules as any, 1, 0);
+
+    // Shoulder tip moved +8 on X, +4 on Y
+    assert.strictEqual(audit.points[1].x, 208);
+    assert.strictEqual(audit.points[1].y, 704);
+    // Armpit side moved +10 on X, +2 on Y
+    assert.strictEqual(audit.points[2].x, 290);
+    assert.strictEqual(audit.points[2].y, 452);
+
+    // Orphan detection
+    assert.strictEqual(audit.orphanRulesCount, 1, "Must detect 1 orphan rule");
+    assert.ok(audit.missingPointIds.includes("pt_non_existent"), "Must list missing point ID");
+
+    // Geometric validity
+    assert.strictEqual(audit.isClosedLoop, true);
+    assert.strictEqual(audit.isSelfIntersect, false);
+    assert.ok(audit.areaMm2 > 0);
+    assert.ok(audit.seamPoints.length === audit.points.length);
+
+    // Secondary geometry shifted with centroid
+    assert.ok(audit.grainline !== undefined);
+    assert.ok(audit.notches !== undefined && audit.notches.length === 1);
+    assert.ok(audit.internalLines !== undefined && audit.internalLines.length === 1);
+  });
+
+  it("12. Stage 15.3: verifyGradingSequence validates strict size monotonicity", () => {
+    // Valid monotonic sequence (42 < 44 < 46 < 48)
+    const validSeq = [
+      { sizeCode: "42", areaMm2: 120000, perimeterMm: 1600 },
+      { sizeCode: "44", areaMm2: 130000, perimeterMm: 1680 },
+      { sizeCode: "46", areaMm2: 141000, perimeterMm: 1760 },
+      { sizeCode: "48", areaMm2: 153000, perimeterMm: 1850 },
+    ];
+    const validAudit = PatternGeometryEngine.verifyGradingSequence(validSeq);
+    assert.strictEqual(validAudit.isMonotonic, true);
+    assert.strictEqual(validAudit.violations.length, 0);
+
+    // Non-monotonic sequence (size 46 shrank!)
+    const invalidSeq = [
+      { sizeCode: "42", areaMm2: 120000, perimeterMm: 1600 },
+      { sizeCode: "44", areaMm2: 130000, perimeterMm: 1680 },
+      { sizeCode: "46", areaMm2: 125000, perimeterMm: 1650 },
+      { sizeCode: "48", areaMm2: 153000, perimeterMm: 1850 },
+    ];
+    const invalidAudit = PatternGeometryEngine.verifyGradingSequence(invalidSeq);
+    assert.strictEqual(invalidAudit.isMonotonic, false);
+    assert.ok(invalidAudit.violations.length > 0);
+    assert.ok(invalidAudit.violations[0].includes("46"));
+  });
+
+  it("13. Stage 15.3: validateProjectGrading endpoint reports blockers and readiness", async () => {
+    const loginRes = await fetch("http://127.0.0.1:4000/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "admin@lekalojiide.com", password: "AdminPassword123!" }),
+    });
+    const token = ((await loginRes.json()) as any).data.accessToken;
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    const projRes = await fetch("http://127.0.0.1:4000/api/v1/constructor/projects", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Проект Аудит Градации 15.3",
+        category: "WOMENS_COAT",
+        constructionType: "BASE_CONSTRUCTION",
+        baseSize: "44",
+        baseHeight: "164-170",
+      }),
+    });
+    const proj = ((await projRes.json()) as any).data;
+
+    // Piece with point IDs
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/pieces`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "Полочка пальто",
+        pieceCategory: "FRONT",
+        geometryJson: {
+          points: [
+            { id: "p_neck", x: 0, y: 600 },
+            { id: "p_shoulder", x: 180, y: 600 },
+            { id: "p_armpit", x: 240, y: 400 },
+            { id: "p_hem", x: 260, y: 0 },
+            { id: "p_origin", x: 0, y: 0 },
+          ],
+        },
+      }),
+    });
+
+    // Validate without rules -> should report BLOCKED
+    const valRes = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading/validate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ sizeCodes: ["42", "44", "46", "48"] }),
+    });
+    assert.ok(valRes.status === 200 || valRes.status === 201);
+    const valData = ((await valRes.json()) as any).data;
+    assert.strictEqual(valData.isReadyForProduction, false);
+    assert.ok(valData.blockingReasons.length > 0);
+  });
+
+  it("14. Stage 15.3: Production Export Gatekeeper rejects unverified exports (HTTP 400 PRODUCTION_EXPORT_BLOCKED)", async () => {
+    const loginRes = await fetch("http://127.0.0.1:4000/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "admin@lekalojiide.com", password: "AdminPassword123!" }),
+    });
+    const token = ((await loginRes.json()) as any).data.accessToken;
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    const projRes = await fetch("http://127.0.0.1:4000/api/v1/constructor/projects", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Проект Gatekeeper Test",
+        category: "WOMENS_COAT",
+        constructionType: "BASE_CONSTRUCTION",
+        baseSize: "44",
+        baseHeight: "164-170",
+      }),
+    });
+    const proj = ((await projRes.json()) as any).data;
+
+    const pieceRes = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/pieces`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "Спинка",
+        pieceCategory: "BACK",
+        geometryJson: {
+          points: [
+            { id: "pt1", x: 0, y: 600 },
+            { id: "pt2", x: 200, y: 600 },
+            { id: "pt3", x: 220, y: 0 },
+            { id: "pt4", x: 0, y: 0 },
+          ],
+        },
+      }),
+    });
+    const piece = ((await pieceRes.json()) as any).data;
+
+    // Production export without approved rules must be blocked with PRODUCTION_EXPORT_BLOCKED
+    const prodExportRes = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/export`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        format: "PDF_A4",
+        sizeCode: "46",
+        heightCode: "164-170",
+        isProductionExport: true,
+      }),
+    });
+    assert.strictEqual(prodExportRes.status, 400);
+    const prodErr = (await prodExportRes.json()) as any;
+    const errCode = prodErr.error?.code || prodErr.code;
+    const blockingReasons = prodErr.error?.details?.blockingReasons || prodErr.blockingReasons;
+    assert.strictEqual(errCode, "PRODUCTION_EXPORT_BLOCKED");
+    assert.ok(Array.isArray(blockingReasons) && blockingReasons.length > 0);
+
+    // Now supply APPROVED rules with valid pointId
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading-rules`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        rules: [
+          { pieceId: piece.id, pointId: "pt2", deltaXPerSize: 10, deltaYPerSize: 5, status: "APPROVED" },
+          { pieceId: piece.id, pointId: "pt3", deltaXPerSize: 10, deltaYPerSize: 0, status: "APPROVED" },
+        ],
+      }),
+    });
+
+    // Generate revision for size 46
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading/generate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ sizeCode: "46", heightCode: "164-170" }),
+    });
+
+    // Now production export must succeed!
+    const approvedExportRes = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/export`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        format: "PDF_A4",
+        sizeCode: "46",
+        heightCode: "164-170",
+        isProductionExport: true,
+      }),
+    });
+    assert.ok(approvedExportRes.status === 200 || approvedExportRes.status === 201);
+    const approvedData = ((await approvedExportRes.json()) as any).data;
+    assert.strictEqual(approvedData.format, "PDF_A4");
+    assert.strictEqual(approvedData.isGraded, true);
+    assert.strictEqual(approvedData.sizeCode, "46");
+    assert.ok(approvedData.sizeBytes > 0);
+  });
 });

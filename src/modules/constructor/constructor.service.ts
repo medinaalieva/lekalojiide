@@ -8,6 +8,7 @@ import { DxfExporter } from "./exporters/dxf-exporter";
 import { PdfPatternGenerator } from "./exporters/pdf-pattern-generator";
 import { GlbGarmentExporter } from "./exporters/glb-garment-exporter";
 import { slugify } from "../../utils/slug";
+import { BadRequestError } from "../../utils/errors";
 
 @Injectable()
 export class ConstructorService {
@@ -322,11 +323,23 @@ export class ConstructorService {
         throw new BadRequestException(`Деталь ${r.pieceId} не принадлежит проекту ${projectId}`);
       }
 
+      const pts = (piece.geometryJson as any)?.points || [];
+      let pointIndex = r.pointIndex ?? 0;
+
+      // If pointId provided, resolve pointIndex from matching point
+      if (r.pointId) {
+        const foundIdx = pts.findIndex((p: any) => p.id === r.pointId);
+        if (foundIdx !== -1) {
+          pointIndex = foundIdx;
+        }
+      }
+
       const rule = await this.prisma.gradingRule.create({
         data: {
           projectId,
           pieceId: r.pieceId,
-          pointIndex: r.pointIndex,
+          pointIndex,
+          pointId: r.pointId || null,
           deltaXPerSize: r.deltaXPerSize,
           deltaYPerSize: r.deltaYPerSize,
           deltaXPerHeight: r.deltaXPerHeight ?? 0,
@@ -359,7 +372,7 @@ export class ConstructorService {
    */
   async generateGradedRevision(
     projectId: string,
-    dto: { sizeCode: string; heightCode: string; allowDemo?: boolean },
+    dto: { sizeCode: string; heightCode: string; allowDemo?: boolean; requireApprovedRules?: boolean },
     userId?: string
   ) {
     const project = await this.getProject(projectId);
@@ -383,46 +396,51 @@ export class ConstructorService {
 
     for (const piece of project.pieces) {
       const baseGeo = piece.geometryJson as any;
-      const pts = baseGeo.points || [];
+      const pieceRules = rules.filter((r) => r.pieceId === piece.id);
 
-      let gradedPoints = pts;
-      let isSelfIntersect = false;
-      let rulesAppliedCount = 0;
-      let revisionStatus = "VERIFIED";
+      if (!isBase && pieceRules.length === 0 && !dto.allowDemo) {
+        throw new BadRequestException(
+          `Для детали «${piece.name}» отсутствуют правила градации для размера ${dto.sizeCode} (BLOCKED BY CONSTRUCTOR).`
+        );
+      }
 
-      if (!isBase) {
-        const pieceRules = rules.filter((r) => r.pieceId === piece.id);
-        if (pieceRules.length === 0) {
-          if (!dto.allowDemo) {
-            throw new BadRequestException(
-              `Для детали «${piece.name}» отсутствуют правила градации для размера ${dto.sizeCode} (BLOCKED BY CONSTRUCTOR).`
-            );
-          }
-          revisionStatus = "DEMO";
-        } else {
-          rulesAppliedCount = pieceRules.length;
-          const hasDemoRule = pieceRules.some((r) => r.status === "DEMO");
-          if (hasDemoRule) revisionStatus = "DEMO";
-
-          gradedPoints = PatternGeometryEngine.applyGrading(pts, pieceRules, sizeStep, heightStep);
-          isSelfIntersect = PatternGeometryEngine.hasSelfIntersections(gradedPoints);
+      if (dto.requireApprovedRules) {
+        const unapproved = pieceRules.filter((r) => r.status !== "APPROVED" && r.status !== "VERIFIED");
+        if (unapproved.length > 0) {
+          throw new BadRequestException(
+            `Деталь «${piece.name}» содержит ${unapproved.length} неутверждённых правил градации (статус DEMO). Производственная генерация заблокирована.`
+          );
         }
       }
 
-      const area = PatternGeometryEngine.computeAreaMm2(gradedPoints);
-      const perim = PatternGeometryEngine.computePerimeterMm(gradedPoints);
-      const seamAllowanceMm = baseGeo.seamAllowanceMm || 10;
-      const seamPoints = PatternGeometryEngine.computeSeamAllowance(gradedPoints, seamAllowanceMm);
+      const audit = PatternGeometryEngine.applyGradingWithFullAudit(
+        baseGeo,
+        pieceRules as any,
+        sizeStep,
+        heightStep
+      );
+
+      let revisionStatus = "VERIFIED";
+      if (!isBase) {
+        const hasDemo = pieceRules.some((r) => r.status === "DEMO");
+        if (hasDemo || pieceRules.length === 0) revisionStatus = "DEMO";
+      }
+
+      let validationStatus = "VALID";
+      if (audit.isSelfIntersect) validationStatus = "INVALID_SELF_INTERSECT";
+      else if (!audit.isClosedLoop) validationStatus = "INVALID_OPEN";
+      else if (audit.orphanRulesCount > 0) validationStatus = "INVALID_ORPHAN_POINTS";
 
       const gradedGeo = {
         ...baseGeo,
-        points: gradedPoints,
-        seamPoints,
-        seamAllowanceMm,
+        points: audit.points,
+        seamPoints: audit.seamPoints,
+        grainline: audit.grainline,
+        notches: audit.notches,
+        internalLines: audit.internalLines,
       };
 
-      const geoStr = JSON.stringify(gradedGeo);
-      const checksumSha256 = crypto.createHash("sha256").update(geoStr).digest("hex");
+      const checksumSha256 = PatternGeometryEngine.computeRevisionHash(gradedGeo);
 
       const revision = await this.prisma.gradedPieceRevision.upsert({
         where: {
@@ -438,20 +456,26 @@ export class ConstructorService {
           sizeCode: dto.sizeCode,
           heightCode: dto.heightCode,
           geometryJson: gradedGeo,
-          areaMm2: area,
-          perimeterMm: perim,
-          isSelfIntersect,
+          areaMm2: audit.areaMm2,
+          perimeterMm: audit.perimeterMm,
+          isSelfIntersect: audit.isSelfIntersect,
+          isClosedLoop: audit.isClosedLoop,
+          validationStatus,
           status: revisionStatus,
-          rulesAppliedCount,
+          rulesAppliedCount: audit.rulesAppliedCount,
+          orphanRulesCount: audit.orphanRulesCount,
           checksumSha256,
         },
         update: {
           geometryJson: gradedGeo,
-          areaMm2: area,
-          perimeterMm: perim,
-          isSelfIntersect,
+          areaMm2: audit.areaMm2,
+          perimeterMm: audit.perimeterMm,
+          isSelfIntersect: audit.isSelfIntersect,
+          isClosedLoop: audit.isClosedLoop,
+          validationStatus,
           status: revisionStatus,
-          rulesAppliedCount,
+          rulesAppliedCount: audit.rulesAppliedCount,
+          orphanRulesCount: audit.orphanRulesCount,
           checksumSha256,
         },
       });
@@ -466,6 +490,109 @@ export class ConstructorService {
     });
 
     return revisions;
+  }
+
+  /**
+   * Validate Project Grading across sizes and detect production blockers
+   */
+  async validateProjectGrading(
+    projectId: string,
+    dto: { sizeCodes?: string[]; heightCode?: string }
+  ) {
+    const project = await this.getProject(projectId);
+    const sizeCodes = dto.sizeCodes && dto.sizeCodes.length > 0 ? dto.sizeCodes : ["42", "44", "46", "48"];
+    const heightCode = dto.heightCode || project.baseHeight;
+    const rules = await this.prisma.gradingRule.findMany({ where: { projectId } });
+
+    const blockingReasons: string[] = [];
+    const piecesAudit: any[] = [];
+
+    if (rules.length === 0) {
+      blockingReasons.push("Правила градации для проекта не созданы (BLOCKED BY CONSTRUCTOR)");
+    }
+
+    const unapproved = rules.filter((r) => r.status !== "APPROVED" && r.status !== "VERIFIED");
+    if (unapproved.length > 0) {
+      blockingReasons.push(`Присутствует ${unapproved.length} неутверждённых правил градации (статус DEMO)`);
+    }
+
+    const sizeSequences: Array<{ sizeCode: string; areaMm2: number; perimeterMm: number }> = [];
+
+    for (const sizeCode of sizeCodes) {
+      const { sizeStep, heightStep } = PatternGeometryEngine.calculateGradingSteps(
+        project.baseSize,
+        sizeCode,
+        project.baseHeight,
+        heightCode
+      );
+
+      let totalArea = 0;
+      let totalPerimeter = 0;
+
+      for (const piece of project.pieces) {
+        const baseGeo = piece.geometryJson as any;
+        const pieceRules = rules.filter((r) => r.pieceId === piece.id);
+
+        const audit = PatternGeometryEngine.applyGradingWithFullAudit(
+          baseGeo,
+          pieceRules as any,
+          sizeStep,
+          heightStep
+        );
+
+        if (audit.duplicatePointIds.length > 0) {
+          blockingReasons.push(`Деталь «${piece.name}» содержит дублирующиеся pointId: ${audit.duplicatePointIds.join(", ")}`);
+        }
+        if (audit.missingPointIds.length > 0) {
+          blockingReasons.push(`Деталь «${piece.name}» содержит правила с несуществующими pointId: ${audit.missingPointIds.join(", ")}`);
+        }
+        if (audit.isSelfIntersect) {
+          blockingReasons.push(`Деталь «${piece.name}» имеет самопересечения в размере ${sizeCode}`);
+        }
+        if (!audit.isClosedLoop) {
+          blockingReasons.push(`Деталь «${piece.name}» имеет разомкнутый контур в размере ${sizeCode}`);
+        }
+
+        totalArea += audit.areaMm2;
+        totalPerimeter += audit.perimeterMm;
+
+        piecesAudit.push({
+          pieceId: piece.id,
+          pieceName: piece.name,
+          sizeCode,
+          heightCode,
+          areaMm2: audit.areaMm2,
+          perimeterMm: audit.perimeterMm,
+          rulesApplied: audit.rulesAppliedCount,
+          orphanRules: audit.orphanRulesCount,
+          isSelfIntersect: audit.isSelfIntersect,
+          isClosedLoop: audit.isClosedLoop,
+        });
+      }
+
+      sizeSequences.push({ sizeCode, areaMm2: totalArea, perimeterMm: totalPerimeter });
+    }
+
+    const sequenceAudit = PatternGeometryEngine.verifyGradingSequence(sizeSequences);
+    if (!sequenceAudit.isMonotonic) {
+      blockingReasons.push(...sequenceAudit.violations);
+    }
+
+    const isReadyForProduction = blockingReasons.length === 0;
+
+    return {
+      projectId: project.id,
+      baseSize: project.baseSize,
+      baseHeight: project.baseHeight,
+      isReadyForProduction,
+      blockingReasons: Array.from(new Set(blockingReasons)),
+      rulesCount: rules.length,
+      approvedRulesCount: rules.filter((r) => r.status === "APPROVED" || r.status === "VERIFIED").length,
+      demoRulesCount: unapproved.length,
+      sizeSequences,
+      sequenceAudit,
+      piecesAudit,
+    };
   }
 
   /**
@@ -597,6 +724,89 @@ export class ConstructorService {
     const targetHeight = dto.heightCode || project.baseHeight;
 
     const isBase = targetSize === project.baseSize && targetHeight === project.baseHeight;
+
+    // Strict Production Export Gatekeeper
+    if (dto.isProductionExport) {
+      const blockingReasons: string[] = [];
+
+      // Condition 1: Rules must exist
+      const allRules = await this.prisma.gradingRule.findMany({ where: { projectId } });
+      if (allRules.length === 0) {
+        blockingReasons.push("В проекте отсутствуют утверждённые правила градации (BLOCKED BY CONSTRUCTOR)");
+      }
+
+      // Condition 2: All rules must be APPROVED or VERIFIED (fail if any is DEMO or NOT_APPROVED)
+      const unapprovedRules = allRules.filter((r) => r.status !== "APPROVED" && r.status !== "VERIFIED");
+      if (unapprovedRules.length > 0) {
+        blockingReasons.push(`Обнаружено ${unapprovedRules.length} неутверждённых правил градации (статус DEMO). Требуется статус APPROVED/VERIFIED.`);
+      }
+
+      // Condition 3 & 4: Point ID matching and geometry validity
+      const { sizeStep, heightStep } = PatternGeometryEngine.calculateGradingSteps(
+        project.baseSize,
+        targetSize,
+        project.baseHeight,
+        targetHeight
+      );
+
+      for (const piece of project.pieces) {
+        const baseGeo = piece.geometryJson as any;
+        const pieceRules = allRules.filter((r) => r.pieceId === piece.id);
+
+        if (!isBase && pieceRules.length === 0) {
+          blockingReasons.push(`Деталь «${piece.name}» не имеет правил градации для размера ${targetSize}`);
+        }
+
+        const audit = PatternGeometryEngine.applyGradingWithFullAudit(
+          baseGeo,
+          pieceRules as any,
+          sizeStep,
+          heightStep
+        );
+
+        if (audit.duplicatePointIds.length > 0) {
+          blockingReasons.push(`Деталь «${piece.name}» содержит дублирующиеся pointId: ${audit.duplicatePointIds.join(", ")}`);
+        }
+        if (audit.missingPointIds.length > 0) {
+          blockingReasons.push(`Деталь «${piece.name}» ссылается на отсутствующие pointId: ${audit.missingPointIds.join(", ")}`);
+        }
+        if (audit.orphanRulesCount > 0) {
+          blockingReasons.push(`Деталь «${piece.name}» содержит ${audit.orphanRulesCount} непривязанных правил градации (orphan rules)`);
+        }
+        if (!audit.isClosedLoop) {
+          blockingReasons.push(`Деталь «${piece.name}» имеет разомкнутый контур в размере ${targetSize}`);
+        }
+        if (audit.isSelfIntersect) {
+          blockingReasons.push(`Деталь «${piece.name}» имеет самопересекающийся контур в размере ${targetSize}`);
+        }
+      }
+
+      // Condition 5 & 6: Revision exists and SHA-256 integrity matches
+      if (!isBase) {
+        const revisions = await this.prisma.gradedPieceRevision.findMany({
+          where: { projectId, sizeCode: targetSize, heightCode: targetHeight },
+        });
+
+        if (revisions.length !== project.pieces.length) {
+          blockingReasons.push(`Ревизии градации для размера ${targetSize} (${targetHeight}) не сформированы или неполны (${revisions.length}/${project.pieces.length})`);
+        } else {
+          for (const rev of revisions) {
+            const expectedHash = PatternGeometryEngine.computeRevisionHash(rev.geometryJson);
+            if (rev.checksumSha256 !== expectedHash) {
+              blockingReasons.push(`Несоответствие контрольной суммы SHA-256 для детали ${rev.pieceId}: ожидалось ${expectedHash}, получено ${rev.checksumSha256}`);
+            }
+          }
+        }
+      }
+
+      if (blockingReasons.length > 0) {
+        throw new BadRequestError(
+          "PRODUCTION_EXPORT_BLOCKED",
+          "Производственный экспорт заблокирован (PRODUCTION_EXPORT_BLOCKED): не выполнены обязательные условия приёмки.",
+          { blockingReasons: Array.from(new Set(blockingReasons)) }
+        );
+      }
+    }
 
     let targetPiecesGeometry: Map<string, any> = new Map();
 
