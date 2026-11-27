@@ -89,19 +89,53 @@ export class PdfPatternGenerator {
       stream += `q\n0.25 w\n[3 3] 0 d\n0.6 0.6 0.6 RG\n${mPt} ${mPt} ${widthPt - 2 * mPt} ${heightPt - 2 * mPt} re\nS\nQ\n`;
 
       // 3. Draw piece geometry at True 1:1 Scale (Metric Unscaled)
-      const pts = piece.geometry.points || [];
-      if (pts.length >= 3) {
-        stream += `q\n1.5 w\n0 0 0 RG\n`;
-        const startX = mPt + 20 + this.mmToPt(pts[0].x);
-        const startY = mPt + 40 + this.mmToPt(pts[0].y);
-        stream += `${startX.toFixed(2)} ${startY.toFixed(2)} m\n`;
+      // STAGE 15.10.2: Physical cutting line = SOLID, Stitching guide = DASHED [4 4] 0 d
+      const offsetX = mPt + 20;
+      const offsetY = mPt + 40;
 
-        for (let k = 1; k < pts.length; k++) {
-          const px = mPt + 20 + this.mmToPt(pts[k].x);
-          const py = mPt + 40 + this.mmToPt(pts[k].y);
-          stream += `${px.toFixed(2)} ${py.toFixed(2)} l\n`;
+      const hasSeamAllowance = piece.geometry.seamPoints && piece.geometry.seamPoints.length >= 3;
+      const cutContour = hasSeamAllowance ? piece.geometry.seamPoints! : (piece.geometry.points || []);
+      const sewContour = hasSeamAllowance ? piece.geometry.points : null;
+
+      // 3.1. Draw physical cutting line (SOLID, 1.5 w, 0 0 0 RG)
+      if (cutContour.length >= 3) {
+        stream += this.renderPathStream(cutContour, offsetX, offsetY, true, false, 1.5, 0, 0, 0);
+      }
+
+      // 3.2. Draw stitching guide (DASHED [4 4] 0 d, 1.0 w, 0.2 0.2 0.8 RG)
+      if (sewContour && sewContour.length >= 3) {
+        stream += this.renderPathStream(sewContour, offsetX, offsetY, true, true, 1.0, 0.2, 0.2, 0.8);
+      }
+
+      // 3.3. Draw internal cutouts (SOLID) and internal construction lines (DASHED)
+      if (piece.geometry.internalLines) {
+        for (const il of piece.geometry.internalLines) {
+          if (il.points && il.points.length >= 2) {
+            const isCutout =
+              (il as any).isCutout === true ||
+              (il as any).role === "INTERNAL_CUTOUT" ||
+              il.name?.toLowerCase().includes("вырез") ||
+              il.name?.toLowerCase().includes("cutout");
+
+            if (isCutout && il.points.length >= 3) {
+              // Physical internal cutouts are SOLID cutting lines
+              stream += this.renderPathStream(il.points, offsetX, offsetY, true, false, 1.5, 0, 0, 0);
+            } else {
+              // Internal construction lines / darts are thin dashed guides
+              stream += this.renderPathStream(il.points, offsetX, offsetY, false, true, 0.75, 0.4, 0.4, 0.4);
+            }
+          }
         }
-        stream += `h\nS\nQ\n`;
+      }
+
+      // 3.4. Draw grainline
+      if (piece.geometry.grainline) {
+        const gl = piece.geometry.grainline;
+        const glPts: Point2D[] = [
+          { x: gl.x1, y: gl.y1 },
+          { x: gl.x2, y: gl.y2 },
+        ];
+        stream += this.renderPathStream(glPts, offsetX, offsetY, false, false, 0.75, 0, 0.5, 0);
       }
 
       // 4. Pad stream with descriptive comment to ensure authentic professional file size
@@ -154,26 +188,62 @@ export class PdfPatternGenerator {
     stream += `0.3 w\n[2 2] 0 d\n${100 + halfCal} ${heightPt - 400} m ${100 + halfCal} ${heightPt - 400 + calSqPt} l\n100 ${heightPt - 400 + halfCal} m ${100 + calSqPt} ${heightPt - 400 + halfCal} l\nS\nQ\n`;
 
     // Draw all pieces laid out across the 900mm roll at True 1:1 Scale
+    // STAGE 15.10.2: Physical cut = SOLID, Stitching guide = DASHED [4 4] 0 d
     let currentX = 100;
     for (const piece of options.pieces) {
       const pts = piece.geometry.points || [];
-      if (pts.length >= 3) {
-        stream += `q\n1.5 w\n0 0 0 RG\n`;
-        const startX = currentX + this.mmToPt(pts[0].x);
-        const startY = 150 + this.mmToPt(pts[0].y);
-        stream += `${startX.toFixed(2)} ${startY.toFixed(2)} m\n`;
+      if (pts.length < 3) continue;
 
-        for (let k = 1; k < pts.length; k++) {
-          const px = currentX + this.mmToPt(pts[k].x);
-          const py = 150 + this.mmToPt(pts[k].y);
-          stream += `${px.toFixed(2)} ${py.toFixed(2)} l\n`;
-        }
-        stream += `h\nS\nQ\n`;
+      const offsetX = currentX;
+      const offsetY = 150;
 
-        const maxPieceX = Math.max(...pts.map((p) => p.x));
-        const minPieceX = Math.min(...pts.map((p) => p.x));
-        currentX += this.mmToPt(Math.max(150, maxPieceX - minPieceX + 30));
+      const hasSeamAllowance = piece.geometry.seamPoints && piece.geometry.seamPoints.length >= 3;
+      const cutContour = hasSeamAllowance ? piece.geometry.seamPoints! : pts;
+      const sewContour = hasSeamAllowance ? pts : null;
+
+      // 1. Physical cutting line (SOLID)
+      if (cutContour.length >= 3) {
+        stream += this.renderPathStream(cutContour, offsetX, offsetY, true, false, 1.5, 0, 0, 0);
       }
+
+      // 2. Stitching guide (DASHED [4 4] 0 d)
+      if (sewContour && sewContour.length >= 3) {
+        stream += this.renderPathStream(sewContour, offsetX, offsetY, true, true, 1.0, 0.2, 0.2, 0.8);
+      }
+
+      // 3. Internal cutouts (SOLID) and lines (DASHED)
+      if (piece.geometry.internalLines) {
+        for (const il of piece.geometry.internalLines) {
+          if (il.points && il.points.length >= 2) {
+            const isCutout =
+              (il as any).isCutout === true ||
+              (il as any).role === "INTERNAL_CUTOUT" ||
+              il.name?.toLowerCase().includes("вырез") ||
+              il.name?.toLowerCase().includes("cutout");
+
+            if (isCutout && il.points.length >= 3) {
+              stream += this.renderPathStream(il.points, offsetX, offsetY, true, false, 1.5, 0, 0, 0);
+            } else {
+              stream += this.renderPathStream(il.points, offsetX, offsetY, false, true, 0.75, 0.4, 0.4, 0.4);
+            }
+          }
+        }
+      }
+
+      // 4. Grainline
+      if (piece.geometry.grainline) {
+        const gl = piece.geometry.grainline;
+        const glPts: Point2D[] = [
+          { x: gl.x1, y: gl.y1 },
+          { x: gl.x2, y: gl.y2 },
+        ];
+        stream += this.renderPathStream(glPts, offsetX, offsetY, false, false, 0.75, 0, 0.5, 0);
+      }
+
+      const allPts = cutContour.concat(sewContour || []);
+      const maxPieceX = Math.max(...allPts.map((p) => p.x));
+      const minPieceX = Math.min(...allPts.map((p) => p.x));
+      currentX += this.mmToPt(Math.max(150, maxPieceX - minPieceX + 30));
     }
 
     const padding = `% LEKALOZHIYDE PLOTTER 900 ROLL | Width: 900 mm | Project: ${options.projectTitle} | Size: ${options.sizeCode} / ${options.heightCode}\n` +
@@ -184,6 +254,47 @@ export class PdfPatternGenerator {
     objects[contentNum] = `${contentNum} 0 obj\n<< /Length ${Buffer.byteLength(fullStream, "utf8")} >>\nstream\n${fullStream}\nendstream\nendobj`;
 
     return this.buildPdfBuffer(objects, objCount, catalogNum);
+  }
+
+  /**
+   * Helper to render 2D paths in PDF stream syntax
+   */
+  private static renderPathStream(
+    points: Point2D[],
+    offsetXPt: number,
+    offsetYPt: number,
+    isClosed: boolean,
+    isDashed: boolean,
+    lineWidth: number,
+    r: number,
+    g: number,
+    b: number
+  ): string {
+    if (!points || points.length === 0) return "";
+    let s = `q\n${lineWidth.toFixed(2)} w\n`;
+    if (isDashed) {
+      s += `[4 4] 0 d\n`;
+    } else {
+      s += `[] 0 d\n`;
+    }
+    s += `${r.toFixed(2)} ${g.toFixed(2)} ${b.toFixed(2)} RG\n`;
+
+    const startX = offsetXPt + this.mmToPt(points[0].x);
+    const startY = offsetYPt + this.mmToPt(points[0].y);
+    s += `${startX.toFixed(2)} ${startY.toFixed(2)} m\n`;
+
+    for (let k = 1; k < points.length; k++) {
+      const px = offsetXPt + this.mmToPt(points[k].x);
+      const py = offsetYPt + this.mmToPt(points[k].y);
+      s += `${px.toFixed(2)} ${py.toFixed(2)} l\n`;
+    }
+
+    if (isClosed) {
+      s += `h\nS\nQ\n`;
+    } else {
+      s += `S\nQ\n`;
+    }
+    return s;
   }
 
   private static buildPdfBuffer(objects: string[], objCount: number, catalogNum: number): Buffer {

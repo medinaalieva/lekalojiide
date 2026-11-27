@@ -1,4 +1,5 @@
 import { PatternPieceGeometry, Point2D } from "../geometry/pattern-geometry.engine";
+import { CadStandardProfileId } from "../importers/cad-profiles";
 
 export interface DxfPieceExportData {
   name: string;
@@ -9,6 +10,156 @@ export interface DxfPieceExportData {
 }
 
 export class DxfExporter {
+  /**
+   * Dispatch DXF generation according to requested standard profile
+   */
+  public static generateDxf(
+    pieces: DxfPieceExportData[],
+    profileId: CadStandardProfileId = "ANSI_AAMA_292A_LEGACY"
+  ): string {
+    if (profileId === "ASTM_D6673_10_LEGACY") {
+      return this.generateAstmDxf(pieces);
+    }
+    return this.generateAamaDxf(pieces);
+  }
+
+  /**
+   * Generate standard ASTM D6673-10 compliant DXF string
+   * - Layer 1: Boundary Cut (Piece Boundary)
+   * - Layer 4: V-Notch / Slit-Notch
+   * - Layer 7: Grainline
+   * - Layer 8: Internal Lines
+   * - Layer 11: Internal Cutouts
+   * - Layer 13: Drill Holes
+   * - Layer 14: Sew Lines (Stitching guides - NOT physical cut!)
+   * - Layer 15: Annotation Text
+   * - NO Quality Validation curves (84-87) in cut geometry!
+   */
+  public static generateAstmDxf(pieces: DxfPieceExportData[]): string {
+    const lines: string[] = [];
+
+    // Header section
+    lines.push("0", "SECTION");
+    lines.push("2", "HEADER");
+    lines.push("9", "$ACADVER");
+    lines.push("1", "AC1009");
+    lines.push("9", "$INSUNITS");
+    lines.push("70", "4"); // 4 = Millimeters
+    lines.push("0", "ENDSEC");
+
+    // Tables section: ASTM D6673 layers
+    lines.push("0", "SECTION");
+    lines.push("2", "TABLES");
+    lines.push("0", "TABLE");
+    lines.push("2", "LAYER");
+    lines.push("70", "8");
+
+    this.addLayer(lines, "1", 7);  // Piece Boundary (Cut) - White/Black
+    this.addLayer(lines, "4", 5);  // V-Notch / Slit-Notch - Blue
+    this.addLayer(lines, "7", 3);  // Grainline - Green
+    this.addLayer(lines, "8", 4);  // Internal Lines - Cyan
+    this.addLayer(lines, "11", 6); // Internal Cutouts - Magenta
+    this.addLayer(lines, "13", 2); // Drill Holes - Yellow
+    this.addLayer(lines, "14", 1); // Sew Lines (Stitching guides) - Red
+    this.addLayer(lines, "15", 7); // Annotation Text - White/Black
+
+    lines.push("0", "ENDTAB");
+    lines.push("0", "ENDSEC");
+
+    // Entities section
+    lines.push("0", "SECTION");
+    lines.push("2", "ENTITIES");
+
+    let offsetX = 0;
+    for (const piece of pieces) {
+      const pts = piece.geometry.points || [];
+      if (pts.length < 3) continue;
+
+      // 1. Layer 1: Piece Boundary Cut
+      const cutPts = piece.geometry.seamPoints || pts;
+      this.addPolyline(lines, cutPts, offsetX, "1");
+
+      // 2. Layer 14: Sew Lines (Finished stitching seam guide, distinct from cut!)
+      this.addPolyline(lines, pts, offsetX, "14");
+
+      // 3. Layer 11: Internal Cutouts & Layer 8: Internal Lines
+      if (piece.geometry.internalLines) {
+        for (const il of piece.geometry.internalLines) {
+          if (il.points && il.points.length >= 2) {
+            const isCutout =
+              (il as any).isCutout === true ||
+              (il as any).role === "INTERNAL_CUTOUT" ||
+              il.name?.toLowerCase().includes("вырез") ||
+              il.name?.toLowerCase().includes("cutout");
+
+            if (isCutout && il.points.length >= 3) {
+              // Internal cutouts on Layer 11 (closed polyline)
+              this.addPolyline(lines, il.points, offsetX, "11");
+            } else {
+              // Open internal construction line on Layer 8
+              lines.push("0", "POLYLINE");
+              lines.push("8", "8");
+              lines.push("66", "1");
+              lines.push("70", "0");
+              for (const pt of il.points) {
+                lines.push("0", "VERTEX");
+                lines.push("8", "8");
+                lines.push("10", (pt.x + offsetX).toFixed(2));
+                lines.push("20", pt.y.toFixed(2));
+                lines.push("30", "0.0");
+              }
+              lines.push("0", "SEQEND");
+            }
+          }
+        }
+      }
+
+      // 4. Layer 7: Grainline
+      if (piece.geometry.grainline) {
+        const gl = piece.geometry.grainline;
+        lines.push("0", "LINE");
+        lines.push("8", "7"); // Layer 7 in ASTM
+        lines.push("10", (gl.x1 + offsetX).toFixed(2));
+        lines.push("20", gl.y1.toFixed(2));
+        lines.push("30", "0.0");
+        lines.push("11", (gl.x2 + offsetX).toFixed(2));
+        lines.push("21", gl.y2.toFixed(2));
+        lines.push("31", "0.0");
+      }
+
+      // 5. Layer 4: Notches
+      if (piece.geometry.notches) {
+        for (const notch of piece.geometry.notches) {
+          lines.push("0", "POINT");
+          lines.push("8", "4"); // Layer 4 in ASTM
+          lines.push("10", (notch.x + offsetX).toFixed(2));
+          lines.push("20", notch.y.toFixed(2));
+          lines.push("30", "0.0");
+        }
+      }
+
+      // 6. Layer 15: Annotation Text
+      const centerX = pts.reduce((s, p) => s + p.x, 0) / pts.length + offsetX;
+      const centerY = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+
+      lines.push("0", "TEXT");
+      lines.push("8", "15"); // Layer 15 in ASTM
+      lines.push("10", centerX.toFixed(2));
+      lines.push("20", centerY.toFixed(2));
+      lines.push("30", "0.0");
+      lines.push("40", "15.0");
+      lines.push("1", `${piece.name} | ${piece.size} | x${piece.quantity}`);
+
+      const maxPieceX = Math.max(...pts.map((p) => p.x));
+      offsetX += maxPieceX + 50.0;
+    }
+
+    lines.push("0", "ENDSEC");
+    lines.push("0", "EOF");
+
+    return lines.join("\n");
+  }
+
   /**
    * Generate standard ANSI/AAMA 292 compliant DXF string
    */
@@ -56,10 +207,10 @@ export class DxfExporter {
       const pts = piece.geometry.points || [];
       if (pts.length < 3) continue;
 
-      // 1. Layer 2: SEW (Original seam line)
+      // 1. Layer 2: SEW (Original net finished seam line)
       this.addPolyline(lines, pts, offsetX, "2");
 
-      // 2. Layer 1: CUT (Seam allowance line, if present)
+      // 2. Layer 1: CUT (Piece boundary cut with seam allowance)
       const cutPts = piece.geometry.seamPoints || pts;
       this.addPolyline(lines, cutPts, offsetX, "1");
 
@@ -87,7 +238,7 @@ export class DxfExporter {
         }
       }
 
-      // 5. Layer 9: INTERNAL LINES (Darts, pocket placements)
+      // 5. Layer 9: INTERNAL LINES (Darts, pocket placements, cutouts)
       if (piece.geometry.internalLines) {
         for (const il of piece.geometry.internalLines) {
           if (il.points && il.points.length >= 2) {

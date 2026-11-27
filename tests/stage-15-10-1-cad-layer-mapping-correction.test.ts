@@ -71,12 +71,18 @@ test("STAGE 15.10.1: Fix CAD Standard Layer Mapping & Final Profile Verification
     assert.equal(astm.layerMapping["9"].role, "STRIPE_REF");
     assert.equal(astm.layerMapping["10"].role, "PLAID_REF");
     assert.equal(astm.layerMapping["11"].role, "INTERNAL_CUTOUT");
+    assert.equal(astm.layerMapping["11"].isCuttingGeometry, true);
+    assert.equal(astm.layerMapping["11"].isCuttingContour, true);
+    assert.equal(astm.layerMapping["11"].isPieceBoundary, false);
     assert.equal(astm.layerMapping["12"].role, "RESERVED_EMPTY");
     assert.equal(astm.layerMapping["13"].role, "DRILL_HOLE");
 
     // Finished Sew lines & Annotation Text
     assert.equal(astm.layerMapping["14"].role, "SEW_LINE");
-    assert.equal(astm.layerMapping["14"].isCuttingContour, true);
+    assert.equal(astm.layerMapping["14"].isCuttingContour, false);
+    assert.equal(astm.layerMapping["14"].isCuttingGeometry, false);
+    assert.equal(astm.layerMapping["14"].isStitchingGuide, true);
+    assert.equal(astm.layerMapping["14"].isPieceBoundary, false);
     assert.equal(astm.layerMapping["15"].role, "ANNOTATION_TEXT");
     assert.equal(astm.layerMapping["15"].isCuttingContour, false);
 

@@ -871,6 +871,21 @@ export class ConstructorService {
             `Деталь «${piece.name}» содержит неподдерживаемые или искажённые кривые (UNSUPPORTED_CURVE) без утверждения конструктором.`
           );
         }
+        if (meta?.sewLinesMixedWithCut) {
+          blockingReasons.push(
+            `Деталь «${piece.name}»: линии стачивания смешаны с контуром физического раскроя (SEW_LINES_MIXED_WITH_CUT).`
+          );
+        }
+        if (meta?.internalCutoutsLost) {
+          blockingReasons.push(
+            `Деталь «${piece.name}»: внутренние вырезы (Layer 11) потеряны или не включены в контур раскроя (INTERNAL_CUTOUTS_LOST).`
+          );
+        }
+        if (meta?.qualityCurvesInCutGeometry) {
+          blockingReasons.push(
+            `Деталь «${piece.name}»: кривые валидации качества (Layers 84-87) попали в геометрию реза (QUALITY_CURVES_IN_CUT_GEOMETRY).`
+          );
+        }
       }
 
       if (blockingReasons.length > 0) {
@@ -937,10 +952,12 @@ export class ConstructorService {
 
     switch (dto.format) {
       case "DXF": {
-        const dxfString = DxfExporter.generateAamaDxf(piecesData);
+        const detectedProfile = (project.pieces[0]?.geometryJson as any)?.metadata?.profileId;
+        const dxfString = DxfExporter.generateDxf(piecesData, detectedProfile);
+        const profileSuffix = detectedProfile === "ASTM_D6673_10_LEGACY" ? "ASTM" : "AAMA";
         return {
           format: "DXF",
-          fileName: `${project.slug}_${targetSize}_AAMA.dxf`,
+          fileName: `${project.slug}_${targetSize}_${profileSuffix}.dxf`,
           contentType: "application/dxf",
           content: dxfString,
           isGraded: !isBase,

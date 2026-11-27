@@ -973,4 +973,66 @@ export class PatternGeometryEngine {
 
     return { sizeStep, heightStep };
   }
+
+  /**
+   * STAGE 15.10.2: Compute physical cutting geometry metrics.
+   * Strictly isolates physical cutting elements (outer piece boundary + internal cutouts)
+   * from stitching guides (sewing lines, darts, grainline, etc.).
+   * 
+   * Invariant: Adding or removing sewing lines has ZERO effect on physical cut elements count,
+   * area (mm2), and perimeter (mm).
+   */
+  public static computePhysicalCutMetrics(geometry: PatternPieceGeometry): {
+    physicalCutElementsCount: number;
+    physicalCutAreaMm2: number;
+    physicalCutPerimeterMm: number;
+    outerCutBoundaryPoints: Point2D[];
+    internalCutouts: Array<{ id?: string; name?: string; points: Point2D[] }>;
+  } {
+    // 1. Determine outer cutting boundary:
+    // If seamPoints exists and has >= 3 points, seamPoints is the outer cutting boundary (with seam allowance).
+    // If seamPoints is absent, points is the boundary.
+    const outerCutBoundaryPoints =
+      geometry.seamPoints && geometry.seamPoints.length >= 3
+        ? geometry.seamPoints
+        : geometry.points || [];
+
+    const outerArea = this.computeAreaMm2(outerCutBoundaryPoints);
+    const outerPerimeter = this.computePerimeterMm(outerCutBoundaryPoints);
+
+    // 2. Identify physical internal cutouts (Layer 11 in ASTM D6673)
+    const cutouts: Array<{ id?: string; name?: string; points: Point2D[] }> = [];
+    if (geometry.internalLines) {
+      for (const il of geometry.internalLines) {
+        const isCutout =
+          (il as any).isCutout === true ||
+          (il as any).role === "INTERNAL_CUTOUT" ||
+          il.name?.toLowerCase().includes("вырез") ||
+          il.name?.toLowerCase().includes("cutout") ||
+          il.name?.toLowerCase().includes("window");
+        if (isCutout && il.points && il.points.length >= 3) {
+          cutouts.push(il);
+        }
+      }
+    }
+
+    let cutoutAreaSum = 0;
+    let cutoutPerimeterSum = 0;
+    for (const c of cutouts) {
+      cutoutAreaSum += this.computeAreaMm2(c.points);
+      cutoutPerimeterSum += this.computePerimeterMm(c.points);
+    }
+
+    const physicalCutElementsCount = (outerCutBoundaryPoints.length >= 3 ? 1 : 0) + cutouts.length;
+    const physicalCutAreaMm2 = Math.max(0, outerArea - cutoutAreaSum);
+    const physicalCutPerimeterMm = outerPerimeter + cutoutPerimeterSum;
+
+    return {
+      physicalCutElementsCount,
+      physicalCutAreaMm2: Number(physicalCutAreaMm2.toFixed(3)),
+      physicalCutPerimeterMm: Number(physicalCutPerimeterMm.toFixed(3)),
+      outerCutBoundaryPoints,
+      internalCutouts: cutouts,
+    };
+  }
 }

@@ -41,7 +41,7 @@
  * - Production Gatekeeper strict blocking on unreviewed gaps, layer misinterpretations, or missing approved grading rules
  */
 
-import { PatternPieceGeometry, Point2D, GrainLine2D, Notch2D, InternalLine2D } from "../geometry/pattern-geometry.engine";
+import { PatternPieceGeometry, Point2D, GrainLine2D, Notch2D, InternalLine2D, PatternGeometryEngine } from "../geometry/pattern-geometry.engine";
 import {
   CadStandardProfileId,
   CadProfileDefinition,
@@ -106,9 +106,11 @@ export interface DxfEntityAuditRecord {
   count: number;
   status:
     | "SUPPORTED_CONTOUR"
+    | "SUPPORTED_STITCHING_GUIDE"
     | "SUPPORTED_INTERNAL"
     | "SUPPORTED_MARKER"
     | "SUPPORTED_METADATA"
+    | "SUPPORTED_QUALITY_VALIDATION"
     | "TECHNICAL_ANNOTATION_SKIPPED"
     | "UNSUPPORTED";
   actionDescription: string;
@@ -512,7 +514,7 @@ export class DxfImporter {
           i = peekIdx;
 
           const layerSemantic = CadProfileManager.resolveLayerRole(layer, profile);
-          const isCuttingLayer = layerSemantic.isCuttingContour;
+          const isCuttingLayer = layerSemantic.isCuttingGeometry;
 
           lostElements.push(`Неподдерживаемая CAD-сущность: ${entityType} (слой: ${layer})`);
           this.recordAudit(
@@ -557,7 +559,7 @@ export class DxfImporter {
     // 8. Cluster Entities into Pieces based on Profile-specific Contour Layers
     const contourPolylines = entities.filter((e) => {
       const semantic = CadProfileManager.resolveLayerRole(e.layer, profile);
-      const isContour = semantic.role === "BOUNDARY_CUT" || semantic.role === "SEW_LINE";
+      const isContour = semantic.isPieceBoundary || semantic.isStitchingGuide;
       return (
         (e.type === "POLYLINE" || e.type === "LWPOLYLINE" || e.type === "STITCHED_CONTOUR") &&
         isContour &&
@@ -570,6 +572,7 @@ export class DxfImporter {
         const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
         if (
           sem.role === "QUALITY_VALIDATION" ||
+          sem.isQualityValidationGeometry ||
           sem.role === "RESERVED_EMPTY" ||
           sem.role === "GRADE_REFERENCE" ||
           sem.role === "MIRROR_LINE" ||
@@ -621,11 +624,11 @@ export class DxfImporter {
     // In AAMA 292: Boundary is Layer 1, Sew line is Layer 2
     const boundaryContours = contourPolylines.filter((c) => {
       const sem = CadProfileManager.resolveLayerRole(c.layer, profile);
-      return sem.role === "BOUNDARY_CUT";
+      return sem.isPieceBoundary;
     });
     const sewContours = contourPolylines.filter((c) => {
       const sem = CadProfileManager.resolveLayerRole(c.layer, profile);
-      return sem.role === "SEW_LINE";
+      return sem.isStitchingGuide;
     });
 
     const primaryContours = sewContours.length > 0 ? sewContours : boundaryContours.length > 0 ? boundaryContours : contourPolylines;
@@ -640,7 +643,7 @@ export class DxfImporter {
       let matchedCut: RawDxfEntity | null = null;
       let seamAllowanceMm = 0;
 
-      if (boundaryContours.length > 0 && contour !== boundaryContours[0]) {
+      if (boundaryContours.length > 0 && !boundaryContours.includes(contour)) {
         matchedCut = boundaryContours.find((cut) => {
           if (cut === contour) return false;
           const cBox = this.computeBoundingBox(cut.points);
@@ -724,23 +727,37 @@ export class DxfImporter {
         }
       }
 
-      // Find Internal Lines & Drill Holes (Layer 8/13 in ASTM, Layer 9 in AAMA)
+      // Find Internal Lines, Drill Holes & Internal Cutouts (Layer 8/11/13 in ASTM, Layer 9 in AAMA)
       const internalLines: InternalLine2D[] = [];
+      const pieceCutouts: Array<{ points: Point2D[] }> = [];
       const intEntities = entities.filter((e) => {
         const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
-        return sem.role === "INTERNAL_LINE" || sem.role === "DRILL_HOLE" || sem.role === "INTERNAL_CUTOUT";
+        return sem.role === "INTERNAL_LINE" || sem.role === "INTERNAL_CUTOUT" || sem.role === "DRILL_HOLE";
       });
 
       let lineCounter = 0;
       for (const ie of intEntities) {
         if (ie.points.some((pt) => this.isPointNearBBox(pt, bbox, 25))) {
           lineCounter++;
-          const lineName = ie.drillHole ? `Прокол ${lineCounter}` : `Внутренняя линия ${lineCounter}`;
-          internalLines.push({
+          const sem = CadProfileManager.resolveLayerRole(ie.layer, profile);
+          const isCutout = sem.role === "INTERNAL_CUTOUT";
+          const lineName = isCutout
+            ? `Вырез ${lineCounter}`
+            : ie.drillHole
+            ? `Прокол ${lineCounter}`
+            : `Внутренняя линия ${lineCounter}`;
+
+          const ilRecord: InternalLine2D = {
             id: `internal_${lineCounter}`,
             name: lineName,
             points: ie.points,
-          });
+          };
+          if (isCutout) {
+            (ilRecord as any).role = "INTERNAL_CUTOUT";
+            (ilRecord as any).isCutout = true;
+            pieceCutouts.push({ points: ie.points });
+          }
+          internalLines.push(ilRecord);
         }
       }
 
@@ -813,6 +830,28 @@ export class DxfImporter {
         (s) => s.status === "UNSUPPORTED_CURVE" || s.parametricStatus === "UNSUPPORTED_CURVE"
       );
 
+      // STAGE 15.10.2: Compute physical cutting geometry metrics & verify safety
+      const physicalCutMetrics = PatternGeometryEngine.computePhysicalCutMetrics({
+        points: pointsWithIds,
+        seamPoints,
+        seamAllowanceMm: seamAllowanceMm > 0 ? seamAllowanceMm : 10,
+        internalLines: normalizedInternalLines,
+      });
+
+      const hasQualityInContour = contourPolylines.some((c) => {
+        const sem = CadProfileManager.resolveLayerRole(c.layer, profile);
+        return sem.isQualityValidationGeometry;
+      });
+      const hasSewInCut = boundaryContours.some((c) => {
+        const sem = CadProfileManager.resolveLayerRole(c.layer, profile);
+        return sem.isStitchingGuide;
+      });
+      const fileHasCutoutsNearPiece = entities.some((e) => {
+        const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
+        return sem.role === "INTERNAL_CUTOUT" && e.points.some((p) => this.isPointNearBBox(p, bbox, 25));
+      });
+      const internalCutoutsLost = fileHasCutoutsNearPiece && pieceCutouts.length === 0;
+
       const geometry: PatternPieceGeometry = {
         points: pointsWithIds,
         seamPoints,
@@ -827,6 +866,15 @@ export class DxfImporter {
           gapRecords: pieceGaps,
           splineFidelityReport: splineFidelityReport.length > 0 ? splineFidelityReport : undefined,
           hasUnsupportedCurves: pieceHasUnsupportedCurves,
+          // STAGE 15.10.2: Physical cut vs stitching safety
+          physicalCutElementsCount: physicalCutMetrics.physicalCutElementsCount,
+          physicalCutAreaMm2: physicalCutMetrics.physicalCutAreaMm2,
+          physicalCutPerimeterMm: physicalCutMetrics.physicalCutPerimeterMm,
+          isStitchingGuidePresent: sewContours.length > 0 || (contour.layer === "14" || contour.layer === "2"),
+          hasInternalCutouts: pieceCutouts.length > 0,
+          sewLinesMixedWithCut: hasSewInCut,
+          internalCutoutsLost,
+          qualityCurvesInCutGeometry: hasQualityInContour,
         },
       };
 
@@ -1469,13 +1517,35 @@ export class DxfImporter {
       case "LINE":
       case "ARC":
       case "SPLINE":
-        status = sem.isCuttingContour ? "SUPPORTED_CONTOUR" : "SUPPORTED_INTERNAL";
+        if (sem.isQualityValidationGeometry) {
+          status = "SUPPORTED_QUALITY_VALIDATION";
+        } else if (sem.isStitchingGuide) {
+          status = "SUPPORTED_STITCHING_GUIDE";
+        } else if (sem.isCuttingGeometry) {
+          status = "SUPPORTED_CONTOUR";
+        } else {
+          status = "SUPPORTED_INTERNAL";
+        }
         break;
       case "CIRCLE":
-        status = ent.drillHole ? "SUPPORTED_MARKER" : "SUPPORTED_CONTOUR";
+        if (ent.drillHole || sem.role === "DRILL_HOLE") {
+          status = "SUPPORTED_MARKER";
+        } else if (sem.isCuttingGeometry) {
+          status = "SUPPORTED_CONTOUR";
+        } else {
+          status = "SUPPORTED_INTERNAL";
+        }
         break;
       case "ELLIPSE":
-        status = sem.isCuttingContour ? "SUPPORTED_CONTOUR" : "SUPPORTED_INTERNAL";
+        if (sem.isQualityValidationGeometry) {
+          status = "SUPPORTED_QUALITY_VALIDATION";
+        } else if (sem.isStitchingGuide) {
+          status = "SUPPORTED_STITCHING_GUIDE";
+        } else if (sem.isCuttingGeometry) {
+          status = "SUPPORTED_CONTOUR";
+        } else {
+          status = "SUPPORTED_INTERNAL";
+        }
         break;
       case "POINT":
         status = "SUPPORTED_MARKER";
