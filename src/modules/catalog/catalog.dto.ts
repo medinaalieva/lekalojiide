@@ -317,7 +317,21 @@ export type UpdateFormatPricesDto = z.infer<typeof UpdateFormatPricesSchema>;
 // =============================================================================
 
 export const AddProductImageSchema = z.object({
-  imageUrl: z.string().min(1, { message: "URL изображения обязателен" }).max(1000, { message: "URL изображения не должен превышать 1000 символов" }),
+  imageUrl: z
+    .string()
+    .min(1, { message: "URL изображения обязателен" })
+    .max(1000, { message: "URL изображения не должен превышать 1000 символов" })
+    .refine(
+      (val) => {
+        try {
+          new URL(val);
+          return true;
+        } catch {
+          return val.startsWith("/");
+        }
+      },
+      { message: "Некорректный URL или относительный путь изображения" }
+    ),
   altText: z.string().trim().max(255).optional().nullable(),
   displayOrder: z.number().int().optional().default(0),
   isCover: z.boolean().optional().default(false),

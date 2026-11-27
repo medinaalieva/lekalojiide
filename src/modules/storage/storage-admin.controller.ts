@@ -192,6 +192,14 @@ export class StorageAdminController {
     return user;
   }
 
+  private getPatternBucket(): string {
+    return process.env.R2_PATTERN_BUCKET || process.env.S3_PRIVATE_BUCKET || "pattern-files";
+  }
+
+  private getImagesBucket(): string {
+    return process.env.R2_IMAGES_BUCKET || process.env.S3_PUBLIC_BUCKET || "product-images";
+  }
+
   /**
    * POST /api/v1/admin/storage/upload-image
    * Загрузка фотографии выкройки (с компьютера или по URL) в публичный бакет
@@ -257,7 +265,7 @@ export class StorageAdminController {
     // Формируем уникальный ключ S3
     const ext = path.extname(originalName) || (contentType === "image/png" ? ".png" : contentType === "image/webp" ? ".webp" : ".jpg");
     const safeBase = path.basename(originalName, ext).replace(/[^a-zA-Z0-9_-]/g, "_");
-    const bucket = process.env.S3_PUBLIC_BUCKET || "product-images";
+    const bucket = this.getImagesBucket();
     const s3Key = `products/${dto.productId || "general"}/${Date.now()}-${crypto.randomBytes(4).toString("hex")}-${safeBase}${ext}`;
 
     let publicUrl: string;
@@ -461,7 +469,7 @@ export class StorageAdminController {
     }
 
     // Формируем приватный ключ S3
-    const bucket = process.env.S3_PRIVATE_BUCKET || "pattern-files";
+    const bucket = this.getPatternBucket();
     const safeSku = variant.sku.replace(/[^a-zA-Z0-9_-]/g, "_");
     const s3Key = `patterns/${variant.productId}/${safeSku}/${Date.now()}-${crypto.randomBytes(4).toString("hex")}.pdf`;
 
@@ -770,7 +778,7 @@ export class StorageAdminController {
 
       // Все валидации пройдены — выполняем сохранение
       try {
-        const bucket = process.env.S3_PRIVATE_BUCKET || "pattern-files";
+        const bucket = this.getPatternBucket();
         const safeSku = matchedVariant.sku.replace(/[^a-zA-Z0-9_-]/g, "_");
         const s3Key = `patterns/${matchedVariant.productId}/${safeSku}/${Date.now()}-${crypto.randomBytes(4).toString("hex")}.pdf`;
 
@@ -1190,7 +1198,7 @@ export class StorageAdminController {
     }
 
     // Если фото лежит в нашем бакете, удаляем его из S3
-    const bucket = process.env.S3_PUBLIC_BUCKET || "product-images";
+    const bucket = this.getImagesBucket();
     if (image.imageUrl.includes(bucket) || image.imageUrl.includes("storage/v1/object/public")) {
       try {
         const urlParts = new URL(image.imageUrl);
@@ -1519,7 +1527,7 @@ export class StorageAdminController {
     // Сохраняем файл в приватный S3 бакет
     const ext = path.extname(originalName) || ".pdf";
     const safeBase = path.basename(originalName, ext).replace(/[^a-zA-Z0-9_-]/g, "_");
-    const bucket = process.env.S3_PRIVATE_BUCKET || "pattern-files";
+    const bucket = this.getPatternBucket();
     const s3Key = `instructions/${dto.productId}/${Date.now()}-v${nextVersion}-${safeBase}${ext}`;
 
     await this.storageService.uploadFile({
@@ -1783,7 +1791,7 @@ export class StorageAdminController {
 
     // Формируем безопасный S3 ключ
     const safeBase = path.basename(originalName, path.extname(originalName)).replace(/[^a-zA-Z0-9_-]/g, "_");
-    const bucket = process.env.S3_PUBLIC_BUCKET || "product-images";
+    const bucket = this.getImagesBucket();
     const s3Key = `products/${dto.productId}/3d/${Date.now()}-${crypto.randomBytes(4).toString("hex")}-${safeBase}.glb`;
 
     const uploadRes = await this.storageService.uploadFile({
@@ -2052,7 +2060,7 @@ export class StorageAdminController {
 
     const ext = path.extname(originalName) || ".png";
     const safeBase = path.basename(originalName, ext).replace(/[^a-zA-Z0-9_-]/g, "_");
-    const bucket = process.env.S3_PUBLIC_BUCKET || "product-images";
+    const bucket = this.getImagesBucket();
     const s3Key = `products/${dto.productId}/tech/${Date.now()}-${crypto.randomBytes(4).toString("hex")}-${safeBase}${ext}`;
 
     const uploadRes = await this.storageService.uploadFile({
