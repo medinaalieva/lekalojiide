@@ -40,6 +40,22 @@ export interface DeleteFileParams {
   key: string;
 }
 
+export interface HeadObjectResult {
+  exists: boolean;
+  contentLength?: number;
+  contentType?: string;
+  etag?: string;
+  lastModified?: Date;
+  metadata?: Record<string, string>;
+}
+
+export interface GetObjectResult {
+  body: Buffer;
+  contentType: string;
+  contentLength: number;
+  etag?: string;
+}
+
 /**
  * Абстрактный контракт для сервиса хранения и защищенной раздачи файлов
  */
@@ -58,6 +74,21 @@ export interface IStorageService {
    * Загрузка файла в облачное хранилище (буфер)
    */
   uploadFile(params: UploadFileParams): Promise<UploadFileResult>;
+
+  /**
+   * Получение объекта (буфера) из хранилища
+   */
+  getObject(bucket: string, key: string): Promise<GetObjectResult>;
+
+  /**
+   * Получение метаданных объекта (HeadObject)
+   */
+  headObject(bucket: string, key: string): Promise<HeadObjectResult | null>;
+
+  /**
+   * Проверка существования объекта
+   */
+  objectExists(bucket: string, key: string): Promise<boolean>;
 
   /**
    * Удаление файла из хранилища

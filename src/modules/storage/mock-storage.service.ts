@@ -16,7 +16,10 @@ export class MockStorageService implements IStorageService {
   private readonly signingSecret: string;
   private readonly baseUrl: string = "https://storage.lekalozhiide.local/mock-s3/download";
   private readonly publicBaseUrl: string = "https://storage.lekalozhiide.local/mock-s3/public";
-  private readonly mockFiles: Map<string, { sizeBytes: number; contentType: string; sha256Hash: string }> = new Map();
+  private readonly mockFiles: Map<
+    string,
+    { sizeBytes: number; contentType: string; sha256Hash: string; body: Buffer; createdAt: Date }
+  > = new Map();
 
   constructor() {
     this.signingSecret =
@@ -112,6 +115,8 @@ export class MockStorageService implements IStorageService {
       sizeBytes: fileSizeBytes,
       contentType: params.contentType,
       sha256Hash,
+      body: params.body,
+      createdAt: new Date(),
     });
 
     const publicUrl = params.isPublic
@@ -126,6 +131,49 @@ export class MockStorageService implements IStorageService {
       contentType: params.contentType,
       sha256Hash,
     };
+  }
+
+  /**
+   * Получение объекта (буфера) из Mock Storage
+   */
+  async getObject(bucket: string, key: string) {
+    const mapKey = `${bucket}/${key}`;
+    const file = this.mockFiles.get(mapKey);
+    if (!file) {
+      throw new BadRequestError("FILE_NOT_FOUND", `Файл ${key} не найден в бакете ${bucket}`);
+    }
+    return {
+      body: file.body,
+      contentType: file.contentType,
+      contentLength: file.sizeBytes,
+      etag: `"${file.sha256Hash.slice(0, 32)}"`,
+    };
+  }
+
+  /**
+   * Получение метаданных объекта (HeadObject) из Mock Storage
+   */
+  async headObject(bucket: string, key: string) {
+    const mapKey = `${bucket}/${key}`;
+    const file = this.mockFiles.get(mapKey);
+    if (!file) {
+      return null;
+    }
+    return {
+      exists: true,
+      contentLength: file.sizeBytes,
+      contentType: file.contentType,
+      etag: `"${file.sha256Hash.slice(0, 32)}"`,
+      lastModified: file.createdAt,
+    };
+  }
+
+  /**
+   * Проверка существования объекта в Mock Storage
+   */
+  async objectExists(bucket: string, key: string): Promise<boolean> {
+    const mapKey = `${bucket}/${key}`;
+    return this.mockFiles.has(mapKey);
   }
 
   /**

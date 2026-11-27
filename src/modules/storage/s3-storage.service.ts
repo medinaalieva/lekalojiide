@@ -206,6 +206,73 @@ export class S3StorageService implements IStorageService {
   }
 
   /**
+   * Получение объекта (буфера) из S3
+   */
+  async getObject(bucket: string, key: string) {
+    try {
+      const res = await this.s3Client.send(
+        new GetObjectCommand({
+          Bucket: bucket,
+          Key: key,
+        })
+      );
+
+      const chunks: Buffer[] = [];
+      for await (const chunk of res.Body as any) {
+        chunks.push(Buffer.from(chunk));
+      }
+      const body = Buffer.concat(chunks);
+
+      return {
+        body,
+        contentType: res.ContentType || "application/octet-stream",
+        contentLength: res.ContentLength || body.length,
+        etag: res.ETag,
+      };
+    } catch (err: any) {
+      this.logger.error(`Ошибка скачивания объекта S3 (${bucket}/${key}): ${err?.message}`);
+      throw new BadRequestError("FILE_NOT_FOUND", `Файл ${key} не найден в бакете ${bucket}`);
+    }
+  }
+
+  /**
+   * Получение метаданных объекта (HeadObject) из S3
+   */
+  async headObject(bucket: string, key: string) {
+    try {
+      const res = await this.s3Client.send(
+        new HeadObjectCommand({
+          Bucket: bucket,
+          Key: key,
+        })
+      );
+
+      return {
+        exists: true,
+        contentLength: res.ContentLength,
+        contentType: res.ContentType,
+        etag: res.ETag,
+        lastModified: res.LastModified,
+        metadata: res.Metadata,
+      };
+    } catch (err: any) {
+      if (err?.name === "NotFound" || err?.$metadata?.httpStatusCode === 404) {
+        return null;
+      }
+      this.logger.error(`Ошибка выполнения HeadObject S3 (${bucket}/${key}): ${err?.message}`);
+      throw err;
+    }
+  }
+
+  /**
+   * Проверка существования объекта в S3
+   */
+  async objectExists(bucket: string, key: string): Promise<boolean> {
+    const head = await this.headObject(bucket, key);
+    return head !== null && head.exists;
+  }
+
+  /**
    * Удаление файла из S3-бакета
    */
   async deleteFile(params: DeleteFileParams): Promise<void> {
