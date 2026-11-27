@@ -1760,20 +1760,22 @@ export default function ConstructorWorkspacePage() {
                 <div className="p-3 bg-red-950/20 border border-red-800/60 rounded-lg space-y-1.5">
                   <div className="flex items-center gap-1.5 font-bold text-red-200">
                     <X className="w-4 h-4 text-red-400 shrink-0" />
-                    <span>Лекала подкладки (5 деталей)</span>
+                    <span>Недостающие детали ({intakeData?.bom?.missingCount ?? 0} шт.)</span>
                   </div>
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Отсутствуют векторные лекала подкладки переда, подкладки спинки со складкой 20 мм, подкладки рукавов и мешковин карманов.
+                    {intakeData?.bom?.missingPiecesSummary && intakeData.bom.missingPiecesSummary.length > 0
+                      ? `Отсутствуют в САПР: ${intakeData.bom.missingPiecesSummary.join(", ")}.`
+                      : "Все нормативные детали кроя загружены в САПР."}
                   </p>
                 </div>
 
                 <div className="p-3 bg-red-950/20 border border-red-800/60 rounded-lg space-y-1.5">
                   <div className="flex items-center gap-1.5 font-bold text-red-200">
                     <X className="w-4 h-4 text-red-400 shrink-0" />
-                    <span>Мелкие детали кроя (4 детали)</span>
+                    <span>Векторные CAD-исходники</span>
                   </div>
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Отсутствуют подборта, стойка воротника, листочки и подзоры прорезных карманов в формате DXF/SVG.
+                    Зарегистрировано исходников: {intakeData?.rawAssets?.length ?? 0}. Требуются неизменяемые файлы DXF-AAMA / SVG / PDF в масштабе 1:1 с фиксацией SHA-256.
                   </p>
                 </div>
 
@@ -1783,7 +1785,7 @@ export default function ConstructorWorkspacePage() {
                     <span>Таблица приращений ГОСТ</span>
                   </div>
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Отсутствует подписанная конструктором таблица приращений (ΔX, ΔY) для размеров 42, 46, 48 и роста 164–170 см.
+                    Статус: {intakeData?.gradingTableStatus?.status ?? "NOT_APPROVED"} ({intakeData?.gradingTableStatus?.approvedRules ?? 0} из {intakeData?.gradingTableStatus?.totalRules ?? 0} утверждено). Требуется подпись конструктора.
                   </p>
                 </div>
               </div>
@@ -1831,9 +1833,13 @@ export default function ConstructorWorkspacePage() {
                         </td>
                         <td className="px-3 py-2 text-center font-sans">
                           {v.hasSourceGeometry ? (
-                            <span className="text-emerald-400">✓ 13/13</span>
+                            <span className="text-emerald-400">
+                              ✓ {intakeData?.bom?.totalRequired}/{intakeData?.bom?.totalRequired}
+                            </span>
                           ) : (
-                            <span className="text-red-400">✗ Неполная (4/13)</span>
+                            <span className="text-red-400">
+                              ✗ Неполная ({intakeData?.bom?.presentInCad ?? project.pieces.length}/{intakeData?.bom?.totalRequired ?? 13})
+                            </span>
                           )}
                         </td>
                         <td className="px-3 py-2 text-center font-sans">
