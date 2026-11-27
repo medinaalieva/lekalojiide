@@ -38,12 +38,18 @@ export interface Notch2D {
   angleRad?: number;
 }
 
+export interface InternalLine2D {
+  id?: string;
+  name?: string;
+  points: Point2D[];
+}
+
 export interface PatternPieceGeometry {
   points: Point2D[];
   seamAllowanceMm: number;
   grainline?: GrainLine2D;
   notches?: Notch2D[];
-  internalLines?: Array<{ name?: string; points: Point2D[] }>;
+  internalLines?: InternalLine2D[];
   seamPoints?: Point2D[];
 }
 

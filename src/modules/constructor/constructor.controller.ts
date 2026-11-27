@@ -27,6 +27,7 @@ import {
   GenerateGradedRevisionSchema,
   ValidateProjectGradingSchema,
   AddRawAssetSchema,
+  ImportRawAssetSchema,
   RecordPhysicalCalibrationSchema,
   ImportGradingRulesTableSchema,
 } from "./constructor.dto";
@@ -334,6 +335,22 @@ export class ConstructorController {
       throw new BadRequestException("Неверные параметры метаданных исходного CAD-файла");
     }
     const data = await this.constructorService.addRawAsset(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/raw-assets/:assetId/import")
+  async importRawPatternAsset(
+    @Param("id") id: string,
+    @Param("assetId") assetId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = ImportRawAssetSchema.safeParse(body || {});
+    if (!parse.success) {
+      throw new BadRequestException("Неверные параметры импорта CAD-ассета");
+    }
+    const data = await this.constructorService.importRawPatternAsset(id, assetId, parse.data, user.sub);
     return { success: true, data };
   }
 

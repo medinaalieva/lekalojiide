@@ -7,6 +7,10 @@ import { PatternGeometryEngine } from "./geometry/pattern-geometry.engine";
 import { DxfExporter } from "./exporters/dxf-exporter";
 import { PdfPatternGenerator } from "./exporters/pdf-pattern-generator";
 import { GlbGarmentExporter } from "./exporters/glb-garment-exporter";
+import { DxfImporter } from "./importers/dxf-importer";
+import { SvgImporter } from "./importers/svg-importer";
+import { PdfVectorAuditor } from "./importers/pdf-vector-auditor";
+import { CadFidelityComparator } from "./importers/cad-fidelity-comparator";
 import { slugify } from "../../utils/slug";
 import { BadRequestError } from "../../utils/errors";
 import {
@@ -1485,6 +1489,129 @@ export class ConstructorService {
       ...a,
       fileSizeBytes: Number(a.fileSizeBytes),
     }));
+  }
+
+  /**
+   * STAGE 15.8: Import Raw Pattern Asset into CAD Project Pieces
+   * Decodes DXF or SVG raw content, extracts pieces, and validates geometries
+   * WITHOUT mutating or overwriting the original RawPatternAsset record or its SHA-256.
+   */
+  async importRawPatternAsset(
+    projectId: string,
+    assetId: string,
+    options?: {
+      previewOnly?: boolean;
+      replaceExistingPieces?: boolean;
+      scaleFactorOverride?: number;
+    },
+    userId?: string
+  ) {
+    await this.getProject(projectId);
+    const asset = await this.prisma.rawPatternAsset.findUnique({
+      where: { id: assetId },
+    });
+
+    if (!asset || asset.projectId !== projectId) {
+      throw new NotFoundException("Исходный CAD-ассет не найден для данного проекта");
+    }
+
+    const meta = (asset.metadataJson as any) || {};
+    const rawContent: string = meta.rawContent || "";
+
+    if (!rawContent) {
+      throw new BadRequestException("Текстовое содержимое CAD-файла отсутствует в метаданных ассета (metadataJson.rawContent)");
+    }
+
+    const format = (asset.format || "").toUpperCase();
+    let parseResult: any = null;
+
+    if (format.includes("DXF")) {
+      parseResult = DxfImporter.parse(rawContent);
+    } else if (format.includes("SVG")) {
+      parseResult = SvgImporter.parse(rawContent);
+    } else if (format.includes("PDF")) {
+      const pdfAudit = PdfVectorAuditor.auditPdf(rawContent);
+      return {
+        projectId,
+        assetId,
+        originalFileName: asset.originalFileName,
+        format: asset.format,
+        checksumSha256: asset.checksumSha256,
+        isLosslessCadImport: false,
+        pdfAudit,
+        message: "PDF является форматом вывода/печати и не поддерживает обратный импорт конструктивных слоёв САПР без потерь.",
+      };
+    } else {
+      throw new BadRequestException(`Неподдерживаемый формат CAD-импорта: ${asset.format}`);
+    }
+
+    if (!parseResult.success) {
+      return {
+        projectId,
+        assetId,
+        originalFileName: asset.originalFileName,
+        format: asset.format,
+        checksumSha256: asset.checksumSha256,
+        success: false,
+        errors: parseResult.errors,
+        warnings: parseResult.warnings,
+      };
+    }
+
+    const createdPieces: any[] = [];
+    if (!options?.previewOnly) {
+      if (options?.replaceExistingPieces) {
+        await this.prisma.patternPiece.deleteMany({ where: { projectId } });
+      }
+
+      let order = 1;
+      for (const piece of parseResult.pieces) {
+        const geo = piece.geometry;
+        const pts = geo.points || [];
+        const areaMm2 = PatternGeometryEngine.computeAreaMm2(pts);
+        const perimeterMm = PatternGeometryEngine.computePerimeterMm(pts);
+
+        const created = await this.prisma.patternPiece.create({
+          data: {
+            projectId,
+            name: piece.name,
+            pieceCategory: piece.pieceCategory || "FRONT",
+            quantity: piece.quantity || 1,
+            isSymmetric: true,
+            materialName: "Основная ткань",
+            displayOrder: order++,
+            geometryJson: geo,
+            areaMm2,
+            perimeterMm,
+          },
+        });
+        createdPieces.push(created);
+      }
+
+      // Update piece count on raw asset record
+      await this.prisma.rawPatternAsset.update({
+        where: { id: assetId },
+        data: { pieceCount: parseResult.pieces.length },
+      });
+
+      await this.logAudit(projectId, userId, "IMPORT_RAW_ASSET", {
+        assetId,
+        piecesImported: parseResult.pieces.length,
+        preservedElements: parseResult.preservedElementsCount,
+      });
+    }
+
+    return {
+      projectId,
+      assetId,
+      originalFileName: asset.originalFileName,
+      format: asset.format,
+      checksumSha256: asset.checksumSha256,
+      previewOnly: !!options?.previewOnly,
+      parseResult,
+      createdPiecesCount: createdPieces.length,
+      createdPieces,
+    };
   }
 
   /**

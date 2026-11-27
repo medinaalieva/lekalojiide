@@ -166,3 +166,9 @@ export const ImportGradingRulesTableSchema = z.object({
   approvalStatus: z.enum(["DEMO", "APPROVED", "NOT_APPROVED", "BLOCKED_BY_CONSTRUCTOR"]).default("NOT_APPROVED"),
   version: z.number().int().default(1),
 });
+
+export const ImportRawAssetSchema = z.object({
+  previewOnly: z.boolean().default(false),
+  replaceExistingPieces: z.boolean().default(false),
+  scaleFactorOverride: z.number().positive().optional(),
+});
