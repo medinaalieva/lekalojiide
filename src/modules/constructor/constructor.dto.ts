@@ -77,10 +77,33 @@ export const RunSimulationSchema = z.object({
   gravity: z.number().default(9800),
   substeps: z.number().int().min(1).max(20).default(5),
   collisionDamping: z.number().min(0).max(1).default(0.2),
+  enginePreference: z.enum(["DEMO_HEURISTIC", "BLENDER_HEADLESS", "CLO3D_LOCAL_BRIDGE"]).default("DEMO_HEURISTIC"),
 });
 
 export const ExportProjectSchema = z.object({
   format: z.enum(["PDF_A4", "PLOTTER_900", "DXF", "GLB", "TECH_PACK"]),
   sizeCode: z.string().default("44"),
   heightCode: z.string().default("170-176"),
+  allowDemoExport: z.boolean().default(false),
+});
+
+export const GradingRuleItemSchema = z.object({
+  pieceId: z.string().uuid(),
+  pointIndex: z.number().int().min(0),
+  deltaXPerSize: z.number(),
+  deltaYPerSize: z.number(),
+  deltaXPerHeight: z.number().default(0),
+  deltaYPerHeight: z.number().default(0),
+  status: z.enum(["DEMO", "VERIFIED", "BLOCKED_BY_CONSTRUCTOR"]).default("DEMO"),
+  description: z.string().max(255).optional().nullable(),
+});
+
+export const SetGradingRulesSchema = z.object({
+  rules: z.array(GradingRuleItemSchema),
+});
+
+export const GenerateGradedRevisionSchema = z.object({
+  sizeCode: z.string().min(1),
+  heightCode: z.string().min(1),
+  allowDemo: z.boolean().default(false),
 });

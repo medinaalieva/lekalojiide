@@ -647,6 +647,7 @@ model GarmentProject {
   pieces           PatternPiece[]
   seams            SeamConnection[]
   gradingRules     GradingRule[]
+  gradedRevisions  GradedPieceRevision[]
   simulationRuns   SimulationRun[]
   auditLogs        ConstructorAuditLog[]
 
@@ -654,21 +655,23 @@ model GarmentProject {
 }
 
 model PatternPiece {
-  id             String         @id @default(uuid()) @db.Uuid
-  projectId      String         @map("project_id") @db.Uuid
-  project        GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  name           String         @db.VarChar(150)
-  pieceCategory  String         @default("FRONT") @map("piece_category") @db.VarChar(50)
-  quantity       Int            @default(1)
-  isSymmetric    Boolean        @default(false) @map("is_symmetric")
-  materialName   String?        @map("material_name") @db.VarChar(100)
-  colorHex       String?        @map("color_hex") @db.VarChar(30)
-  displayOrder   Int            @default(0) @map("display_order")
-  geometryJson   Json           @map("geometry_json")
-  areaMm2        Float          @default(0) @map("area_mm2")
-  perimeterMm    Float          @default(0) @map("perimeter_mm")
-  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  id              String                @id @default(uuid()) @db.Uuid
+  projectId       String                @map("project_id") @db.Uuid
+  project         GarmentProject        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name            String                @db.VarChar(150)
+  pieceCategory   String                @default("FRONT") @map("piece_category") @db.VarChar(50)
+  quantity        Int                   @default(1)
+  isSymmetric     Boolean               @default(false) @map("is_symmetric")
+  materialName    String?               @map("material_name") @db.VarChar(100)
+  colorHex        String?               @map("color_hex") @db.VarChar(30)
+  displayOrder    Int                   @default(0) @map("display_order")
+  geometryJson    Json                  @map("geometry_json")
+  areaMm2         Float                 @default(0) @map("area_mm2")
+  perimeterMm     Float                 @default(0) @map("perimeter_mm")
+  gradingRules    GradingRule[]
+  gradedRevisions GradedPieceRevision[]
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
   @@map("pattern_pieces")
 }
@@ -717,14 +720,39 @@ model GradingRule {
   projectId        String         @map("project_id") @db.Uuid
   project          GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
   pieceId          String         @map("piece_id") @db.Uuid
+  piece            PatternPiece   @relation(fields: [pieceId], references: [id], onDelete: Cascade)
   pointIndex       Int            @map("point_index")
   deltaXPerSize    Float          @default(0.0) @map("delta_x_per_size")
   deltaYPerSize    Float          @default(0.0) @map("delta_y_per_size")
   deltaXPerHeight  Float          @default(0.0) @map("delta_x_per_height")
   deltaYPerHeight  Float          @default(0.0) @map("delta_y_per_height")
+  status           String         @default("DEMO") @db.VarChar(30) // "DEMO", "VERIFIED", "BLOCKED_BY_CONSTRUCTOR"
+  description      String?        @db.VarChar(255)
   createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
 
   @@map("grading_rules")
+}
+
+model GradedPieceRevision {
+  id                String         @id @default(uuid()) @db.Uuid
+  projectId         String         @map("project_id") @db.Uuid
+  project           GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  pieceId           String         @map("piece_id") @db.Uuid
+  piece             PatternPiece   @relation(fields: [pieceId], references: [id], onDelete: Cascade)
+  sizeCode          String         @map("size_code") @db.VarChar(20) // e.g. "42", "44", "46", "48"
+  heightCode        String         @map("height_code") @db.VarChar(30) // e.g. "164-170", "170-176"
+  geometryJson      Json           @map("geometry_json")
+  areaMm2           Float          @map("area_mm2")
+  perimeterMm       Float          @map("perimeter_mm")
+  isSelfIntersect   Boolean        @default(false) @map("is_self_intersect")
+  status            String         @default("DEMO") @db.VarChar(30) // "DEMO", "VERIFIED", "BLOCKED_BY_CONSTRUCTOR"
+  rulesAppliedCount Int            @default(0) @map("rules_applied_count")
+  checksumSha256    String         @map("checksum_sha256") @db.VarChar(64)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([pieceId, sizeCode, heightCode])
+  @@map("graded_piece_revisions")
 }
 
 model FabricMaterial {
@@ -769,6 +797,9 @@ model SimulationRun {
   project          GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
   status           String         @default("PENDING") @db.VarChar(50)
   progress         Int            @default(0)
+  engineType       String         @default("DEMO_HEURISTIC") @map("engine_type") @db.VarChar(50)
+  isRealPhysics    Boolean        @default(false) @map("is_real_physics")
+  meshSha256       String?        @map("mesh_sha256") @db.VarChar(64)
   settingsJson     Json?          @map("settings_json")
   resultGlbKey     String?        @map("result_glb_key") @db.VarChar(500)
   resultGlbUrl     String?        @map("result_glb_url") @db.VarChar(1000)
@@ -777,6 +808,7 @@ model SimulationRun {
   errorMessage     String?        @map("error_message") @db.Text
   createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
   completedAt      DateTime?      @map("completed_at") @db.Timestamptz
+  cancelledAt      DateTime?      @map("cancelled_at") @db.Timestamptz
 
   @@map("simulation_runs")
 }

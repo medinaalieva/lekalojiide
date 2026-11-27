@@ -220,4 +220,134 @@ describe("UNIVERSAL CONSTRUCTOR CAD ENGINE & EXPORTERS SUITE", () => {
     assert.strictEqual(exportJson.data.format, "DXF");
     assert.ok(exportJson.data.content.includes("AC1009"));
   });
+
+  it("9. Stage 15.2: Size-specific grading revision generation and graded exports", async () => {
+    const loginRes = await fetch("http://127.0.0.1:4000/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "admin@lekalojiide.com", password: "AdminPassword123!" }),
+    });
+    const token = ((await loginRes.json()) as any).data.accessToken;
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    // Create synthetic project
+    const projRes = await fetch("http://127.0.0.1:4000/api/v1/constructor/projects", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Тестовый проект градации v2",
+        category: "WOMENS_DRESS",
+        constructionType: "BASE_CONSTRUCTION",
+        baseSize: "44",
+        baseHeight: "164-170",
+      }),
+    });
+    const proj = ((await projRes.json()) as any).data;
+
+    const pieceRes = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/pieces`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "Полочка градированная тест",
+        pieceCategory: "FRONT",
+        geometryJson: {
+          points: [
+            { x: 0, y: 0 },
+            { x: 200, y: 0 },
+            { x: 250, y: 300 },
+            { x: 120, y: 450 },
+            { x: 0, y: 400 },
+          ],
+          seamAllowanceMm: 15,
+        },
+      }),
+    });
+    const piece = ((await pieceRes.json()) as any).data;
+
+    // Set point rules
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading-rules`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        rules: [
+          { pieceId: piece.id, pointIndex: 2, deltaXPerSize: 10, deltaYPerSize: 5, status: "VERIFIED" },
+        ],
+      }),
+    });
+
+    // Generate revision for size 46 (+1 step)
+    const revRes = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/grading/generate`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ sizeCode: "46", heightCode: "164-170" }),
+    });
+    assert.ok(revRes.status === 200 || revRes.status === 201, `Status was ${revRes.status}`);
+    const revData = ((await revRes.json()) as any).data;
+    assert.strictEqual(revData[0].geometryJson.points[2].x, 260); // 250 + 10 = 260
+    assert.strictEqual(revData[0].geometryJson.points[2].y, 305); // 300 + 5 = 305
+    assert.ok(revData[0].areaMm2 > piece.areaMm2, "Graded size 46 area must exceed base 44");
+
+    // Graded DXF export contains shifted point
+    const dxfRes = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/export`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ format: "DXF", sizeCode: "46", heightCode: "164-170" }),
+    });
+    assert.ok(dxfRes.status === 200 || dxfRes.status === 201, `Status was ${dxfRes.status}`);
+    const dxfData = ((await dxfRes.json()) as any).data;
+    assert.strictEqual(dxfData.isGraded, true);
+    assert.ok(dxfData.content.includes("260.00\n"), "DXF must contain graded x coordinate 260.00");
+  });
+
+  it("10. Stage 15.2: Enforce export blocking (BLOCKED BY CONSTRUCTOR) when grading rules missing", async () => {
+    const loginRes = await fetch("http://127.0.0.1:4000/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "admin@lekalojiide.com", password: "AdminPassword123!" }),
+    });
+    const token = ((await loginRes.json()) as any).data.accessToken;
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    const projRes = await fetch("http://127.0.0.1:4000/api/v1/constructor/projects", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Проект без правил градации",
+        category: "WOMENS_SKIRT",
+        constructionType: "BASE_CONSTRUCTION",
+        baseSize: "44",
+        baseHeight: "164-170",
+      }),
+    });
+    const proj = ((await projRes.json()) as any).data;
+
+    await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/pieces`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "Полотнище юбки",
+        geometryJson: {
+          points: [
+            { x: 0, y: 0 },
+            { x: 150, y: 0 },
+            { x: 180, y: 500 },
+            { x: 0, y: 500 },
+          ],
+        },
+      }),
+    });
+
+    // Requesting size 48 without rules and allowDemoExport must be rejected with 400
+    const exportRes = await fetch(`http://127.0.0.1:4000/api/v1/constructor/projects/${proj.id}/export`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ format: "DXF", sizeCode: "48", heightCode: "164-170" }),
+    });
+    assert.strictEqual(exportRes.status, 400);
+    const errJson = (await exportRes.json()) as any;
+    assert.ok(
+      (errJson.error?.message || errJson.message).includes("BLOCKED BY CONSTRUCTOR"),
+      "Must state BLOCKED BY CONSTRUCTOR"
+    );
+  });
 });

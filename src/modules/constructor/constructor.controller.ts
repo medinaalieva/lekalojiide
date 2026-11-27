@@ -23,6 +23,8 @@ import {
   CreateSeamSchema,
   RunSimulationSchema,
   ExportProjectSchema,
+  SetGradingRulesSchema,
+  GenerateGradedRevisionSchema,
 } from "./constructor.dto";
 
 @Controller("constructor")
@@ -174,6 +176,54 @@ export class ConstructorController {
       throw new BadRequestException("Неверные параметры симуляции");
     }
     const data = await this.constructorService.runSimulation(id, parse.data);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/grading-rules")
+  async getGradingRules(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.getGradingRules(id);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/grading-rules")
+  async setGradingRules(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = SetGradingRulesSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.issues[0]?.message || "Неверные правила градации");
+    }
+    const data = await this.constructorService.setGradingRules(id, parse.data.rules, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/grading/generate")
+  async generateGradedRevision(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = GenerateGradedRevisionSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException("Неверные параметры размерной градации");
+    }
+    const data = await this.constructorService.generateGradedRevision(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/simulation/:runId/cancel")
+  async cancelSimulation(
+    @Param("id") id: string,
+    @Param("runId") runId: string,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const data = await this.constructorService.cancelSimulation(id, runId, user.sub);
     return { success: true, data };
   }
 

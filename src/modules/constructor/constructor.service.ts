@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException, BadRequestException, Optional } from "@nestjs/common";
+import * as crypto from "crypto";
 import { PrismaClient } from "@prisma/client";
 import { PrismaService } from "../../lib/prisma.service";
 import { prisma as defaultPrisma } from "../../lib/prisma";
@@ -306,7 +307,169 @@ export class ConstructorService {
   }
 
   /**
-   * Run 3D Cloth Simulation
+   * Set or Replace Grading Rules for a Project
+   */
+  async setGradingRules(projectId: string, rules: any[], userId?: string) {
+    const project = await this.getProject(projectId);
+
+    // Delete existing rules for this project and insert new ones
+    await this.prisma.gradingRule.deleteMany({ where: { projectId } });
+
+    const createdRules = [];
+    for (const r of rules) {
+      const piece = project.pieces.find((p) => p.id === r.pieceId);
+      if (!piece) {
+        throw new BadRequestException(`Деталь ${r.pieceId} не принадлежит проекту ${projectId}`);
+      }
+
+      const rule = await this.prisma.gradingRule.create({
+        data: {
+          projectId,
+          pieceId: r.pieceId,
+          pointIndex: r.pointIndex,
+          deltaXPerSize: r.deltaXPerSize,
+          deltaYPerSize: r.deltaYPerSize,
+          deltaXPerHeight: r.deltaXPerHeight ?? 0,
+          deltaYPerHeight: r.deltaYPerHeight ?? 0,
+          status: r.status || "DEMO",
+          description: r.description || null,
+        },
+      });
+      createdRules.push(rule);
+    }
+
+    await this.logAudit(projectId, userId, "SET_GRADING_RULES", { rulesCount: createdRules.length });
+    return createdRules;
+  }
+
+  /**
+   * Get Grading Rules for a Project
+   */
+  async getGradingRules(projectId: string) {
+    await this.getProject(projectId);
+    return this.prisma.gradingRule.findMany({
+      where: { projectId },
+      include: { piece: { select: { id: true, name: true, pieceCategory: true } } },
+      orderBy: [{ pieceId: "asc" }, { pointIndex: "asc" }],
+    });
+  }
+
+  /**
+   * Generate and Save Graded Geometry Revision for a specific size and height
+   */
+  async generateGradedRevision(
+    projectId: string,
+    dto: { sizeCode: string; heightCode: string; allowDemo?: boolean },
+    userId?: string
+  ) {
+    const project = await this.getProject(projectId);
+    const { sizeStep, heightStep } = PatternGeometryEngine.calculateGradingSteps(
+      project.baseSize,
+      dto.sizeCode,
+      project.baseHeight,
+      dto.heightCode
+    );
+
+    const isBase = sizeStep === 0 && heightStep === 0;
+    const rules = await this.prisma.gradingRule.findMany({ where: { projectId } });
+
+    if (!isBase && rules.length === 0 && !dto.allowDemo) {
+      throw new BadRequestException(
+        `Для размера ${dto.sizeCode} (${dto.heightCode}) отсутствуют утверждённые правила градации. Производственная генерация заблокирована (BLOCKED BY CONSTRUCTOR).`
+      );
+    }
+
+    const revisions = [];
+
+    for (const piece of project.pieces) {
+      const baseGeo = piece.geometryJson as any;
+      const pts = baseGeo.points || [];
+
+      let gradedPoints = pts;
+      let isSelfIntersect = false;
+      let rulesAppliedCount = 0;
+      let revisionStatus = "VERIFIED";
+
+      if (!isBase) {
+        const pieceRules = rules.filter((r) => r.pieceId === piece.id);
+        if (pieceRules.length === 0) {
+          if (!dto.allowDemo) {
+            throw new BadRequestException(
+              `Для детали «${piece.name}» отсутствуют правила градации для размера ${dto.sizeCode} (BLOCKED BY CONSTRUCTOR).`
+            );
+          }
+          revisionStatus = "DEMO";
+        } else {
+          rulesAppliedCount = pieceRules.length;
+          const hasDemoRule = pieceRules.some((r) => r.status === "DEMO");
+          if (hasDemoRule) revisionStatus = "DEMO";
+
+          gradedPoints = PatternGeometryEngine.applyGrading(pts, pieceRules, sizeStep, heightStep);
+          isSelfIntersect = PatternGeometryEngine.hasSelfIntersections(gradedPoints);
+        }
+      }
+
+      const area = PatternGeometryEngine.computeAreaMm2(gradedPoints);
+      const perim = PatternGeometryEngine.computePerimeterMm(gradedPoints);
+      const seamAllowanceMm = baseGeo.seamAllowanceMm || 10;
+      const seamPoints = PatternGeometryEngine.computeSeamAllowance(gradedPoints, seamAllowanceMm);
+
+      const gradedGeo = {
+        ...baseGeo,
+        points: gradedPoints,
+        seamPoints,
+        seamAllowanceMm,
+      };
+
+      const geoStr = JSON.stringify(gradedGeo);
+      const checksumSha256 = crypto.createHash("sha256").update(geoStr).digest("hex");
+
+      const revision = await this.prisma.gradedPieceRevision.upsert({
+        where: {
+          pieceId_sizeCode_heightCode: {
+            pieceId: piece.id,
+            sizeCode: dto.sizeCode,
+            heightCode: dto.heightCode,
+          },
+        },
+        create: {
+          projectId,
+          pieceId: piece.id,
+          sizeCode: dto.sizeCode,
+          heightCode: dto.heightCode,
+          geometryJson: gradedGeo,
+          areaMm2: area,
+          perimeterMm: perim,
+          isSelfIntersect,
+          status: revisionStatus,
+          rulesAppliedCount,
+          checksumSha256,
+        },
+        update: {
+          geometryJson: gradedGeo,
+          areaMm2: area,
+          perimeterMm: perim,
+          isSelfIntersect,
+          status: revisionStatus,
+          rulesAppliedCount,
+          checksumSha256,
+        },
+      });
+
+      revisions.push(revision);
+    }
+
+    await this.logAudit(projectId, userId, "GENERATE_GRADED_REVISION", {
+      sizeCode: dto.sizeCode,
+      heightCode: dto.heightCode,
+      revisionsCount: revisions.length,
+    });
+
+    return revisions;
+  }
+
+  /**
+   * Run 3D Cloth Simulation (Job Initiation)
    */
   async runSimulation(projectId: string, dto: any) {
     const project = await this.getProject(projectId);
@@ -314,12 +477,19 @@ export class ConstructorService {
       throw new BadRequestException("В проекте нет деталей лекал для симуляции");
     }
 
+    const engineType = dto.enginePreference || "DEMO_HEURISTIC";
+
     const simRun = await this.prisma.simulationRun.create({
       data: {
         projectId,
         status: "RUNNING",
         progress: 10,
-        settingsJson: dto,
+        engineType,
+        isRealPhysics: false, // Explicitly marked as demo heuristic
+        settingsJson: {
+          ...dto,
+          disclaimer: "DEMO: Эвристическое пространственное позиционирование полотен. Численный физический solver ткани не подключён.",
+        },
       },
     });
 
@@ -371,6 +541,7 @@ export class ConstructorService {
       indices,
     });
 
+    const meshSha256 = crypto.createHash("sha256").update(glbBuffer).digest("hex");
     const resultGlbKey = `simulations/${project.slug}/${simRun.id}.glb`;
     const resultGlbUrl = `/models/simulations/${simRun.id}.glb`;
 
@@ -379,28 +550,105 @@ export class ConstructorService {
       data: {
         status: "COMPLETED",
         progress: 100,
+        engineType,
+        isRealPhysics: false,
+        meshSha256,
         resultGlbKey,
         resultGlbUrl,
         strainMaxPercent: 4.8,
-        fitStatus: "OPTIMAL",
+        fitStatus: "DEMO_OPTIMAL",
         completedAt: new Date(),
       },
     });
 
-    return completed;
+    return {
+      ...completed,
+      statusNote: "DEMO: Эвристическое пространственное позиционирование полотен. Численный физический solver ткани не подключён.",
+    };
   }
 
   /**
-   * Export Project (PDF A4, Plotter 900, DXF, GLB)
+   * Cancel Simulation Job
+   */
+  async cancelSimulation(projectId: string, runId: string, userId?: string) {
+    const simRun = await this.prisma.simulationRun.findFirst({
+      where: { id: runId, projectId },
+    });
+    if (!simRun) throw new NotFoundException("Задача симуляции не найдена");
+
+    const updated = await this.prisma.simulationRun.update({
+      where: { id: runId },
+      data: {
+        status: "CANCELLED",
+        cancelledAt: new Date(),
+      },
+    });
+
+    await this.logAudit(projectId, userId, "CANCEL_SIMULATION", { runId });
+    return updated;
+  }
+
+  /**
+   * Export Project (PDF A4, Plotter 900, DXF, GLB) with Size-Specific Graded Geometry
    */
   async exportProject(projectId: string, dto: any) {
     const project = await this.getProject(projectId);
+    const targetSize = dto.sizeCode || project.baseSize;
+    const targetHeight = dto.heightCode || project.baseHeight;
+
+    const isBase = targetSize === project.baseSize && targetHeight === project.baseHeight;
+
+    let targetPiecesGeometry: Map<string, any> = new Map();
+
+    if (isBase) {
+      for (const p of project.pieces) {
+        targetPiecesGeometry.set(p.id, p.geometryJson);
+      }
+    } else {
+      // Find existing graded revisions
+      const revisions = await this.prisma.gradedPieceRevision.findMany({
+        where: {
+          projectId,
+          sizeCode: targetSize,
+          heightCode: targetHeight,
+        },
+      });
+
+      if (revisions.length === project.pieces.length) {
+        for (const rev of revisions) {
+          targetPiecesGeometry.set(rev.pieceId, rev.geometryJson);
+        }
+      } else {
+        // Try to generate on the fly using rules
+        try {
+          const generatedRevs = await this.generateGradedRevision(projectId, {
+            sizeCode: targetSize,
+            heightCode: targetHeight,
+            allowDemo: dto.allowDemoExport || false,
+          });
+          for (const rev of generatedRevs) {
+            targetPiecesGeometry.set(rev.pieceId, rev.geometryJson);
+          }
+        } catch (err: any) {
+          if (!dto.allowDemoExport) {
+            throw new BadRequestException(
+              `Для размера ${targetSize} (${targetHeight}) отсутствуют утверждённые правила градации. Производственный экспорт заблокирован (BLOCKED BY CONSTRUCTOR).`
+            );
+          }
+          // If demo export explicitly permitted, fallback to base
+          for (const p of project.pieces) {
+            targetPiecesGeometry.set(p.id, p.geometryJson);
+          }
+        }
+      }
+    }
+
     const piecesData = project.pieces.map((p: any) => ({
       name: p.name,
       category: p.pieceCategory,
       quantity: p.quantity,
-      size: dto.sizeCode || project.baseSize,
-      geometry: p.geometryJson as any,
+      size: targetSize,
+      geometry: targetPiecesGeometry.get(p.id) || (p.geometryJson as any),
     }));
 
     switch (dto.format) {
@@ -408,59 +656,104 @@ export class ConstructorService {
         const dxfString = DxfExporter.generateAamaDxf(piecesData);
         return {
           format: "DXF",
-          fileName: `${project.slug}_${dto.sizeCode || project.baseSize}_AAMA.dxf`,
+          fileName: `${project.slug}_${targetSize}_AAMA.dxf`,
           contentType: "application/dxf",
           content: dxfString,
+          isGraded: !isBase,
+          sizeCode: targetSize,
+          heightCode: targetHeight,
         };
       }
 
       case "PDF_A4": {
         const pdfBuf = PdfPatternGenerator.generateA4Pdf({
           projectTitle: project.title,
-          sizeCode: dto.sizeCode || project.baseSize,
-          heightCode: dto.heightCode || project.baseHeight,
+          sizeCode: targetSize,
+          heightCode: targetHeight,
           format: "A4",
           pieces: piecesData,
         });
         return {
           format: "PDF_A4",
-          fileName: `${project.slug}_${dto.sizeCode}_${dto.heightCode}_A4.pdf`,
+          fileName: `${project.slug}_${targetSize}_${targetHeight}_A4.pdf`,
           contentType: "application/pdf",
           base64: pdfBuf.toString("base64"),
           sizeBytes: pdfBuf.length,
+          isGraded: !isBase,
+          sizeCode: targetSize,
+          heightCode: targetHeight,
         };
       }
 
       case "PLOTTER_900": {
         const pdfBuf = PdfPatternGenerator.generatePlotter900Pdf({
           projectTitle: project.title,
-          sizeCode: dto.sizeCode || project.baseSize,
-          heightCode: dto.heightCode || project.baseHeight,
+          sizeCode: targetSize,
+          heightCode: targetHeight,
           format: "PLOTTER_900",
           pieces: piecesData,
         });
         return {
           format: "PLOTTER_900",
-          fileName: `${project.slug}_${dto.sizeCode}_${dto.heightCode}_PLOTTER_900.pdf`,
+          fileName: `${project.slug}_${targetSize}_${targetHeight}_PLOTTER_900.pdf`,
           contentType: "application/pdf",
           base64: pdfBuf.toString("base64"),
           sizeBytes: pdfBuf.length,
+          isGraded: !isBase,
+          sizeCode: targetSize,
+          heightCode: targetHeight,
         };
       }
 
       case "GLB": {
+        const vertices: any[] = [];
+        const indices: number[] = [];
+        let vertOffset = 0;
+
+        for (const p of piecesData) {
+          const pts = p.geometry?.points || [];
+          if (pts.length < 3) continue;
+          const isBack = p.category === "BACK";
+          const zOffset = isBack ? -0.15 : 0.15;
+          const normalZ = isBack ? -1.0 : 1.0;
+
+          for (let i = 0; i < pts.length; i++) {
+            vertices.push({
+              x: (pts[i].x - 150) / 1000.0,
+              y: pts[i].y / 1000.0,
+              z: zOffset,
+              nx: 0,
+              ny: 0,
+              nz: normalZ,
+              u: pts[i].x / 500.0,
+              v: pts[i].y / 1000.0,
+            });
+          }
+          for (let i = 1; i < pts.length - 1; i++) {
+            if (isBack) {
+              indices.push(vertOffset, vertOffset + i + 1, vertOffset + i);
+            } else {
+              indices.push(vertOffset, vertOffset + i, vertOffset + i + 1);
+            }
+          }
+          vertOffset += pts.length;
+        }
+
         const glbBuf = GlbGarmentExporter.generateGlb({
-          title: project.title,
+          title: `${project.title} (${targetSize})`,
           category: project.category,
-          vertices: [],
-          indices: [],
+          vertices,
+          indices,
         });
+
         return {
           format: "GLB",
-          fileName: `${project.slug}_3D_v${project.version}.glb`,
+          fileName: `${project.slug}_${targetSize}_3D.glb`,
           contentType: "model/gltf-binary",
           base64: glbBuf.toString("base64"),
           sizeBytes: glbBuf.length,
+          isGraded: !isBase,
+          sizeCode: targetSize,
         };
       }
 

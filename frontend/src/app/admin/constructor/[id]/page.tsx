@@ -212,10 +212,10 @@ export default function ConstructorWorkspacePage() {
 
       const json = await res.json();
       if (res.ok && json.success) {
-        setSimStatusMessage("Симуляция завершена! Напряжение ткани: 4.8% (Оптимальная посадка)");
+        setSimStatusMessage("3D-сетка построена (DEMO): Численный физический solver ткани не подключён.");
         loadProject();
       } else {
-        setSimStatusMessage("Ошибка симуляции: " + (json.error?.message || "Сбой"));
+        setSimStatusMessage("Ошибка: " + (json.error?.message || "Сбой"));
       }
     } catch (err: any) {
       setSimStatusMessage("Ошибка сети: " + err.message);
@@ -496,7 +496,7 @@ export default function ConstructorWorkspacePage() {
             className="text-xs bg-[#B77D78] hover:bg-[#a36d68] text-white flex items-center gap-1.5"
           >
             <Play className="w-3.5 h-3.5" />
-            <span>Симуляция</span>
+            <span>3D-Сетка (DEMO)</span>
           </Button>
 
           {project.status !== "APPROVED" && (
@@ -916,8 +916,15 @@ export default function ConstructorWorkspacePage() {
                 className="text-xs bg-[#B77D78] hover:bg-[#a36d68] text-white"
               >
                 <Play className="w-3.5 h-3.5 mr-1" />
-                <span>Запустить расчет физики</span>
+                <span>Построить 3D-сетку (DEMO)</span>
               </Button>
+            </div>
+
+            {/* Disclaimer Banner for 3D Engine */}
+            <div className="bg-amber-950/40 border-b border-amber-900/60 px-6 py-2 text-xs text-amber-300 flex items-center justify-between">
+              <span>
+                <strong>СТАТУС 3D: ДЕМОНСТРАЦИОННЫЙ РЕЖИМ (PHYSICAL SIMULATION NOT IMPLEMENTED)</strong>. Выполняется пространственное разнесение деталей (Front/Back) и экспорт GLB. Численный физический solver ткани не подключён.
+              </span>
             </div>
 
             {/* 3D Canvas / Viewport Simulation Area */}
@@ -981,18 +988,19 @@ export default function ConstructorWorkspacePage() {
                 {/* Strain Heatmap Legend */}
                 {shadingMode === "strain" && (
                   <div className="absolute bottom-4 right-4 bg-neutral-900/90 border border-neutral-700 p-3 rounded-lg text-[10px] font-mono space-y-1">
-                    <span className="font-semibold text-neutral-300">Анализ посадки (Strain):</span>
+                    <span className="font-semibold text-neutral-300">Анализ посадки (DEMO Эвристика):</span>
+                    <p className="text-[9px] text-amber-400">Численный расчет физики ткани (PBD/FEM) не подключен</p>
                     <div className="flex items-center gap-2">
                       <span className="w-3 h-3 rounded bg-emerald-600" />
-                      <span>0.98 – 1.05: Комфорт (PASS)</span>
+                      <span>0.98 – 1.05: Зона комфорта (Demo)</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="w-3 h-3 rounded bg-amber-500" />
-                      <span>1.05 – 1.15: Плотное облегание</span>
+                      <span>1.05 – 1.15: Плотное облегание (Demo)</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="w-3 h-3 rounded bg-red-600" />
-                      <span>&gt; 1.15: Перетяжка шва</span>
+                      <span>&gt; 1.15: Перетяжка шва (Demo)</span>
                     </div>
                   </div>
                 )}

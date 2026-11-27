@@ -274,4 +274,25 @@ export class PatternGeometryEngine {
       };
     });
   }
+
+  /**
+   * Calculate size and height steps relative to base size and height group
+   */
+  public static calculateGradingSteps(
+    baseSize: string,
+    targetSize: string,
+    baseHeight: string,
+    targetHeight: string
+  ): { sizeStep: number; heightStep: number } {
+    const baseS = parseInt(baseSize, 10) || 44;
+    const targetS = parseInt(targetSize, 10) || 44;
+    const sizeStep = (targetS - baseS) / 2.0;
+
+    const heightOrder = ["158-164", "164-170", "170-176", "176-182"];
+    const baseHIdx = heightOrder.indexOf(baseHeight) !== -1 ? heightOrder.indexOf(baseHeight) : 1;
+    const targetHIdx = heightOrder.indexOf(targetHeight) !== -1 ? heightOrder.indexOf(targetHeight) : 1;
+    const heightStep = targetHIdx - baseHIdx;
+
+    return { sizeStep, heightStep };
+  }
 }
