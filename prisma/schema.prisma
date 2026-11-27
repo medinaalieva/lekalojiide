@@ -650,6 +650,8 @@ model GarmentProject {
   gradedRevisions  GradedPieceRevision[]
   simulationRuns   SimulationRun[]
   auditLogs        ConstructorAuditLog[]
+  rawAssets        RawPatternAsset[]
+  calibrationRecords PhysicalCalibrationRecord[]
 
   @@map("garment_projects")
 }
@@ -723,10 +725,17 @@ model GradingRule {
   piece            PatternPiece   @relation(fields: [pieceId], references: [id], onDelete: Cascade)
   pointIndex       Int            @default(0) @map("point_index")
   pointId          String?        @map("point_id") @db.VarChar(100)
+  baseSize         String?        @default("44") @map("base_size") @db.VarChar(50)
+  targetSize       String?        @map("target_size") @db.VarChar(50)
+  heightGroup      String?        @map("height_group") @db.VarChar(50)
+  units            String         @default("mm") @db.VarChar(20)
   deltaXPerSize    Float          @default(0.0) @map("delta_x_per_size")
   deltaYPerSize    Float          @default(0.0) @map("delta_y_per_size")
   deltaXPerHeight  Float          @default(0.0) @map("delta_x_per_height")
   deltaYPerHeight  Float          @default(0.0) @map("delta_y_per_height")
+  ruleSource       String?        @map("rule_source") @db.VarChar(255)
+  author           String?        @db.VarChar(150)
+  version          Int            @default(1)
   status           String         @default("DEMO") @db.VarChar(30) // "DEMO", "APPROVED", "NOT_APPROVED", "BLOCKED_BY_CONSTRUCTOR"
   description      String?        @db.VarChar(255)
   createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
@@ -757,6 +766,51 @@ model GradedPieceRevision {
 
   @@unique([pieceId, sizeCode, heightCode])
   @@map("graded_piece_revisions")
+}
+
+model RawPatternAsset {
+  id                 String         @id @default(uuid()) @db.Uuid
+  projectId          String         @map("project_id") @db.Uuid
+  project            GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  originalFileName   String         @map("original_file_name") @db.VarChar(255)
+  format             String         @db.VarChar(50) // DXF_AAMA, SVG, PDF_VECTOR, CLO3D, JSON_CAD
+  fileSizeBytes      BigInt         @map("file_size_bytes")
+  checksumSha256     String         @map("checksum_sha256") @db.VarChar(64)
+  units              String         @default("mm") @db.VarChar(20)
+  scale              String         @default("1:1") @db.VarChar(20)
+  pieceCount         Int            @default(0) @map("piece_count")
+  version            Int            @default(1)
+  s3Bucket           String?        @map("s3_bucket") @db.VarChar(100)
+  s3Key              String?        @map("s3_key") @db.VarChar(500)
+  storageUrl         String?        @map("storage_url") @db.VarChar(1000)
+  verificationStatus String         @default("UNVERIFIED") @map("verification_status") @db.VarChar(50) // UNVERIFIED, PENDING_REVIEW, VERIFIED, REJECTED
+  metadataJson       Json?          @map("metadata_json")
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("raw_pattern_assets")
+}
+
+model PhysicalCalibrationRecord {
+  id                String         @id @default(uuid()) @db.Uuid
+  projectId         String         @map("project_id") @db.Uuid
+  project           GarmentProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  variantId         String?        @map("variant_id") @db.Uuid
+  sizeCode          String         @map("size_code") @db.VarChar(20)
+  heightCode        String         @map("height_code") @db.VarChar(30)
+  formatCode        String         @map("format_code") @db.VarChar(30) // A4, PLOTTER_900
+  squareWidthMm     Float          @default(100.0) @map("square_width_mm")
+  squareHeightMm    Float          @default(100.0) @map("square_height_mm")
+  measuredWidthMm   Float          @map("measured_width_mm")
+  measuredHeightMm  Float          @map("measured_height_mm")
+  maxDeviationMm    Float          @map("max_deviation_mm")
+  status            String         @default("PENDING") @db.VarChar(30) // PENDING, CONFIRMED, FAILED
+  verifiedBy        String         @map("verified_by") @db.VarChar(150)
+  verifiedAt        DateTime?      @map("verified_at") @db.Timestamptz
+  notes             String?        @db.Text
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("physical_calibration_records")
 }
 
 model FabricMaterial {

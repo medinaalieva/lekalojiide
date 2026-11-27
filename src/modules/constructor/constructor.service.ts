@@ -53,6 +53,8 @@ export class ConstructorService {
         gradingRules: true,
         simulationRuns: { orderBy: { createdAt: "desc" }, take: 5 },
         auditLogs: { orderBy: { createdAt: "desc" }, take: 10 },
+        rawAssets: { orderBy: { createdAt: "desc" } },
+        calibrationRecords: { orderBy: { createdAt: "desc" } },
         product: { select: { id: true, title: true, slug: true, readinessStatus: true } },
       },
     });
@@ -1052,6 +1054,704 @@ export class ConstructorService {
 
     await this.logAudit(projectId, userId, "APPROVE_PROJECT", { version: updated.version });
     return updated;
+  }
+
+  /**
+   * STAGE 15.5: Full Pattern Piece Bill of Materials (BOM) Specification
+   * Verifies all 13 industrial pieces required for production vs present CAD templates.
+   */
+  async getPatternPieceBOM(projectId: string) {
+    const project = await this.getProject(projectId);
+    const existingPieces = project.pieces || [];
+
+    // Master industrial piece list for Coat «Чолпон» (WOMENS_COAT)
+    const requiredSpecs = [
+      // 1. Детали верха (Shell Fabric)
+      {
+        name: "Полочка (Передняя деталь)",
+        pieceCategory: "FRONT",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "SHELL",
+        materialName: "Шерстяное сукно (Пальто)",
+        expectedSeamAllowanceMm: 15,
+        expectedNotchesCount: 4,
+        description: "Основная деталь переда. Содержит лацкан, срез борта и разметку прорезного кармана.",
+      },
+      {
+        name: "Спинка со средним швом",
+        pieceCategory: "BACK",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "SHELL",
+        materialName: "Шерстяное сукно (Пальто)",
+        expectedSeamAllowanceMm: 15,
+        expectedNotchesCount: 3,
+        description: "Основная деталь спинки со средним швом и шлицей внизу (припуск шлицы 40 мм).",
+      },
+      {
+        name: "Рукав рубашечного кроя",
+        pieceCategory: "SLEEVE",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "SHELL",
+        materialName: "Шерстяное сукно (Пальто)",
+        expectedSeamAllowanceMm: 15,
+        expectedNotchesCount: 3,
+        description: "Рукав со спущенной проймой. Подгибка низа 40 мм, посадка по переднему и заднему перекату.",
+      },
+      {
+        name: "Воротник отложной со стойкой",
+        pieceCategory: "COLLAR",
+        quantity: 2,
+        isSymmetric: false,
+        materialType: "SHELL",
+        materialName: "Шерстяное сукно (Пальто)",
+        expectedSeamAllowanceMm: 10,
+        expectedNotchesCount: 2,
+        description: "Отложной воротник с цельнокроеной стойкой (верхний и нижний воротники).",
+      },
+      {
+        name: "Стойка воротника отрезная",
+        pieceCategory: "COLLAR",
+        quantity: 2,
+        isSymmetric: false,
+        materialType: "SHELL",
+        materialName: "Шерстяное сукно (Пальто)",
+        expectedSeamAllowanceMm: 10,
+        expectedNotchesCount: 2,
+        description: "Отрезная стойка воротника для фиксации анатомического прилегания к шее.",
+      },
+      {
+        name: "Подборт цельнокроеный / притачной",
+        pieceCategory: "FACING",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "SHELL",
+        materialName: "Шерстяное сукно (Пальто)",
+        expectedSeamAllowanceMm: 10,
+        expectedNotchesCount: 3,
+        description: "Внутренняя деталь обработки борта с разметкой пуговиц и петель.",
+      },
+      {
+        name: "Листочка прорезного кармана",
+        pieceCategory: "POCKET",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "SHELL",
+        materialName: "Шерстяное сукно (Пальто)",
+        expectedSeamAllowanceMm: 10,
+        expectedNotchesCount: 2,
+        description: "Видимая планка кармана размером 160 × 30 мм в готовом виде.",
+      },
+      {
+        name: "Подзор прорезного кармана",
+        pieceCategory: "POCKET",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "SHELL",
+        materialName: "Шерстяное сукно (Пальто)",
+        expectedSeamAllowanceMm: 10,
+        expectedNotchesCount: 0,
+        description: "Внутренняя планка кармана из основной ткани для скрытия подкладки при раскрытии.",
+      },
+
+      // 2. Детали подкладки (Lining Fabric)
+      {
+        name: "Подкладка полочки",
+        pieceCategory: "FACING",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "LINING",
+        materialName: "Вискозный шёлк (Подкладка)",
+        expectedSeamAllowanceMm: 15,
+        expectedNotchesCount: 2,
+        description: "Подкладка переда с вычетом ширины подборта и припуском на притачивание 15 мм.",
+      },
+      {
+        name: "Подкладка спинки со складкой",
+        pieceCategory: "BACK",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "LINING",
+        materialName: "Вискозный шёлк (Подкладка)",
+        expectedSeamAllowanceMm: 15,
+        expectedNotchesCount: 2,
+        description: "Подкладка спинки со складкой 20 мм по среднему шву на свободу движения.",
+      },
+      {
+        name: "Подкладка рукава",
+        pieceCategory: "SLEEVE",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "LINING",
+        materialName: "Вискозный шёлк (Подкладка)",
+        expectedSeamAllowanceMm: 15,
+        expectedNotchesCount: 2,
+        description: "Подкладка рукава, укороченная на 40 мм по отношению к верху для образования напуска.",
+      },
+      {
+        name: "Мешковина кармана верхняя",
+        pieceCategory: "POCKET",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "LINING",
+        materialName: "Карманное полотно / Вискоза",
+        expectedSeamAllowanceMm: 15,
+        expectedNotchesCount: 1,
+        description: "Верхняя деталь мешковины прорезного кармана.",
+      },
+      {
+        name: "Мешковина кармана нижняя",
+        pieceCategory: "POCKET",
+        quantity: 2,
+        isSymmetric: true,
+        materialType: "LINING",
+        materialName: "Карманное полотно / Вискоза",
+        expectedSeamAllowanceMm: 15,
+        expectedNotchesCount: 1,
+        description: "Нижняя деталь мешковины кармана, притачиваемая к листочке.",
+      },
+    ];
+
+    let presentCount = 0;
+    const items = requiredSpecs.map((spec, index) => {
+      // Look for a matching piece in CAD project by category or name
+      const matchedPiece = existingPieces.find((p) => {
+        const pName = p.name.toLowerCase();
+        const specName = spec.name.toLowerCase();
+        if (spec.pieceCategory === "FRONT" && spec.materialType === "SHELL") {
+          return pName.includes("полочк") || pName.includes("перед");
+        }
+        if (spec.pieceCategory === "BACK" && spec.materialType === "SHELL") {
+          return pName.includes("спинк") && !pName.includes("подкладк");
+        }
+        if (spec.pieceCategory === "SLEEVE" && spec.materialType === "SHELL") {
+          return pName.includes("рукав") && !pName.includes("подкладк");
+        }
+        if (spec.pieceCategory === "COLLAR" && spec.name.includes("отложной")) {
+          return pName.includes("воротник");
+        }
+        return pName === specName;
+      });
+
+      if (matchedPiece) {
+        presentCount++;
+        const geo = matchedPiece.geometryJson as any;
+        const hasSeamAllowance = (geo?.seamAllowanceMm ?? 0) > 0;
+        const notchesCount = (geo?.notches || []).length;
+        const hasNotches = notchesCount > 0;
+        const hasGrainline = !!geo?.grainline;
+
+        return {
+          index: index + 1,
+          name: spec.name,
+          pieceCategory: spec.pieceCategory,
+          quantity: matchedPiece.quantity || spec.quantity,
+          isSymmetric: matchedPiece.isSymmetric ?? spec.isSymmetric,
+          materialType: spec.materialType,
+          materialName: matchedPiece.materialName || spec.materialName,
+          hasCadSource: true,
+          hasBaseGeometry: true,
+          cadPieceId: matchedPiece.id,
+          hasSeamAllowance,
+          seamAllowanceMm: geo?.seamAllowanceMm ?? 0,
+          hasNotches,
+          notchesCount,
+          hasGrainline,
+          areaMm2: matchedPiece.areaMm2,
+          perimeterMm: matchedPiece.perimeterMm,
+          checkStatus: "IN_PROGRESS_TEMPLATE" as const,
+          description: spec.description,
+          notes: "Базовый шаблон загружен в САПР. Требуется финальная проверка конструктором.",
+        };
+      }
+
+      return {
+        index: index + 1,
+        name: spec.name,
+        pieceCategory: spec.pieceCategory,
+        quantity: spec.quantity,
+        isSymmetric: spec.isSymmetric,
+        materialType: spec.materialType,
+        materialName: spec.materialName,
+        hasCadSource: false,
+        hasBaseGeometry: false,
+        cadPieceId: null,
+        hasSeamAllowance: false,
+        seamAllowanceMm: 0,
+        hasNotches: false,
+        notchesCount: 0,
+        hasGrainline: false,
+        areaMm2: 0,
+        perimeterMm: 0,
+        checkStatus: "MISSING_SOURCE" as const,
+        description: spec.description,
+        notes: "ОТСУТСТВУЕТ В ИСХОДНИКАХ. Требуется предоставление векторного лекала от конструктора.",
+      };
+    });
+
+    const totalRequired = requiredSpecs.length;
+    const missingCount = totalRequired - presentCount;
+    const completenessPercentage = Math.round((presentCount / totalRequired) * 100);
+
+    return {
+      projectId,
+      projectTitle: project.title,
+      totalRequired,
+      presentInCad: presentCount,
+      missingCount,
+      completenessPercentage,
+      status: presentCount === totalRequired ? "COMPLETE" : "INCOMPLETE_MISSING_PARTS",
+      items,
+      missingPiecesSummary: items
+        .filter((it) => it.checkStatus === "MISSING_SOURCE")
+        .map((it) => it.name),
+    };
+  }
+
+  /**
+   * STAGE 15.5: Base Construction Geometric Verification
+   * Runs comprehensive checks on all pieces currently loaded in the CAD project.
+   */
+  async getBaseConstructionVerification(projectId: string) {
+    const project = await this.getProject(projectId);
+    const pieces = project.pieces || [];
+
+    const pieceResults = pieces.map((piece) => {
+      return PatternGeometryEngine.verifyBasePieceConstruction({
+        id: piece.id,
+        name: piece.name,
+        pieceCategory: piece.pieceCategory,
+        geometryJson: piece.geometryJson as any,
+      });
+    });
+
+    const totalPieces = pieceResults.length;
+    const validCount = pieceResults.filter((p) => p.status === "VALID").length;
+    const warningCount = pieceResults.filter((p) => p.status === "WARNING").length;
+    const invalidCount = pieceResults.filter((p) => p.status === "INVALID").length;
+
+    return {
+      projectId,
+      totalPieces,
+      validCount,
+      warningCount,
+      invalidCount,
+      overallStatus: invalidCount > 0 ? "INVALID" : warningCount > 0 ? "WARNING" : "VALID",
+      pieces: pieceResults,
+    };
+  }
+
+  /**
+   * STAGE 15.5: Production Variant Matrix (16 Variants Verification)
+   * 4 Sizes (42, 44, 46, 48) × 2 Heights (164-170, 170-176) × 2 Formats (A4, PLOTTER_900)
+   */
+  async getProductionVariantMatrix(projectId: string) {
+    const project = await this.getProject(projectId);
+    const rules = await this.prisma.gradingRule.findMany({ where: { projectId } });
+    const revisions = await this.prisma.gradedPieceRevision.findMany({ where: { projectId } });
+    const calibrations = await this.prisma.physicalCalibrationRecord.findMany({ where: { projectId } });
+
+    const sizes = ["42", "44", "46", "48"];
+    const heights = ["164-170", "170-176"];
+    const formats = ["A4", "PLOTTER_900"];
+
+    const approvedRulesCount = rules.filter((r) => r.status === "APPROVED" || r.status === "VERIFIED").length;
+    const bom = await this.getPatternPieceBOM(projectId);
+    const isBomComplete = bom.status === "COMPLETE";
+
+    const variants = [];
+    for (const size of sizes) {
+      for (const height of heights) {
+        for (const format of formats) {
+          const sku = `CHOLPON-${size}-${height}-${format}`;
+
+          // Check revisions for this size/height
+          const matchingRevs = revisions.filter(
+            (rev) => rev.sizeCode === size && rev.heightCode === height
+          );
+          const hasCalculatedRevision =
+            matchingRevs.length > 0 && matchingRevs.length === project.pieces.length;
+
+          // Check physical calibration
+          const matchingCalib = calibrations.find(
+            (c) => c.sizeCode === size && c.heightCode === height && c.formatCode === format
+          );
+          const isPhysicalCalibrationConfirmed = matchingCalib?.status === "CONFIRMED";
+
+          // Evaluate block reasons
+          const blockReasons: string[] = [];
+          if (!isBomComplete) {
+            blockReasons.push(
+              `Комплект лекал неполон: загружено ${bom.presentInCad} из ${bom.totalRequired} деталей (отсутствуют подкладка и карманы)`
+            );
+          }
+          if (rules.length === 0) {
+            blockReasons.push("Правила градации для проекта не сформированы");
+          } else if (approvedRulesCount < rules.length) {
+            blockReasons.push(
+              `Присутствуют неутверждённые правила градации (${rules.length - approvedRulesCount} демо-правил)`
+            );
+          }
+          if (!hasCalculatedRevision && size !== project.baseSize) {
+            blockReasons.push(`Ревизия геометрических лекал для размера ${size} (${height}) не рассчитана`);
+          }
+          if (!isPhysicalCalibrationConfirmed) {
+            blockReasons.push("Не подтверждена физическая калибровка контрольного квадрата 100 × 100 мм линейкой");
+          }
+
+          const exportPermission = blockReasons.length === 0 ? ("READY_FOR_PRODUCTION" as const) : ("BLOCKED_BY_CONSTRUCTOR" as const);
+
+          variants.push({
+            sku,
+            sizeCode: size,
+            heightCode: height,
+            formatCode: format,
+            hasSourceGeometry: isBomComplete,
+            hasGradingRules: rules.length > 0 && approvedRulesCount === rules.length,
+            hasCalculatedRevision,
+            isPhysicalCalibrationConfirmed,
+            calibrationDetails: matchingCalib
+              ? {
+                  status: matchingCalib.status,
+                  measuredWidthMm: matchingCalib.measuredWidthMm,
+                  measuredHeightMm: matchingCalib.measuredHeightMm,
+                  maxDeviationMm: matchingCalib.maxDeviationMm,
+                  verifiedBy: matchingCalib.verifiedBy,
+                  verifiedAt: matchingCalib.verifiedAt,
+                }
+              : null,
+            verificationResult:
+              blockReasons.length === 0
+                ? "VALID"
+                : !isBomComplete
+                ? "MISSING_SOURCE_GEOMETRY"
+                : rules.length === 0
+                ? "MISSING_GRADING_RULES"
+                : "NOT_APPROVED",
+            exportPermission,
+            blockReasons,
+          });
+        }
+      }
+    }
+
+    const readyCount = variants.filter((v) => v.exportPermission === "READY_FOR_PRODUCTION").length;
+    const blockedCount = variants.filter((v) => v.exportPermission === "BLOCKED_BY_CONSTRUCTOR").length;
+
+    return {
+      projectId,
+      totalVariants: variants.length,
+      readyCount,
+      blockedCount,
+      overallStatus: readyCount === variants.length ? "READY" : "BLOCKED_BY_CONSTRUCTOR",
+      variants,
+    };
+  }
+
+  /**
+   * STAGE 15.5: Track and Record Raw Pattern Vector Asset
+   */
+  async addRawAsset(
+    projectId: string,
+    dto: {
+      originalFileName: string;
+      format: string;
+      fileSizeBytes: number;
+      checksumSha256: string;
+      units?: string;
+      scale?: string;
+      pieceCount?: number;
+      version?: number;
+      s3Bucket?: string | null;
+      s3Key?: string | null;
+      storageUrl?: string | null;
+      verificationStatus?: string;
+      metadataJson?: any;
+    },
+    userId?: string
+  ) {
+    await this.getProject(projectId);
+
+    const asset = await this.prisma.rawPatternAsset.create({
+      data: {
+        projectId,
+        originalFileName: dto.originalFileName,
+        format: dto.format || "DXF_AAMA",
+        fileSizeBytes: BigInt(dto.fileSizeBytes || 0),
+        checksumSha256: dto.checksumSha256,
+        units: dto.units || "mm",
+        scale: dto.scale || "1:1",
+        pieceCount: dto.pieceCount || 0,
+        version: dto.version || 1,
+        s3Bucket: dto.s3Bucket || null,
+        s3Key: dto.s3Key || null,
+        storageUrl: dto.storageUrl || null,
+        verificationStatus: dto.verificationStatus || "UNVERIFIED",
+        metadataJson: dto.metadataJson || {},
+      },
+    });
+
+    await this.logAudit(projectId, userId, "ADD_RAW_ASSET", {
+      assetId: asset.id,
+      fileName: asset.originalFileName,
+      format: asset.format,
+      checksumSha256: asset.checksumSha256,
+    });
+
+    return {
+      ...asset,
+      fileSizeBytes: Number(asset.fileSizeBytes),
+    };
+  }
+
+  /**
+   * STAGE 15.5: List Raw Pattern Assets for Project
+   */
+  async listRawAssets(projectId: string) {
+    await this.getProject(projectId);
+    const assets = await this.prisma.rawPatternAsset.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "desc" },
+    });
+
+    return assets.map((a) => ({
+      ...a,
+      fileSizeBytes: Number(a.fileSizeBytes),
+    }));
+  }
+
+  /**
+   * STAGE 15.5: Record Physical PDF Ruler Calibration Result
+   */
+  async recordPhysicalCalibration(
+    projectId: string,
+    dto: {
+      variantId?: string | null;
+      sizeCode: string;
+      heightCode: string;
+      formatCode: string;
+      measuredWidthMm: number;
+      measuredHeightMm: number;
+      verifiedBy: string;
+      notes?: string | null;
+    },
+    userId?: string
+  ) {
+    await this.getProject(projectId);
+
+    if (!dto.sizeCode || !dto.heightCode || !dto.formatCode) {
+      throw new BadRequestException("sizeCode, heightCode и formatCode обязательны");
+    }
+    if (typeof dto.measuredWidthMm !== "number" || typeof dto.measuredHeightMm !== "number") {
+      throw new BadRequestException("measuredWidthMm и measuredHeightMm должны быть числами");
+    }
+    if (!dto.verifiedBy || dto.verifiedBy.trim().length === 0) {
+      throw new BadRequestException("Поле verifiedBy (ФИО проверяющего) обязательно");
+    }
+
+    const devW = Math.abs(dto.measuredWidthMm - 100.0);
+    const devH = Math.abs(dto.measuredHeightMm - 100.0);
+    const maxDeviationMm = parseFloat(Math.max(devW, devH).toFixed(2));
+    const status = maxDeviationMm <= 0.5 ? "CONFIRMED" : "FAILED";
+
+    const record = await this.prisma.physicalCalibrationRecord.create({
+      data: {
+        projectId,
+        variantId: dto.variantId || null,
+        sizeCode: dto.sizeCode,
+        heightCode: dto.heightCode,
+        formatCode: dto.formatCode,
+        squareWidthMm: 100.0,
+        squareHeightMm: 100.0,
+        measuredWidthMm: dto.measuredWidthMm,
+        measuredHeightMm: dto.measuredHeightMm,
+        maxDeviationMm,
+        status,
+        verifiedBy: dto.verifiedBy.trim(),
+        verifiedAt: new Date(),
+        notes: dto.notes || null,
+      },
+    });
+
+    await this.logAudit(projectId, userId, "RECORD_PHYSICAL_CALIBRATION", {
+      recordId: record.id,
+      sizeCode: dto.sizeCode,
+      formatCode: dto.formatCode,
+      maxDeviationMm,
+      status,
+      verifiedBy: dto.verifiedBy,
+    });
+
+    return record;
+  }
+
+  /**
+   * STAGE 15.5: List Calibration Records
+   */
+  async listCalibrationRecords(projectId: string) {
+    await this.getProject(projectId);
+    return this.prisma.physicalCalibrationRecord.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  /**
+   * STAGE 15.5: Import Approved Grading Rules Table
+   */
+  async importGradingRulesTable(
+    projectId: string,
+    dto: {
+      baseSize?: string;
+      rules: Array<{
+        pieceId: string;
+        pointIndex?: number;
+        pointId?: string | null;
+        targetSize?: string | null;
+        heightGroup?: string | null;
+        deltaX: number;
+        deltaY: number;
+        units?: string;
+        ruleSource?: string | null;
+        author?: string | null;
+        approvalStatus?: string;
+        description?: string | null;
+      }>;
+      ruleSource?: string | null;
+      author?: string | null;
+      approvalStatus?: string;
+      version?: number;
+    },
+    userId?: string
+  ) {
+    const project = await this.getProject(projectId);
+
+    if (!dto.rules || !Array.isArray(dto.rules) || dto.rules.length === 0) {
+      throw new BadRequestException("Таблица правил градации не может быть пустой");
+    }
+
+    // Default status is NOT_APPROVED unless explicitly certified
+    const defaultApprovalStatus = dto.approvalStatus || "NOT_APPROVED";
+
+    await this.prisma.gradingRule.deleteMany({ where: { projectId } });
+
+    const createdRules = [];
+    for (const r of dto.rules) {
+      const piece = project.pieces.find((p) => p.id === r.pieceId);
+      if (!piece) {
+        throw new BadRequestException(`Деталь ${r.pieceId} не найдена в проекте ${projectId}`);
+      }
+
+      const pts = (piece.geometryJson as any)?.points || [];
+      let pointIndex = r.pointIndex ?? 0;
+      if (r.pointId) {
+        const idx = pts.findIndex((p: any) => p.id === r.pointId);
+        if (idx !== -1) pointIndex = idx;
+      }
+
+      const rule = await this.prisma.gradingRule.create({
+        data: {
+          projectId,
+          pieceId: r.pieceId,
+          pointIndex,
+          pointId: r.pointId || null,
+          baseSize: dto.baseSize || project.baseSize || "44",
+          targetSize: r.targetSize || null,
+          heightGroup: r.heightGroup || project.baseHeight || "170-176",
+          units: r.units || "mm",
+          deltaXPerSize: r.deltaX,
+          deltaYPerSize: r.deltaY,
+          deltaXPerHeight: 0,
+          deltaYPerHeight: 0,
+          ruleSource: r.ruleSource || dto.ruleSource || null,
+          author: r.author || dto.author || null,
+          version: dto.version || 1,
+          status: r.approvalStatus || defaultApprovalStatus,
+          description: r.description || null,
+        },
+      });
+      createdRules.push(rule);
+    }
+
+    await this.logAudit(projectId, userId, "IMPORT_GRADING_RULES_TABLE", {
+      rulesCount: createdRules.length,
+      ruleSource: dto.ruleSource,
+      author: dto.author,
+      approvalStatus: defaultApprovalStatus,
+    });
+
+    return {
+      projectId,
+      rulesCount: createdRules.length,
+      approvalStatus: defaultApprovalStatus,
+      rules: createdRules,
+    };
+  }
+
+  /**
+   * STAGE 15.5: Unified Project Intake & Production Readiness Status
+   */
+  async getProjectIntakeStatus(projectId: string) {
+    const project = await this.getProject(projectId);
+    const bom = await this.getPatternPieceBOM(projectId);
+    const construction = await this.getBaseConstructionVerification(projectId);
+    const matrix = await this.getProductionVariantMatrix(projectId);
+    const rawAssets = await this.listRawAssets(projectId);
+    const calibrations = await this.listCalibrationRecords(projectId);
+
+    const rules = await this.prisma.gradingRule.findMany({ where: { projectId } });
+    const approvedRulesCount = rules.filter((r) => r.status === "APPROVED" || r.status === "VERIFIED").length;
+
+    // Consolidated list of production blockers
+    const blockingReasons: string[] = [];
+    if (bom.status !== "COMPLETE") {
+      blockingReasons.push(
+        `Неполная комплектация лекал: в САПР загружено ${bom.presentInCad} из ${bom.totalRequired} деталей (недостаёт: ${bom.missingPiecesSummary.slice(0, 3).join(", ")}...)`
+      );
+    }
+    if (rawAssets.length === 0) {
+      blockingReasons.push("Отсутствуют зарегистрированные исходные векторные CAD-файлы (.dxf, .svg, .pdf)");
+    }
+    if (rules.length === 0) {
+      blockingReasons.push("Отсутствует таблица правил градации по контрольным точкам (BLOCKED BY CONSTRUCTOR)");
+    } else if (approvedRulesCount < rules.length) {
+      blockingReasons.push(
+        `Таблица градации содержит ${rules.length - approvedRulesCount} неутверждённых правил со статусом NOT_APPROVED/DEMO`
+      );
+    }
+    if (construction.invalidCount > 0) {
+      blockingReasons.push(`Обнаружено ${construction.invalidCount} деталей с геометрическими ошибками`);
+    }
+    const confirmedCalibs = calibrations.filter((c) => c.status === "CONFIRMED");
+    if (confirmedCalibs.length === 0) {
+      blockingReasons.push("Отсутствуют подтверждённые акты физической поверки калибровочного квадрата 100 × 100 мм");
+    }
+
+    const readinessVerdict = blockingReasons.length === 0 ? ("READY_FOR_SALE" as const) : ("BLOCKED_BY_CONSTRUCTOR" as const);
+
+    return {
+      projectId,
+      projectTitle: project.title,
+      projectStatus: project.status,
+      readinessVerdict,
+      isStorefrontReady: readinessVerdict === "READY_FOR_SALE",
+      blockingReasons,
+      bom,
+      construction,
+      matrix,
+      rawAssets,
+      calibrations,
+      gradingTableStatus: {
+        totalRules: rules.length,
+        approvedRules: approvedRulesCount,
+        unapprovedRules: rules.length - approvedRulesCount,
+        ruleSource: rules[0]?.ruleSource || "Не указан (ожидается ГОСТ)",
+        author: rules[0]?.author || "Не указан",
+        status: rules.length === 0 ? "MISSING" : approvedRulesCount === rules.length ? "APPROVED" : "NOT_APPROVED",
+      },
+    };
   }
 
   async listTemplates() {

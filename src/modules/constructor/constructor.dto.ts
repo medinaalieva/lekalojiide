@@ -115,3 +115,54 @@ export const ValidateProjectGradingSchema = z.object({
   sizeCodes: z.array(z.string()).default(["42", "44", "46", "48"]),
   heightCode: z.string().default("164-170"),
 });
+
+export const AddRawAssetSchema = z.object({
+  originalFileName: z.string().min(1, "Оригинальное имя файла обязательно").max(255),
+  format: z.string().default("DXF_AAMA"),
+  fileSizeBytes: z.number().int().min(1),
+  checksumSha256: z.string().length(64),
+  units: z.string().default("mm"),
+  scale: z.string().default("1:1"),
+  pieceCount: z.number().int().min(0).default(0),
+  version: z.number().int().default(1),
+  s3Bucket: z.string().optional().nullable(),
+  s3Key: z.string().optional().nullable(),
+  storageUrl: z.string().optional().nullable(),
+  verificationStatus: z.enum(["UNVERIFIED", "PENDING_REVIEW", "VERIFIED", "REJECTED"]).default("UNVERIFIED"),
+  metadataJson: z.any().optional(),
+});
+
+export const RecordPhysicalCalibrationSchema = z.object({
+  variantId: z.string().uuid().optional().nullable(),
+  sizeCode: z.string().min(1),
+  heightCode: z.string().min(1),
+  formatCode: z.enum(["A4", "PLOTTER_900"]),
+  measuredWidthMm: z.number().min(50).max(150),
+  measuredHeightMm: z.number().min(50).max(150),
+  verifiedBy: z.string().min(1, "ФИО проверяющего обязательно").max(150),
+  notes: z.string().max(1000).optional().nullable(),
+});
+
+export const ImportGradingRulesTableSchema = z.object({
+  baseSize: z.string().default("44"),
+  rules: z.array(
+    z.object({
+      pieceId: z.string().uuid(),
+      pointIndex: z.number().int().min(0).optional(),
+      pointId: z.string().max(100).optional().nullable(),
+      targetSize: z.string().optional().nullable(),
+      heightGroup: z.string().optional().nullable(),
+      deltaX: z.number(),
+      deltaY: z.number(),
+      units: z.string().default("mm"),
+      ruleSource: z.string().optional().nullable(),
+      author: z.string().optional().nullable(),
+      approvalStatus: z.enum(["DEMO", "APPROVED", "NOT_APPROVED", "BLOCKED_BY_CONSTRUCTOR"]).default("NOT_APPROVED"),
+      description: z.string().optional().nullable(),
+    })
+  ),
+  ruleSource: z.string().optional().nullable(),
+  author: z.string().optional().nullable(),
+  approvalStatus: z.enum(["DEMO", "APPROVED", "NOT_APPROVED", "BLOCKED_BY_CONSTRUCTOR"]).default("NOT_APPROVED"),
+  version: z.number().int().default(1),
+});

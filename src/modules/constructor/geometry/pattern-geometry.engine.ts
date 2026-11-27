@@ -797,6 +797,155 @@ export class PatternGeometryEngine {
   }
 
   /**
+   * Comprehensive Base Construction Verification for a single pattern piece
+   * Checks closed loop, self-intersections, seam allowance, notches, grainline,
+   * internal lines, and computes geometric dimensions.
+   */
+  public static verifyBasePieceConstruction(piece: {
+    id: string;
+    name: string;
+    pieceCategory?: string;
+    geometryJson: PatternPieceGeometry;
+  }): {
+    pieceId: string;
+    name: string;
+    category: string;
+    isClosedLoop: boolean;
+    isSelfIntersect: boolean;
+    hasSeamAllowance: boolean;
+    seamAllowanceMm: number;
+    notchesCount: number;
+    notchesValid: boolean;
+    hasGrainline: boolean;
+    grainlineValid: boolean;
+    internalLinesCount: number;
+    internalLinesValid: boolean;
+    dimensions: { widthMm: number; heightMm: number; areaMm2: number; perimeterMm: number };
+    status: "VALID" | "WARNING" | "INVALID";
+    errors: string[];
+    warnings: string[];
+  } {
+    const geo = piece.geometryJson || { points: [], seamAllowanceMm: 0 };
+    const points = geo.points || [];
+    const errors: string[] = [];
+    const warnings: string[] = [];
+
+    // 1. Loop and self-intersection
+    const closed = points.length >= 3 && this.isContourClosed(points);
+    if (!closed) {
+      errors.push(`Контур детали «${piece.name}» разомкнут или содержит менее 3 точек (найдено ${points.length}).`);
+    }
+
+    const selfIntersect = points.length >= 3 && this.hasSelfIntersections(points);
+    if (selfIntersect) {
+      errors.push(`Контур детали «${piece.name}» имеет самопересечения рёбер.`);
+    }
+
+    // 2. Seam Allowance
+    const seamAllowanceMm = typeof geo.seamAllowanceMm === "number" ? geo.seamAllowanceMm : 0;
+    const hasSeamAllowance = seamAllowanceMm > 0;
+    if (seamAllowanceMm === 0) {
+      warnings.push(`Деталь «${piece.name}» не имеет припуска на стачивание (0 мм).`);
+    }
+
+    // 3. Notches
+    const notches = geo.notches || [];
+    let notchesValid = true;
+    for (let i = 0; i < notches.length; i++) {
+      const n = notches[i];
+      let minDist = Infinity;
+      for (let j = 0; j < points.length; j++) {
+        const p1 = points[j];
+        const p2 = points[(j + 1) % points.length];
+        const d = this.pointToSegmentDistance({ x: n.x, y: n.y }, p1, p2);
+        if (d < minDist) minDist = d;
+      }
+      if (minDist > 3.0) {
+        notchesValid = false;
+        errors.push(`Монтажная надсечка №${i + 1} (${n.name || "без имени"}) удалена от среза на ${minDist.toFixed(1)} мм (допуск ≤ 3.0 мм).`);
+      }
+    }
+    if (notches.length === 0 && (piece.pieceCategory === "FRONT" || piece.pieceCategory === "SLEEVE" || piece.pieceCategory === "BACK")) {
+      warnings.push(`На основной детали «${piece.name}» отсутствуют монтажные надсечки.`);
+    }
+
+    // 4. Grainline
+    const grainline = geo.grainline;
+    let hasGrainline = false;
+    let grainlineValid = true;
+    if (grainline && typeof grainline.x1 === "number" && typeof grainline.x2 === "number") {
+      hasGrainline = true;
+      const p1In = this.isPointInsidePolygon({ x: grainline.x1, y: grainline.y1 }, points, 1.0);
+      const p2In = this.isPointInsidePolygon({ x: grainline.x2, y: grainline.y2 }, points, 1.0);
+      const len = Math.hypot(grainline.x2 - grainline.x1, grainline.y2 - grainline.y1);
+
+      if (!p1In || !p2In) {
+        grainlineValid = false;
+        errors.push(`Концы долевой линии выходят за пределы контура детали «${piece.name}».`);
+      }
+      if (len < 30.0) {
+        grainlineValid = false;
+        warnings.push(`Длина долевой линии (${len.toFixed(1)} мм) слишком мала для раскроя.`);
+      }
+    } else {
+      warnings.push(`Для детали «${piece.name}» не задана линия направления нити основы (долевая нить).`);
+    }
+
+    // 5. Internal Lines
+    const internalLines = geo.internalLines || [];
+    let internalLinesValid = true;
+    for (let i = 0; i < internalLines.length; i++) {
+      const line = internalLines[i];
+      for (const pt of line.points || []) {
+        if (!this.isPointInsidePolygon(pt, points, 2.0)) {
+          internalLinesValid = false;
+          errors.push(`Точка внутренней линии (${line.name || "Линия"}) выходит за пределы контура детали «${piece.name}».`);
+          break;
+        }
+      }
+    }
+
+    // 6. Dimensions
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of points) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const widthMm = points.length > 0 ? parseFloat((maxX - minX).toFixed(2)) : 0;
+    const heightMm = points.length > 0 ? parseFloat((maxY - minY).toFixed(2)) : 0;
+    const areaMm2 = points.length >= 3 ? parseFloat(this.computeAreaMm2(points).toFixed(2)) : 0;
+    const perimeterMm = points.length >= 3 ? parseFloat(this.computePerimeterMm(points).toFixed(2)) : 0;
+
+    const status: "VALID" | "WARNING" | "INVALID" =
+      errors.length > 0 ? "INVALID" : warnings.length > 0 ? "WARNING" : "VALID";
+
+    return {
+      pieceId: piece.id,
+      name: piece.name,
+      category: piece.pieceCategory || "OTHER",
+      isClosedLoop: closed,
+      isSelfIntersect: selfIntersect,
+      hasSeamAllowance,
+      seamAllowanceMm,
+      notchesCount: notches.length,
+      notchesValid,
+      hasGrainline,
+      grainlineValid,
+      internalLinesCount: internalLines.length,
+      internalLinesValid,
+      dimensions: { widthMm, heightMm, areaMm2, perimeterMm },
+      status,
+      errors,
+      warnings,
+    };
+  }
+
+  /**
    * Calculate size and height steps relative to base size and height group
    */
   public static calculateGradingSteps(

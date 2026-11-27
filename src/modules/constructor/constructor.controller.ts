@@ -26,6 +26,9 @@ import {
   SetGradingRulesSchema,
   GenerateGradedRevisionSchema,
   ValidateProjectGradingSchema,
+  AddRawAssetSchema,
+  RecordPhysicalCalibrationSchema,
+  ImportGradingRulesTableSchema,
 } from "./constructor.dto";
 
 @Controller("constructor")
@@ -270,6 +273,97 @@ export class ConstructorController {
     // Only ADMIN can approve projects
     const user = this.checkAccess(req, [Role.ADMIN]);
     const data = await this.constructorService.approveAndPublish(id, user.sub);
+    return { success: true, data };
+  }
+
+  // ==========================================
+  // STAGE 15.5: REAL PATTERN INTAKE & PRODUCTION READINESS
+  // ==========================================
+
+  @Get("projects/:id/intake")
+  async getProjectIntakeStatus(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.getProjectIntakeStatus(id);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/bom")
+  async getPatternPieceBOM(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.getPatternPieceBOM(id);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/construction-audit")
+  async getBaseConstructionVerification(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.getBaseConstructionVerification(id);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/production-matrix")
+  async getProductionVariantMatrix(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.getProductionVariantMatrix(id);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/raw-assets")
+  async listRawAssets(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.listRawAssets(id);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/raw-assets")
+  async addRawAsset(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = AddRawAssetSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException("Неверные параметры метаданных исходного CAD-файла");
+    }
+    const data = await this.constructorService.addRawAsset(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/calibrations")
+  async listCalibrationRecords(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.listCalibrationRecords(id);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/calibrations")
+  async recordPhysicalCalibration(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = RecordPhysicalCalibrationSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException("Неверные параметры физической поверки линейкой");
+    }
+    const data = await this.constructorService.recordPhysicalCalibration(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/grading-rules/import")
+  async importGradingRulesTable(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = ImportGradingRulesTableSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException("Неверная структура таблицы правил градации");
+    }
+    const data = await this.constructorService.importGradingRulesTable(id, parse.data, user.sub);
     return { success: true, data };
   }
 }
