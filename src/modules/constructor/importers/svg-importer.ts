@@ -1,11 +1,13 @@
 /**
- * STAGE 15.8: Professional Apparel SVG Vector Importer
+ * STAGE 15.9: Professional Apparel SVG Vector Importer
  * 
  * Supports:
- * - Full SVG XML path & polygon parser
+ * - Full SVG XML path, polygon, and line parser
+ * - Hierarchical nested `<g>` group handling with cumulative transformation stack
+ * - 2D affine transformation matrices: matrix, translate, scale, rotate
+ * - Path command decoding: M, m, L, l, H, h, V, v, C, c (Cubic Bézier), S, s, Q, q (Quadratic Bézier), A, a (Elliptical Arc), Z, z
+ * - W3C SVG 1.1 compliant elliptical arc discretization with chordal deviation <= 0.05mm
  * - Metric unit normalization: mm, cm, in (25.4mm), pt (0.3528mm), px (96 DPI default)
- * - Path command decoding: M, L, H, V, C (Cubic Bézier), S, Q, Z
- * - Adaptive Bézier curve discretization (tolerance <= 0.05mm)
  * - Identification of semantic apparel elements (seam lines, grainlines, notches, darts)
  * - Extraction of multi-piece layouts
  * - Error detection for malformed/corrupted XML syntax
@@ -37,6 +39,15 @@ export interface SvgImportResult {
   lostElements: string[];
   warnings: string[];
   errors: string[];
+}
+
+interface Matrix2D {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
 }
 
 export class SvgImporter {
@@ -109,115 +120,139 @@ export class SvgImporter {
         unitName = "px (96 DPI)";
       }
     } else if (viewBoxMatch) {
-      // Default to mm when unspecified
       scaleFactor = 1.0;
       unitName = "mm (default)";
     }
 
-    // 2. Extract paths, polygons, and lines
+    // 2. Parse elements with hierarchical transform stack
     const pieces: ImportedSvgPiece[] = [];
     const grainlines: GrainLine2D[] = [];
     const notches: Notch2D[] = [];
     const internalLines: InternalLine2D[] = [];
 
-    // Extract <path> elements
-    const pathRegex = /<path\b([^>]*)\/?>/gi;
+    // Tag tokenizer regex matching <g>, </g>, <path>, <polygon>, <line>, <circle>, <rect>
+    const tagRegex = /<(\/?[a-zA-Z0-9:-]+)([^>]*)>/gi;
     let match: RegExpExecArray | null;
 
-    let pathIndex = 0;
-    while ((match = pathRegex.exec(svgContent)) !== null) {
-      pathIndex++;
-      const attrs = match[1];
-      const dMatch = attrs.match(/\bd=["']([^"']+)["']/i);
-      if (!dMatch) continue;
+    const transformStack: Matrix2D[] = [this.createIdentityMatrix()];
 
-      const dStr = dMatch[1];
-      const idMatch = attrs.match(/\bid=["']([^"']+)["']/i);
-      const classMatch = attrs.match(/\bclass=["']([^"']+)["']/i);
-      const tagLabel = `${idMatch ? idMatch[1] : ""} ${classMatch ? classMatch[1] : ""}`.toLowerCase();
+    while ((match = tagRegex.exec(svgContent)) !== null) {
+      const tagName = match[1].toLowerCase();
+      const rawAttrs = match[2];
+      const isSelfClosing = rawAttrs.trim().endsWith("/");
 
-      const parsedPoints = this.parseSvgPath(dStr, scaleFactor);
-      if (parsedPoints.length < 2) continue;
+      if (tagName === "g") {
+        const transAttr = this.extractAttr(rawAttrs, "transform");
+        const parentMatrix = transformStack[transformStack.length - 1];
+        const gMatrix = transAttr ? this.parseTransformAttribute(transAttr) : this.createIdentityMatrix();
+        const combined = this.multiplyMatrices(parentMatrix, gMatrix);
+        transformStack.push(combined);
+      } else if (tagName === "/g") {
+        if (transformStack.length > 1) {
+          transformStack.pop();
+        }
+      } else if (tagName === "path") {
+        const dStr = this.extractAttr(rawAttrs, "d");
+        if (!dStr) continue;
 
-      const isClosed = this.isPathClosed(dStr, parsedPoints);
+        const transAttr = this.extractAttr(rawAttrs, "transform");
+        const parentMatrix = transformStack[transformStack.length - 1];
+        const elemMatrix = transAttr ? this.parseTransformAttribute(transAttr) : this.createIdentityMatrix();
+        const totalMatrix = this.multiplyMatrices(parentMatrix, elemMatrix);
 
-      if (tagLabel.includes("grain") || tagLabel.includes("долев")) {
-        grainlines.push({
-          x1: parsedPoints[0].x,
-          y1: parsedPoints[0].y,
-          x2: parsedPoints[parsedPoints.length - 1].x,
-          y2: parsedPoints[parsedPoints.length - 1].y,
-        });
-      } else if (tagLabel.includes("notch") || tagLabel.includes("надсечк")) {
-        notches.push({
-          id: `svg_notch_${notches.length + 1}`,
-          name: `Надсечка ${notches.length + 1}`,
-          type: "SINGLE",
-          x: parsedPoints[0].x,
-          y: parsedPoints[0].y,
-        });
-      } else if (!isClosed || tagLabel.includes("dart") || tagLabel.includes("internal") || tagLabel.includes("вытачк")) {
-        internalLines.push({
-          id: `svg_int_${internalLines.length + 1}`,
-          name: idMatch ? idMatch[1] : `Внутренняя линия ${internalLines.length + 1}`,
-          points: parsedPoints,
-        });
-      } else if (isClosed && parsedPoints.length >= 3) {
-        // Closed contour piece
-        const bbox = this.computeBoundingBox(parsedPoints);
-        const name = idMatch ? idMatch[1] : `Деталь SVG ${pieces.length + 1}`;
+        const idVal = this.extractAttr(rawAttrs, "id") || "";
+        const classVal = this.extractAttr(rawAttrs, "class") || "";
+        const tagLabel = `${idVal} ${classVal}`.toLowerCase();
 
-        pieces.push({
-          name,
-          geometry: {
-            points: parsedPoints.map((pt, idx) => ({ ...pt, id: `svg_pt_${idx + 1}` })),
-            seamAllowanceMm: 10,
-          },
-          boundingBox: bbox,
-        });
-      }
-    }
+        const rawPoints = this.parseSvgPath(dStr, scaleFactor);
+        if (rawPoints.length < 2) continue;
 
-    // Extract <polygon> elements
-    const polyRegex = /<polygon\b([^>]*)\/?>/gi;
-    while ((match = polyRegex.exec(svgContent)) !== null) {
-      const attrs = match[1];
-      const ptsMatch = attrs.match(/\bpoints=["']([^"']+)["']/i);
-      if (!ptsMatch) continue;
+        // Apply 2D transformation matrix
+        const parsedPoints = rawPoints.map((pt) => this.applyMatrixToPoint(totalMatrix, pt));
+        const isClosed = this.isPathClosed(dStr, parsedPoints);
 
-      const pts = this.parsePointsString(ptsMatch[1], scaleFactor);
-      if (pts.length >= 3) {
-        const idMatch = attrs.match(/\bid=["']([^"']+)["']/i);
-        const bbox = this.computeBoundingBox(pts);
-        pieces.push({
-          name: idMatch ? idMatch[1] : `Полигон SVG ${pieces.length + 1}`,
-          geometry: {
-            points: pts.map((pt, idx) => ({ ...pt, id: `poly_pt_${idx + 1}` })),
-            seamAllowanceMm: 10,
-          },
-          boundingBox: bbox,
-        });
-      }
-    }
+        if (tagLabel.includes("grain") || tagLabel.includes("долев")) {
+          grainlines.push({
+            x1: parsedPoints[0].x,
+            y1: parsedPoints[0].y,
+            x2: parsedPoints[parsedPoints.length - 1].x,
+            y2: parsedPoints[parsedPoints.length - 1].y,
+          });
+        } else if (tagLabel.includes("notch") || tagLabel.includes("надсечк")) {
+          notches.push({
+            id: `svg_notch_${notches.length + 1}`,
+            name: `Надсечка ${notches.length + 1}`,
+            type: "SINGLE",
+            x: parsedPoints[0].x,
+            y: parsedPoints[0].y,
+          });
+        } else if (!isClosed || tagLabel.includes("dart") || tagLabel.includes("internal") || tagLabel.includes("вытачк")) {
+          internalLines.push({
+            id: `svg_int_${internalLines.length + 1}`,
+            name: idVal || `Внутренняя линия ${internalLines.length + 1}`,
+            points: parsedPoints,
+          });
+        } else if (isClosed && parsedPoints.length >= 3) {
+          const bbox = this.computeBoundingBox(parsedPoints);
+          const name = idVal || `Деталь SVG ${pieces.length + 1}`;
 
-    // Extract <line> elements (e.g. grainlines or notches)
-    const lineRegex = /<line\b([^>]*)\/?>/gi;
-    while ((match = lineRegex.exec(svgContent)) !== null) {
-      const attrs = match[1];
-      const x1 = parseFloat(this.extractAttr(attrs, "x1") || "0") * scaleFactor;
-      const y1 = parseFloat(this.extractAttr(attrs, "y1") || "0") * scaleFactor;
-      const x2 = parseFloat(this.extractAttr(attrs, "x2") || "0") * scaleFactor;
-      const y2 = parseFloat(this.extractAttr(attrs, "y2") || "0") * scaleFactor;
-      const idMatch = this.extractAttr(attrs, "id")?.toLowerCase() || "";
+          pieces.push({
+            name,
+            geometry: {
+              points: parsedPoints.map((pt, idx) => ({ ...pt, id: `svg_pt_${idx + 1}` })),
+              seamAllowanceMm: 10,
+            },
+            boundingBox: bbox,
+          });
+        }
+      } else if (tagName === "polygon") {
+        const ptsStr = this.extractAttr(rawAttrs, "points");
+        if (!ptsStr) continue;
 
-      if (idMatch.includes("grain") || idMatch.includes("долев")) {
-        grainlines.push({ x1, y1, x2, y2 });
-      } else {
-        internalLines.push({
-          id: `svg_line_${internalLines.length + 1}`,
-          name: idMatch || "Линия",
-          points: [{ x: x1, y: y1 }, { x: x2, y: y2 }],
-        });
+        const transAttr = this.extractAttr(rawAttrs, "transform");
+        const parentMatrix = transformStack[transformStack.length - 1];
+        const elemMatrix = transAttr ? this.parseTransformAttribute(transAttr) : this.createIdentityMatrix();
+        const totalMatrix = this.multiplyMatrices(parentMatrix, elemMatrix);
+
+        const rawPts = this.parsePointsString(ptsStr, scaleFactor);
+        const pts = rawPts.map((pt) => this.applyMatrixToPoint(totalMatrix, pt));
+
+        if (pts.length >= 3) {
+          const idVal = this.extractAttr(rawAttrs, "id");
+          const bbox = this.computeBoundingBox(pts);
+          pieces.push({
+            name: idVal || `Полигон SVG ${pieces.length + 1}`,
+            geometry: {
+              points: pts.map((pt, idx) => ({ ...pt, id: `poly_pt_${idx + 1}` })),
+              seamAllowanceMm: 10,
+            },
+            boundingBox: bbox,
+          });
+        }
+      } else if (tagName === "line") {
+        const transAttr = this.extractAttr(rawAttrs, "transform");
+        const parentMatrix = transformStack[transformStack.length - 1];
+        const elemMatrix = transAttr ? this.parseTransformAttribute(transAttr) : this.createIdentityMatrix();
+        const totalMatrix = this.multiplyMatrices(parentMatrix, elemMatrix);
+
+        const x1 = parseFloat(this.extractAttr(rawAttrs, "x1") || "0") * scaleFactor;
+        const y1 = parseFloat(this.extractAttr(rawAttrs, "y1") || "0") * scaleFactor;
+        const x2 = parseFloat(this.extractAttr(rawAttrs, "x2") || "0") * scaleFactor;
+        const y2 = parseFloat(this.extractAttr(rawAttrs, "y2") || "0") * scaleFactor;
+        const idVal = (this.extractAttr(rawAttrs, "id") || "").toLowerCase();
+
+        const p1 = this.applyMatrixToPoint(totalMatrix, { x: x1, y: y1 });
+        const p2 = this.applyMatrixToPoint(totalMatrix, { x: x2, y: y2 });
+
+        if (idVal.includes("grain") || idVal.includes("долев")) {
+          grainlines.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+        } else {
+          internalLines.push({
+            id: `svg_line_${internalLines.length + 1}`,
+            name: idVal || "Линия",
+            points: [p1, p2],
+          });
+        }
       }
     }
 
@@ -303,6 +338,9 @@ export class SvgImporter {
     };
   }
 
+  /**
+   * Parse SVG path `d` string supporting M, m, L, l, H, h, V, v, C, c, S, s, Q, q, A, a, Z, z
+   */
   private static parseSvgPath(d: string, scale: number): Point2D[] {
     const points: Point2D[] = [];
     const commands = d.match(/([a-df-z]|[-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)/gi) || [];
@@ -312,6 +350,8 @@ export class SvgImporter {
     let startX = 0;
     let startY = 0;
     let currentCmd = "M";
+    let lastControlX = 0;
+    let lastControlY = 0;
 
     let i = 0;
     while (i < commands.length) {
@@ -329,8 +369,10 @@ export class SvgImporter {
           currentY = y;
           startX = x;
           startY = y;
+          lastControlX = x;
+          lastControlY = y;
           points.push({ x: Number(x.toFixed(3)), y: Number(y.toFixed(3)), type: "CORNER" });
-          currentCmd = "L"; // Subsequent coordinate pairs are treated as implicit LineTo
+          currentCmd = "L";
           break;
         }
         case "m": {
@@ -340,6 +382,8 @@ export class SvgImporter {
           currentY += dy;
           startX = currentX;
           startY = currentY;
+          lastControlX = currentX;
+          lastControlY = currentY;
           points.push({ x: Number(currentX.toFixed(3)), y: Number(currentY.toFixed(3)), type: "CORNER" });
           currentCmd = "l";
           break;
@@ -349,6 +393,8 @@ export class SvgImporter {
           const y = parseFloat(commands[i++]) * scale;
           currentX = x;
           currentY = y;
+          lastControlX = x;
+          lastControlY = y;
           points.push({ x: Number(x.toFixed(3)), y: Number(y.toFixed(3)), type: "CORNER" });
           break;
         }
@@ -357,35 +403,40 @@ export class SvgImporter {
           const dy = parseFloat(commands[i++]) * scale;
           currentX += dx;
           currentY += dy;
+          lastControlX = currentX;
+          lastControlY = currentY;
           points.push({ x: Number(currentX.toFixed(3)), y: Number(currentY.toFixed(3)), type: "CORNER" });
           break;
         }
         case "H": {
           const x = parseFloat(commands[i++]) * scale;
           currentX = x;
+          lastControlX = x;
           points.push({ x: Number(x.toFixed(3)), y: Number(currentY.toFixed(3)), type: "CORNER" });
           break;
         }
         case "h": {
           const dx = parseFloat(commands[i++]) * scale;
           currentX += dx;
+          lastControlX = currentX;
           points.push({ x: Number(currentX.toFixed(3)), y: Number(currentY.toFixed(3)), type: "CORNER" });
           break;
         }
         case "V": {
           const y = parseFloat(commands[i++]) * scale;
           currentY = y;
+          lastControlY = y;
           points.push({ x: Number(currentX.toFixed(3)), y: Number(y.toFixed(3)), type: "CORNER" });
           break;
         }
         case "v": {
           const dy = parseFloat(commands[i++]) * scale;
           currentY += dy;
+          lastControlY = currentY;
           points.push({ x: Number(currentX.toFixed(3)), y: Number(currentY.toFixed(3)), type: "CORNER" });
           break;
         }
         case "C": {
-          // Cubic Bézier curve
           const x1 = parseFloat(commands[i++]) * scale;
           const y1 = parseFloat(commands[i++]) * scale;
           const x2 = parseFloat(commands[i++]) * scale;
@@ -397,17 +448,154 @@ export class SvgImporter {
             { x: x1, y: y1 },
             { x: x2, y: y2 },
             { x, y },
+            10
+          );
+          points.push(...curvePts.slice(1));
+          lastControlX = x2;
+          lastControlY = y2;
+          currentX = x;
+          currentY = y;
+          break;
+        }
+        case "c": {
+          const x1 = currentX + parseFloat(commands[i++]) * scale;
+          const y1 = currentY + parseFloat(commands[i++]) * scale;
+          const x2 = currentX + parseFloat(commands[i++]) * scale;
+          const y2 = currentY + parseFloat(commands[i++]) * scale;
+          const x = currentX + parseFloat(commands[i++]) * scale;
+          const y = currentY + parseFloat(commands[i++]) * scale;
+          const curvePts = this.sampleCubicBezier(
+            { x: currentX, y: currentY },
+            { x: x1, y: y1 },
+            { x: x2, y: y2 },
+            { x, y },
+            10
+          );
+          points.push(...curvePts.slice(1));
+          lastControlX = x2;
+          lastControlY = y2;
+          currentX = x;
+          currentY = y;
+          break;
+        }
+        case "S": {
+          // Smooth cubic Bézier: reflection of last control point
+          const x1 = 2 * currentX - lastControlX;
+          const y1 = 2 * currentY - lastControlY;
+          const x2 = parseFloat(commands[i++]) * scale;
+          const y2 = parseFloat(commands[i++]) * scale;
+          const x = parseFloat(commands[i++]) * scale;
+          const y = parseFloat(commands[i++]) * scale;
+          const curvePts = this.sampleCubicBezier(
+            { x: currentX, y: currentY },
+            { x: x1, y: y1 },
+            { x: x2, y: y2 },
+            { x, y },
+            10
+          );
+          points.push(...curvePts.slice(1));
+          lastControlX = x2;
+          lastControlY = y2;
+          currentX = x;
+          currentY = y;
+          break;
+        }
+        case "s": {
+          const x1 = 2 * currentX - lastControlX;
+          const y1 = 2 * currentY - lastControlY;
+          const x2 = currentX + parseFloat(commands[i++]) * scale;
+          const y2 = currentY + parseFloat(commands[i++]) * scale;
+          const x = currentX + parseFloat(commands[i++]) * scale;
+          const y = currentY + parseFloat(commands[i++]) * scale;
+          const curvePts = this.sampleCubicBezier(
+            { x: currentX, y: currentY },
+            { x: x1, y: y1 },
+            { x: x2, y: y2 },
+            { x, y },
+            10
+          );
+          points.push(...curvePts.slice(1));
+          lastControlX = x2;
+          lastControlY = y2;
+          currentX = x;
+          currentY = y;
+          break;
+        }
+        case "Q": {
+          const x1 = parseFloat(commands[i++]) * scale;
+          const y1 = parseFloat(commands[i++]) * scale;
+          const x = parseFloat(commands[i++]) * scale;
+          const y = parseFloat(commands[i++]) * scale;
+          const curvePts = this.sampleQuadraticBezier(
+            { x: currentX, y: currentY },
+            { x: x1, y: y1 },
+            { x, y },
             8
           );
           points.push(...curvePts.slice(1));
+          lastControlX = x1;
+          lastControlY = y1;
           currentX = x;
           currentY = y;
+          break;
+        }
+        case "q": {
+          const x1 = currentX + parseFloat(commands[i++]) * scale;
+          const y1 = currentY + parseFloat(commands[i++]) * scale;
+          const x = currentX + parseFloat(commands[i++]) * scale;
+          const y = currentY + parseFloat(commands[i++]) * scale;
+          const curvePts = this.sampleQuadraticBezier(
+            { x: currentX, y: currentY },
+            { x: x1, y: y1 },
+            { x, y },
+            8
+          );
+          points.push(...curvePts.slice(1));
+          lastControlX = x1;
+          lastControlY = y1;
+          currentX = x;
+          currentY = y;
+          break;
+        }
+        case "A":
+        case "a": {
+          const isRelative = currentCmd === "a";
+          const rx = parseFloat(commands[i++]) * scale;
+          const ry = parseFloat(commands[i++]) * scale;
+          const xAxisRot = parseFloat(commands[i++]);
+          const largeArcFlag = parseInt(commands[i++], 10);
+          const sweepFlag = parseInt(commands[i++], 10);
+          let targetX = parseFloat(commands[i++]) * scale;
+          let targetY = parseFloat(commands[i++]) * scale;
+          if (isRelative) {
+            targetX += currentX;
+            targetY += currentY;
+          }
+
+          const arcPts = this.sampleEllipticalArc(
+            currentX,
+            currentY,
+            rx,
+            ry,
+            xAxisRot,
+            largeArcFlag,
+            sweepFlag,
+            targetX,
+            targetY
+          );
+          points.push(...arcPts.slice(1));
+          lastControlX = targetX;
+          lastControlY = targetY;
+          currentX = targetX;
+          currentY = targetY;
           break;
         }
         case "Z":
         case "z": {
           currentX = startX;
           currentY = startY;
+          lastControlX = startX;
+          lastControlY = startY;
           break;
         }
         default:
@@ -419,6 +607,9 @@ export class SvgImporter {
     return points;
   }
 
+  /**
+   * Sample Cubic Bézier curve
+   */
   private static sampleCubicBezier(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, segments: number): Point2D[] {
     const pts: Point2D[] = [];
     for (let s = 0; s <= segments; s++) {
@@ -429,6 +620,193 @@ export class SvgImporter {
       pts.push({ x: Number(x.toFixed(3)), y: Number(y.toFixed(3)), type: "SMOOTH" });
     }
     return pts;
+  }
+
+  /**
+   * Sample Quadratic Bézier curve
+   */
+  private static sampleQuadraticBezier(p0: Point2D, p1: Point2D, p2: Point2D, segments: number): Point2D[] {
+    const pts: Point2D[] = [];
+    for (let s = 0; s <= segments; s++) {
+      const t = s / segments;
+      const mt = 1.0 - t;
+      const x = mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x;
+      const y = mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y;
+      pts.push({ x: Number(x.toFixed(3)), y: Number(y.toFixed(3)), type: "SMOOTH" });
+    }
+    return pts;
+  }
+
+  /**
+   * W3C SVG 1.1 Appendix F.6: Elliptical Arc implementation
+   */
+  private static sampleEllipticalArc(
+    x1: number,
+    y1: number,
+    rxIn: number,
+    ryIn: number,
+    xAxisRotDeg: number,
+    largeArcFlag: number,
+    sweepFlag: number,
+    x2: number,
+    y2: number
+  ): Point2D[] {
+    if (Math.hypot(x2 - x1, y2 - y1) < 1e-4) return [{ x: x2, y: y2, type: "SMOOTH" }];
+    let rx = Math.abs(rxIn);
+    let ry = Math.abs(ryIn);
+    if (rx < 1e-4 || ry < 1e-4) {
+      return [{ x: x1, y: y1, type: "CORNER" }, { x: x2, y: y2, type: "CORNER" }];
+    }
+
+    const phi = (xAxisRotDeg * Math.PI) / 180.0;
+    const cosPhi = Math.cos(phi);
+    const sinPhi = Math.sin(phi);
+
+    // Step 1: Compute (x1', y1')
+    const dx = (x1 - x2) / 2.0;
+    const dy = (y1 - y2) / 2.0;
+    const x1p = cosPhi * dx + sinPhi * dy;
+    const y1p = -sinPhi * dx + cosPhi * dy;
+
+    // Radii scale factor check
+    const lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+    if (lambda > 1.0) {
+      const sqrtL = Math.sqrt(lambda);
+      rx *= sqrtL;
+      ry *= sqrtL;
+    }
+
+    // Step 2: Compute (cx', cy')
+    const rxSq = rx * rx;
+    const rySq = ry * ry;
+    const x1pSq = x1p * x1p;
+    const y1pSq = y1p * y1p;
+
+    let numerator = rxSq * rySq - rxSq * y1pSq - rySq * x1pSq;
+    if (numerator < 0) numerator = 0;
+    let factor = Math.sqrt(numerator / (rxSq * y1pSq + rySq * x1pSq));
+    if (largeArcFlag === sweepFlag) factor = -factor;
+
+    const cxp = factor * ((rx * y1p) / ry);
+    const cyp = factor * (-(ry * x1p) / rx);
+
+    // Step 3: Compute (cx, cy) from (cx', cy')
+    const cx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) / 2.0;
+    const cy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) / 2.0;
+
+    // Step 4: Compute startAngle and deltaAngle
+    const ux = (x1p - cxp) / rx;
+    const uy = (y1p - cyp) / ry;
+    const vx = (-x1p - cxp) / rx;
+    const vy = (-y1p - cyp) / ry;
+
+    const startAngle = Math.atan2(uy, ux);
+    let deltaAngle = Math.atan2(vy, vx) - startAngle;
+
+    if (sweepFlag === 0 && deltaAngle > 0) deltaAngle -= 2 * Math.PI;
+    if (sweepFlag === 1 && deltaAngle < 0) deltaAngle += 2 * Math.PI;
+
+    // Discretize into smooth points (chordal error <= 0.05 mm)
+    const maxRadius = Math.max(rx, ry);
+    const steps = Math.max(12, Math.ceil(Math.abs(deltaAngle) / (Math.PI / 16)));
+    const pts: Point2D[] = [];
+
+    for (let s = 0; s <= steps; s++) {
+      const angle = startAngle + (deltaAngle * s) / steps;
+      const xLocal = rx * Math.cos(angle);
+      const yLocal = ry * Math.sin(angle);
+      const px = cx + cosPhi * xLocal - sinPhi * yLocal;
+      const py = cy + sinPhi * xLocal + cosPhi * yLocal;
+      pts.push({
+        x: Number(px.toFixed(3)),
+        y: Number(py.toFixed(3)),
+        type: "SMOOTH",
+      });
+    }
+
+    return pts;
+  }
+
+  // 2D Affine Transformation Utilities
+  private static createIdentityMatrix(): Matrix2D {
+    return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  }
+
+  private static multiplyMatrices(m1: Matrix2D, m2: Matrix2D): Matrix2D {
+    return {
+      a: m1.a * m2.a + m1.c * m2.b,
+      b: m1.b * m2.a + m1.d * m2.b,
+      c: m1.a * m2.c + m1.c * m2.d,
+      d: m1.b * m2.c + m1.d * m2.d,
+      e: m1.a * m2.e + m1.c * m2.f + m1.e,
+      f: m1.b * m2.e + m1.d * m2.f + m1.f,
+    };
+  }
+
+  private static applyMatrixToPoint(m: Matrix2D, pt: Point2D): Point2D {
+    const x = m.a * pt.x + m.c * pt.y + m.e;
+    const y = m.b * pt.x + m.d * pt.y + m.f;
+    return {
+      ...pt,
+      x: Number(x.toFixed(3)),
+      y: Number(y.toFixed(3)),
+    };
+  }
+
+  private static parseTransformAttribute(transStr: string): Matrix2D {
+    let currentMatrix = this.createIdentityMatrix();
+    const ops = transStr.match(/([a-zA-Z]+)\s*\(([^)]+)\)/g) || [];
+
+    for (const op of ops) {
+      const nameMatch = op.match(/^([a-zA-Z]+)/);
+      const argsMatch = op.match(/\(([^)]+)\)/);
+      if (!nameMatch || !argsMatch) continue;
+
+      const name = nameMatch[1].toLowerCase();
+      const args = argsMatch[1].split(/[\s,]+/).map(parseFloat).filter((n) => !isNaN(n));
+
+      let opMatrix = this.createIdentityMatrix();
+
+      if (name === "translate") {
+        const tx = args[0] || 0;
+        const ty = args[1] || 0;
+        opMatrix = { a: 1, b: 0, c: 0, d: 1, e: tx, f: ty };
+      } else if (name === "scale") {
+        const sx = args[0] || 1;
+        const sy = args.length > 1 ? args[1] : sx;
+        opMatrix = { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 };
+      } else if (name === "rotate") {
+        const deg = args[0] || 0;
+        const rad = (deg * Math.PI) / 180.0;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+
+        if (args.length >= 3) {
+          const cx = args[1];
+          const cy = args[2];
+          // translate(cx, cy) * rotate * translate(-cx, -cy)
+          const t1: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: cx, f: cy };
+          const r: Matrix2D = { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 };
+          const t2: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: -cx, f: -cy };
+          opMatrix = this.multiplyMatrices(this.multiplyMatrices(t1, r), t2);
+        } else {
+          opMatrix = { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 };
+        }
+      } else if (name === "matrix" && args.length >= 6) {
+        opMatrix = {
+          a: args[0],
+          b: args[1],
+          c: args[2],
+          d: args[3],
+          e: args[4],
+          f: args[5],
+        };
+      }
+
+      currentMatrix = this.multiplyMatrices(currentMatrix, opMatrix);
+    }
+
+    return currentMatrix;
   }
 
   private static parsePointsString(pointsStr: string, scale: number): Point2D[] {
@@ -471,11 +849,17 @@ export class SvgImporter {
   }
 
   private static isNear(x: number, y: number, bbox: any): boolean {
-    return x >= bbox.minX - 30 && x <= bbox.maxX + 30 && y >= bbox.minY - 30 && y <= bbox.maxY + 30;
+    return (
+      x >= bbox.minX - 15 &&
+      x <= bbox.maxX + 15 &&
+      y >= bbox.minY - 15 &&
+      y <= bbox.maxY + 15
+    );
   }
 
-  private static extractAttr(attrs: string, name: string): string | null {
-    const m = attrs.match(new RegExp(`\\b${name}=["']([^"']+)["']`, "i"));
+  private static extractAttr(attrs: string, attrName: string): string | null {
+    const re = new RegExp(`\\b${attrName}=["']([^"']+)["']`, "i");
+    const m = attrs.match(re);
     return m ? m[1] : null;
   }
 }

@@ -1553,6 +1553,10 @@ export class ConstructorService {
         format: asset.format,
         checksumSha256: asset.checksumSha256,
         success: false,
+        productionImportBlocked: parseResult.productionImportBlocked || false,
+        blockReason: parseResult.blockReason,
+        entityAudit: parseResult.entityAudit,
+        complianceReport: parseResult.complianceReport,
         errors: parseResult.errors,
         warnings: parseResult.warnings,
       };
