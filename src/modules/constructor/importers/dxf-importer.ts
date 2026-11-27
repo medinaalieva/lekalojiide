@@ -84,8 +84,12 @@ export interface ImportedDxfPiece {
   splineFidelityReport?: Array<{
     splineId: string;
     evaluationMethod: string;
-    status: "EXACT_PARAMETRIC" | "APPROXIMATED_CURVE";
+    status: "EXACT_PARAMETRIC" | "APPROXIMATED_CURVE" | "UNSUPPORTED_CURVE";
+    parametricStatus?: "EXACT_PARAMETRIC" | "UNSUPPORTED_CURVE";
+    discretizedStatus?: "APPROXIMATED_CURVE" | "UNSUPPORTED_CURVE";
     maxDeviationMm: number;
+    isParametricPreserved?: boolean;
+    originalParameters?: RawDxfSplineParameters;
   }>;
   boundingBox: {
     minX: number;
@@ -562,9 +566,26 @@ export class DxfImporter {
     });
 
     if (contourPolylines.length === 0) {
-      const anyClosed = entities.filter(
-        (e) => (e.type === "POLYLINE" || e.type === "LWPOLYLINE" || e.type === "STITCHED_CONTOUR") && e.points.length >= 3
-      );
+      const anyClosed = entities.filter((e) => {
+        const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
+        if (
+          sem.role === "QUALITY_VALIDATION" ||
+          sem.role === "RESERVED_EMPTY" ||
+          sem.role === "GRADE_REFERENCE" ||
+          sem.role === "MIRROR_LINE" ||
+          sem.role === "STRIPE_REF" ||
+          sem.role === "PLAID_REF" ||
+          sem.role === "ANNOTATION_TEXT" ||
+          sem.role === "NOTCH" ||
+          sem.role === "DRILL_HOLE"
+        ) {
+          return false;
+        }
+        return (
+          (e.type === "POLYLINE" || e.type === "LWPOLYLINE" || e.type === "STITCHED_CONTOUR") &&
+          e.points.length >= 3
+        );
+      });
       if (anyClosed.length > 0) {
         contourPolylines.push(...anyClosed);
         warnings.push(`В профиле ${profile.profileId} отсутствуют явные слои реза. Использованы общие замкнутые контуры.`);
@@ -731,8 +752,14 @@ export class DxfImporter {
           splineFidelityReport.push({
             splineId: `spline_${splineFidelityReport.length + 1}`,
             evaluationMethod: se.splineEvalResult.evaluationMethod,
-            status: se.splineEvalResult.status,
+            // After discretization into polyline vertices for the piece contour:
+            // Discretized polyline is APPROXIMATED_CURVE with measured chordal error
+            status: se.splineEvalResult.status === "UNSUPPORTED_CURVE" ? "UNSUPPORTED_CURVE" : "APPROXIMATED_CURVE",
+            parametricStatus: se.splineEvalResult.parametricStatus,
+            discretizedStatus: se.splineEvalResult.discretizedStatus,
             maxDeviationMm: se.splineEvalResult.maxDeviationMm,
+            isParametricPreserved: se.splineEvalResult.isParametricPreserved,
+            originalParameters: se.splineEvalResult.originalParameters,
           });
         }
       }
@@ -780,6 +807,12 @@ export class DxfImporter {
         })),
       }));
 
+      const pieceGaps = allDetectedGaps.filter((g) => g.layer === contour.layer);
+      const pieceHasUnreviewedGaps = pieceGaps.some((g) => g.status === "NEEDS_REVIEW");
+      const pieceHasUnsupportedCurves = splineFidelityReport.some(
+        (s) => s.status === "UNSUPPORTED_CURVE" || s.parametricStatus === "UNSUPPORTED_CURVE"
+      );
+
       const geometry: PatternPieceGeometry = {
         points: pointsWithIds,
         seamPoints,
@@ -787,10 +820,15 @@ export class DxfImporter {
         grainline: normalizedGrainline,
         notches: normalizedNotches.length > 0 ? normalizedNotches : undefined,
         internalLines: normalizedInternalLines.length > 0 ? normalizedInternalLines : undefined,
+        metadata: {
+          profileId: profile.profileId,
+          hasUnreviewedGaps: pieceHasUnreviewedGaps,
+          reviewStatus: pieceHasUnreviewedGaps ? "NEEDS_REVIEW" : "APPROVED",
+          gapRecords: pieceGaps,
+          splineFidelityReport: splineFidelityReport.length > 0 ? splineFidelityReport : undefined,
+          hasUnsupportedCurves: pieceHasUnsupportedCurves,
+        },
       };
-
-      const pieceGaps = allDetectedGaps.filter((g) => g.layer === contour.layer);
-      const pieceHasUnreviewedGaps = pieceGaps.some((g) => g.status === "NEEDS_REVIEW");
 
       pieces.push({
         name: pieceName,

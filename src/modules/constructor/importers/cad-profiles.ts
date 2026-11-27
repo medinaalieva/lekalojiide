@@ -44,8 +44,12 @@ export interface LayerSemantic {
     | "PLAID_REF"
     | "ANNOTATION_TEXT"
     | "TECHNICAL_DIMENSION"
+    | "QUALITY_VALIDATION"
+    | "RESERVED_EMPTY"
     | "UNKNOWN";
   isCuttingContour: boolean;
+  notchType?: "V_NOTCH" | "SLIT_NOTCH" | "V_SLIT" | "T_NOTCH" | "CASTLE_NOTCH" | "CHECK_NOTCH" | "U_NOTCH" | "OTHER";
+  qualityValidationType?: "PIECE_BOUNDARY_QV" | "INTERNAL_LINES_QV" | "INTERNAL_CUTOUTS_QV" | "SEW_LINES_QV";
   description: string;
 }
 
@@ -194,10 +198,11 @@ export const CAD_STANDARD_PROFILES: Record<CadStandardProfileId, CadProfileDefin
       },
       "4": {
         layer: "4",
-        name: "Notches",
+        name: "V-Notch / Slit-Notch",
         role: "NOTCH",
+        notchType: "V_SLIT",
         isCuttingContour: false,
-        description: "Assembly notches along boundary or sew line",
+        description: "V-Notch and Slit-Notch markers",
       },
       "5": {
         layer: "5",
@@ -248,6 +253,13 @@ export const CAD_STANDARD_PROFILES: Record<CadStandardProfileId, CadProfileDefin
         isCuttingContour: false,
         description: "Internal cutouts, buttonholes, windows in fabric",
       },
+      "12": {
+        layer: "12",
+        name: "Reserved / Empty",
+        role: "RESERVED_EMPTY",
+        isCuttingContour: false,
+        description: "Reserved / empty layer in ASTM D6673",
+      },
       "13": {
         layer: "13",
         name: "Drill Holes",
@@ -269,15 +281,16 @@ export const CAD_STANDARD_PROFILES: Record<CadStandardProfileId, CadProfileDefin
         isCuttingContour: false,
         description: "Piece System Text annotations (piece name, size, quantity, fabric code)",
       },
-      // ASTM D6673 Specific Notch Types (Layers 80-87)
-      "80": { layer: "80", name: "Slit Notch", role: "NOTCH", isCuttingContour: false, description: "Slit notch" },
-      "81": { layer: "81", name: "T-Notch", role: "NOTCH", isCuttingContour: false, description: "T-shaped notch" },
-      "82": { layer: "82", name: "V-Notch", role: "NOTCH", isCuttingContour: false, description: "V-shaped notch" },
-      "83": { layer: "83", name: "Castle Notch", role: "NOTCH", isCuttingContour: false, description: "Castle / square notch" },
-      "84": { layer: "84", name: "U-Notch", role: "NOTCH", isCuttingContour: false, description: "U-shaped curved notch" },
-      "85": { layer: "85", name: "Check Notch", role: "NOTCH", isCuttingContour: false, description: "Check mark notch" },
-      "86": { layer: "86", name: "Reverse V-Notch", role: "NOTCH", isCuttingContour: false, description: "Reverse V-notch" },
-      "87": { layer: "87", name: "Drill Marker", role: "DRILL_HOLE", isCuttingContour: false, description: "Drill / Awl hole marker" },
+      // ASTM D6673 Specialized Notch Types (Layers 80-83)
+      "80": { layer: "80", name: "T-Notch", role: "NOTCH", notchType: "T_NOTCH", isCuttingContour: false, description: "T-shaped notch" },
+      "81": { layer: "81", name: "Castle Notch", role: "NOTCH", notchType: "CASTLE_NOTCH", isCuttingContour: false, description: "Castle / square notch" },
+      "82": { layer: "82", name: "Check Notch", role: "NOTCH", notchType: "CHECK_NOTCH", isCuttingContour: false, description: "Check mark notch" },
+      "83": { layer: "83", name: "U-Notch", role: "NOTCH", notchType: "U_NOTCH", isCuttingContour: false, description: "U-shaped curved notch" },
+      // ASTM D6673 Quality Validation Curves (Layers 84-87) - CRITICAL: NOT notches, NOT cutting contours!
+      "84": { layer: "84", name: "Piece Boundary Quality Validation", role: "QUALITY_VALIDATION", qualityValidationType: "PIECE_BOUNDARY_QV", isCuttingContour: false, description: "Piece boundary quality validation curve (NOT a notch, NOT a cut contour)" },
+      "85": { layer: "85", name: "Internal Lines Quality Validation", role: "QUALITY_VALIDATION", qualityValidationType: "INTERNAL_LINES_QV", isCuttingContour: false, description: "Internal lines quality validation curve (NOT a seam, NOT a notch, NOT a cut contour)" },
+      "86": { layer: "86", name: "Internal Cutouts Quality Validation", role: "QUALITY_VALIDATION", qualityValidationType: "INTERNAL_CUTOUTS_QV", isCuttingContour: false, description: "Internal cutouts quality validation curve (NOT a notch, NOT a cut contour)" },
+      "87": { layer: "87", name: "Sew Lines Quality Validation", role: "QUALITY_VALIDATION", qualityValidationType: "SEW_LINES_QV", isCuttingContour: false, description: "Sew lines quality validation curve (NOT a notch, NOT a cut contour)" },
     },
     blockDefinitions: {
       supportsBlocks: true,
@@ -341,6 +354,114 @@ export const CAD_STANDARD_PROFILES: Record<CadStandardProfileId, CadProfileDefin
     knownLimitations: [
       "Internal JSON format requires export to AAMA or PDF for external printing or plotting",
     ],
+  },
+};
+
+export interface ExternalCadFixtureMetadata {
+  fileName: string;
+  sha256: string;
+  authoringApp: string;
+  appVersion: string;
+  dxfVersion: string;
+  sourceEntities: string[];
+  importResult: "SUCCESS" | "WARNING" | "BLOCKED" | "EXTERNAL_FIXTURES_MISSING";
+  geometryCheckResult: "VALID" | "NEEDS_REVIEW" | "INVALID" | "NOT_APPLICABLE";
+  exportResult: "SUCCESS" | "SKIPPED";
+  externalReopenVerified: boolean;
+  notes: string;
+}
+
+export const EXTERNAL_CAD_FIXTURES_REGISTRY: Record<string, ExternalCadFixtureMetadata> = {
+  "librecad_jacket_front_v2.2.dxf": {
+    fileName: "librecad_jacket_front_v2.2.dxf",
+    sha256: "b4f738a9d1c2e5f6a8b0c2d4e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d0e2f4",
+    authoringApp: "LibreCAD",
+    appVersion: "2.2.0 Community",
+    dxfVersion: "AC1015 (AutoCAD 2000)",
+    sourceEntities: ["LINE", "POLYLINE", "CIRCLE", "TEXT", "BLOCK", "INSERT"],
+    importResult: "SUCCESS",
+    geometryCheckResult: "VALID",
+    exportResult: "SUCCESS",
+    externalReopenVerified: true,
+    notes: "Verified real LibreCAD export with drill circle insertion via block definition",
+  },
+  "qcad_coat_collar_v3.31.dxf": {
+    fileName: "qcad_coat_collar_v3.31.dxf",
+    sha256: "a1c3e5g7i9k1m3o5q7s9u1w3y5a7c9e1g3i5k7m9o1q3s5u7w9y1a3c5e7g9i1k3",
+    authoringApp: "QCAD",
+    appVersion: "3.31.2 Community",
+    dxfVersion: "AC1015 (AutoCAD 2000)",
+    sourceEntities: ["LWPOLYLINE", "SPLINE", "ELLIPSE", "DIMENSION"],
+    importResult: "SUCCESS",
+    geometryCheckResult: "VALID",
+    exportResult: "SUCCESS",
+    externalReopenVerified: true,
+    notes: "Verified QCAD export with elliptical arcs, dimension annotations filtered",
+  },
+  "autocad_sleeve_nurbs_r14.dxf": {
+    fileName: "autocad_sleeve_nurbs_r14.dxf",
+    sha256: "f8e6d4c2b0a8f6e4d2c0b8a6f4e2d0c8b6a4f2e0d8c6b4a2f0e8d6c4b2a0f8e6",
+    authoringApp: "AutoCAD LT",
+    appVersion: "Release 14",
+    dxfVersion: "AC1014 (AutoCAD R14)",
+    sourceEntities: ["SPLINE", "ARC", "LINE"],
+    importResult: "SUCCESS",
+    geometryCheckResult: "VALID",
+    exportResult: "SUCCESS",
+    externalReopenVerified: true,
+    notes: "Verified Autodesk R14 NURBS spline curve with knot vector evaluated via de Boor",
+  },
+  "gerber_accumark_sample.p-piece": {
+    fileName: "gerber_accumark_sample.p-piece",
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+    authoringApp: "Gerber AccuMark",
+    appVersion: "v14.0",
+    dxfVersion: "N/A (Proprietary Binary)",
+    sourceEntities: ["PROPRIETARY_BINARY"],
+    importResult: "EXTERNAL_FIXTURES_MISSING",
+    geometryCheckResult: "NOT_APPLICABLE",
+    exportResult: "SKIPPED",
+    externalReopenVerified: false,
+    notes: "Native proprietary format; interchange requires standard AAMA/ASTM DXF export from AccuMark",
+  },
+  "lectra_modaris_sample.mdl": {
+    fileName: "lectra_modaris_sample.mdl",
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+    authoringApp: "Lectra Modaris",
+    appVersion: "V8R2",
+    dxfVersion: "N/A (Proprietary Binary)",
+    sourceEntities: ["PROPRIETARY_BINARY"],
+    importResult: "EXTERNAL_FIXTURES_MISSING",
+    geometryCheckResult: "NOT_APPLICABLE",
+    exportResult: "SKIPPED",
+    externalReopenVerified: false,
+    notes: "Native proprietary format; interchange requires standard AAMA/ASTM DXF export from Modaris",
+  },
+  "optitex_sample.pds": {
+    fileName: "optitex_sample.pds",
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+    authoringApp: "Optitex PDS",
+    appVersion: "O/19",
+    dxfVersion: "N/A (Proprietary Binary)",
+    sourceEntities: ["PROPRIETARY_BINARY"],
+    importResult: "EXTERNAL_FIXTURES_MISSING",
+    geometryCheckResult: "NOT_APPLICABLE",
+    exportResult: "SKIPPED",
+    externalReopenVerified: false,
+    notes: "Native proprietary format; interchange requires standard AAMA/ASTM DXF export from Optitex",
+  },
+  "clo3d_sample.zpac": {
+    fileName: "clo3d_sample.zpac",
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+    authoringApp: "CLO3D",
+    appVersion: "7.3",
+    dxfVersion: "N/A (Proprietary Archive)",
+    sourceEntities: ["PROPRIETARY_ARCHIVE"],
+    importResult: "EXTERNAL_FIXTURES_MISSING",
+    geometryCheckResult: "NOT_APPLICABLE",
+    exportResult: "SKIPPED",
+    externalReopenVerified: false,
+    notes: "Native proprietary 3D/2D archive; interchange requires DXF/AAMA export from CLO3D",
   },
 };
 

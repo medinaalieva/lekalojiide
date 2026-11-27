@@ -26,6 +26,11 @@ export interface RawDxfSplineParameters {
   fitTolerance?: number;
 }
 
+export type CurveRepresentationStatus =
+  | "EXACT_PARAMETRIC"
+  | "APPROXIMATED_CURVE"
+  | "UNSUPPORTED_CURVE";
+
 export interface SplineEvaluationResult {
   points: Point2D[];
   degree: number;
@@ -35,8 +40,11 @@ export interface SplineEvaluationResult {
   weightsCount: number;
   fitPointsCount: number;
   maxDeviationMm: number;
-  evaluationMethod: "DE_BOOR_EXACT" | "NURBS_RATIONAL_EXACT" | "CATMULL_ROM_APPROXIMATED";
-  status: "EXACT_PARAMETRIC" | "APPROXIMATED_CURVE";
+  evaluationMethod: "DE_BOOR_EXACT" | "NURBS_RATIONAL_EXACT" | "CATMULL_ROM_APPROXIMATED" | "UNSUPPORTED";
+  status: CurveRepresentationStatus;
+  parametricStatus: "EXACT_PARAMETRIC" | "UNSUPPORTED_CURVE";
+  discretizedStatus: "APPROXIMATED_CURVE" | "UNSUPPORTED_CURVE";
+  isParametricPreserved: boolean;
   warning?: string;
   originalParameters: RawDxfSplineParameters;
 }
@@ -54,10 +62,29 @@ export class NurbsSplineEvaluator {
       : ctrlPts.map(() => 1.0);
     const fitPts = spline.fitPoints || [];
 
-    // Case 1: Standard or Rational B-Spline with valid knot vector and control points
-    const n = ctrlPts.length - 1;
-    const m = knots.length - 1;
+    // Verify knot vector monotonicity if provided
+    const isKnotMonotonic = knots.length === 0 || knots.every((val, idx) => idx === 0 || val >= knots[idx - 1]);
+    if (!isKnotMonotonic) {
+      return {
+        points: [],
+        degree,
+        isRational: false,
+        controlPointsCount: ctrlPts.length,
+        knotVectorCount: knots.length,
+        weightsCount: weights.length,
+        fitPointsCount: fitPts.length,
+        maxDeviationMm: 999.0,
+        evaluationMethod: "UNSUPPORTED",
+        status: "UNSUPPORTED_CURVE",
+        parametricStatus: "UNSUPPORTED_CURVE",
+        discretizedStatus: "UNSUPPORTED_CURVE",
+        isParametricPreserved: false,
+        warning: "Ошибка: Вектор узлов SPLINE не является монотонно возрастающим (UNSUPPORTED_CURVE)",
+        originalParameters: spline,
+      };
+    }
 
+    // Case 1: Standard or Rational B-Spline with valid knot vector and control points
     if (ctrlPts.length >= degree + 1 && knots.length >= ctrlPts.length + degree + 1) {
       const isRational = spline.isRational || weights.some((w) => Math.abs(w - 1.0) > 1e-4);
       const points = this.evaluateDeBoor(ctrlPts, knots, weights, degree, isRational, 40);
@@ -74,6 +101,9 @@ export class NurbsSplineEvaluator {
         maxDeviationMm: maxDeviation,
         evaluationMethod: isRational ? "NURBS_RATIONAL_EXACT" : "DE_BOOR_EXACT",
         status: maxDeviation <= 0.05 ? "EXACT_PARAMETRIC" : "APPROXIMATED_CURVE",
+        parametricStatus: "EXACT_PARAMETRIC",
+        discretizedStatus: "APPROXIMATED_CURVE",
+        isParametricPreserved: true,
         warning: maxDeviation > 0.05
           ? `Предупреждение: Аппроксимация SPLINE превысила допуск 0.05 мм (максимальное отклонение: ${maxDeviation.toFixed(3)} мм)`
           : undefined,
@@ -98,12 +128,15 @@ export class NurbsSplineEvaluator {
         maxDeviationMm: maxDeviation,
         evaluationMethod: "CATMULL_ROM_APPROXIMATED",
         status: "APPROXIMATED_CURVE",
+        parametricStatus: "UNSUPPORTED_CURVE",
+        discretizedStatus: "APPROXIMATED_CURVE",
+        isParametricPreserved: false,
         warning: `SPLINE без полного вектора узлов преобразован через интерполяцию (APPROXIMATED CURVE, max deviation: ${maxDeviation.toFixed(3)} мм)`,
         originalParameters: spline,
       };
     }
 
-    // Fallback: Degenerate single point or empty
+    // Fallback: Degenerate or corrupted spline
     const fallbackPts = ctrlPts.length > 0 ? ctrlPts : fitPts;
     return {
       points: fallbackPts,
@@ -114,9 +147,12 @@ export class NurbsSplineEvaluator {
       weightsCount: weights.length,
       fitPointsCount: fitPts.length,
       maxDeviationMm: 0,
-      evaluationMethod: "CATMULL_ROM_APPROXIMATED",
-      status: "APPROXIMATED_CURVE",
-      warning: "Вырожденный сплайн с недостаточным числом точек",
+      evaluationMethod: "UNSUPPORTED",
+      status: "UNSUPPORTED_CURVE",
+      parametricStatus: "UNSUPPORTED_CURVE",
+      discretizedStatus: "UNSUPPORTED_CURVE",
+      isParametricPreserved: false,
+      warning: "Вырожденный или повреждённый сплайн с недостаточным числом точек (UNSUPPORTED_CURVE)",
       originalParameters: spline,
     };
   }

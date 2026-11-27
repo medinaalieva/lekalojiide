@@ -51,6 +51,7 @@ export interface PatternPieceGeometry {
   notches?: Notch2D[];
   internalLines?: InternalLine2D[];
   seamPoints?: Point2D[];
+  metadata?: any;
 }
 
 export interface GradingRuleInput {

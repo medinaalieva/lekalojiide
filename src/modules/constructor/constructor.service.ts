@@ -847,6 +847,32 @@ export class ConstructorService {
         }
       }
 
+      // Condition 8: Production Gatekeeper profile safety, unknown contour entities & curve fidelity
+      for (const piece of project.pieces) {
+        const baseGeo = piece.geometryJson as any;
+        const meta = baseGeo?.metadata;
+        if (meta?.hasAmbiguousProfile) {
+          blockingReasons.push(
+            `Деталь «${piece.name}» импортирована с неоднозначным CAD-профилем (AMBIGUOUS_PROFILE). Требуется явное указание профиля.`
+          );
+        }
+        if (meta?.layerMappingError) {
+          blockingReasons.push(
+            `Деталь «${piece.name}» содержит ошибку назначения CAD-слоёв: ${meta.layerMappingError}`
+          );
+        }
+        if (meta?.hasCriticalUnsupportedEntities || meta?.hasUnknownContourEntities) {
+          blockingReasons.push(
+            `Деталь «${piece.name}» содержит неизвестные CAD-сущности на контуре реза. Автоматический экспорт заблокирован.`
+          );
+        }
+        if (meta?.hasUnsupportedCurves) {
+          blockingReasons.push(
+            `Деталь «${piece.name}» содержит неподдерживаемые или искажённые кривые (UNSUPPORTED_CURVE) без утверждения конструктором.`
+          );
+        }
+      }
+
       if (blockingReasons.length > 0) {
         throw new BadRequestError(
           "PRODUCTION_EXPORT_BLOCKED",
