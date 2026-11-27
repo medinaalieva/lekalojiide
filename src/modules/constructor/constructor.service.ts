@@ -837,6 +837,16 @@ export class ConstructorService {
         }
       }
 
+      // Condition 7: Check for unreviewed geometry gaps or reviewStatus === 'NEEDS_REVIEW'
+      for (const piece of project.pieces) {
+        const baseGeo = piece.geometryJson as any;
+        if (baseGeo?.metadata?.hasUnreviewedGaps || baseGeo?.metadata?.reviewStatus === "NEEDS_REVIEW") {
+          blockingReasons.push(
+            `Деталь «${piece.name}» содержит неутверждённые разрывы геометрии (NEEDS_REVIEW). Производственный экспорт заблокирован до подтверждения конструктором.`
+          );
+        }
+      }
+
       if (blockingReasons.length > 0) {
         throw new BadRequestError(
           "PRODUCTION_EXPORT_BLOCKED",
@@ -1526,7 +1536,10 @@ export class ConstructorService {
     let parseResult: any = null;
 
     if (format.includes("DXF")) {
-      parseResult = DxfImporter.parse(rawContent);
+      parseResult = DxfImporter.parse(rawContent, {
+        normalizeToOrigin: true,
+        profileId: (options as any)?.profileId,
+      });
     } else if (format.includes("SVG")) {
       parseResult = SvgImporter.parse(rawContent);
     } else if (format.includes("PDF")) {
@@ -1570,7 +1583,16 @@ export class ConstructorService {
 
       let order = 1;
       for (const piece of parseResult.pieces) {
-        const geo = piece.geometry;
+        const geo = {
+          ...piece.geometry,
+          metadata: {
+            profileId: parseResult.profile?.profileId,
+            reviewStatus: piece.reviewStatus,
+            hasUnreviewedGaps: piece.hasUnreviewedGaps,
+            gaps: piece.gaps,
+            splineFidelityReport: piece.splineFidelityReport,
+          },
+        };
         const pts = geo.points || [];
         const areaMm2 = PatternGeometryEngine.computeAreaMm2(pts);
         const perimeterMm = PatternGeometryEngine.computePerimeterMm(pts);
@@ -1612,7 +1634,12 @@ export class ConstructorService {
       format: asset.format,
       checksumSha256: asset.checksumSha256,
       previewOnly: !!options?.previewOnly,
+      profile: parseResult.profile,
       parseResult,
+      detectedGaps: parseResult.detectedGaps || [],
+      hasUnreviewedGaps: parseResult.hasUnreviewedGaps || false,
+      unreviewedGapsCount: parseResult.unreviewedGapsCount || 0,
+      gradeRulesParsed: parseResult.gradeRulesParsed,
       createdPiecesCount: createdPieces.length,
       createdPieces,
     };

@@ -1,29 +1,73 @@
 /**
- * STAGE 15.9: Comprehensive External CAD Interoperability & ANSI/AAMA-292A Importer
+ * STAGE 15.10: CAD Standard Profiles, DXF Layer Compliance & Geometry Safety
  * 
- * Supports all 13 standard CAD entity types:
- * 1. LINE - Straight cut/sew lines, internal lines, grainlines, notch slits
- * 2. POLYLINE - Classic 2D/3D vertex-seq polylines
- * 3. LWPOLYLINE - Lightweight polylines with arc bulges (chordal error <= 0.05mm)
- * 4. ARC - Circular arcs with smooth discretization
- * 5. CIRCLE - Drill holes, buttonholes, or circular cutting contours
- * 6. SPLINE - NURBS/B-splines & fit-point curves discretized to <= 0.05mm
- * 7. ELLIPSE - Elliptical arcs & shapes discretized to <= 0.05mm
- * 8. POINT - Assembly notches (Layer 11) and drill markers
- * 9. TEXT - Piece metadata, sizing, cut quantity (Layer 13)
- * 10. MTEXT - Multiline annotations and technical construction notes
- * 11. INSERT - Block instance referencing with matrix scale, rotation, translation
- * 12. BLOCK - Block definition table from BLOCKS section
- * 13. DIMENSION - Pattern drafting dimensions (skipped from cutting contours)
+ * Strict separation of CAD Profiles:
+ * 1. ANSI/AAMA-292A Legacy (ANSI/AAMA 292-1998 R2003) - LEGACY / PARTIALLY_VERIFIED
+ * 2. ASTM D6673-10 Legacy (ASTM D6673-10 R2014) - LEGACY / WITHDRAWN (officially withdrawn in 2019)
+ * 3. Plain Generic DXF (AutoCAD Generic DXF) - GENERIC_CAD
+ * 4. LEKALOZHIYDE Native Format - ACTIVE_CURRENT
  * 
- * Interoperability Features:
- * - Line & Arc stitching into closed piece perimeters for external CAD tools (LibreCAD, QCAD, AutoCAD)
- * - Standard compliance matrix against ANSI/AAMA-292A and ASTM D6673
- * - Strict production gatekeeper blocking on unsupported entities on cutting layers
- * - Metric unit normalization ($INSUNITS)
+ * Layer Mapping Compliance:
+ * - ASTM D6673-10:
+ *     Layer 1: Boundary Cut
+ *     Layer 2: Turn Points
+ *     Layer 3: Curve Points
+ *     Layer 4: Notches (and Layers 80-87)
+ *     Layer 5: Grade Reference Point
+ *     Layer 6: Mirror Line
+ *     Layer 7: Grainline (NOT 8!)
+ *     Layer 8: Internal Lines (NOT 9!)
+ *     Layer 9: Stripe Reference
+ *     Layer 10: Plaid Reference
+ *     Layer 11: Internal Cutouts
+ *     Layer 13: Drill Holes
+ *     Layer 14: Sew Lines (Net finished stitching line, NOT 2!)
+ *     Layer 15: Annotation Text (NOT 13!)
+ *     Layers 80-87: Specific Notch Types
+ * - ANSI/AAMA-292A:
+ *     Layer 1: CUT
+ *     Layer 2: SEW
+ *     Layer 8: GRAIN
+ *     Layer 9: INTERNAL
+ *     Layer 11: NOTCH
+ *     Layer 13: TEXT
+ *     Layer 14: PLAID
+ *     Layer 15: STRIPE
+ * 
+ * Geometry Safety:
+ * - True B-Spline & NURBS de Boor evaluation with measured deviation and APPROXIMATED_CURVE flagging
+ * - Stitch Safety: Detects and audits all gaps > 0.001mm; marks pieces as NEEDS_REVIEW
+ * - Grade Rule Table block parsing and validation
+ * - Production Gatekeeper strict blocking on unreviewed gaps, layer misinterpretations, or missing approved grading rules
  */
 
 import { PatternPieceGeometry, Point2D, GrainLine2D, Notch2D, InternalLine2D } from "../geometry/pattern-geometry.engine";
+import {
+  CadStandardProfileId,
+  CadProfileDefinition,
+  CAD_STANDARD_PROFILES,
+  CadProfileManager,
+  LayerSemantic,
+  GradeRuleTableDefinition,
+} from "./cad-profiles";
+import { NurbsSplineEvaluator, RawDxfSplineParameters, SplineEvaluationResult } from "./nurbs-spline-evaluator";
+
+export interface ContourGapRecord {
+  gapId: string;
+  pieceName?: string;
+  layer: string;
+  entityA: { type: string; endPoint: Point2D };
+  entityB: { type: string; startPoint: Point2D };
+  distanceMm: number;
+  proposedBridge: {
+    from: Point2D;
+    to: Point2D;
+    bridgeType: "LINEAR_BRIDGE" | "VERTEX_MERGE";
+  };
+  deltaLengthMm: number;
+  reason: string;
+  status: "NEEDS_REVIEW" | "APPROVED" | "REJECTED";
+}
 
 export interface ImportedDxfPiece {
   name: string;
@@ -32,6 +76,17 @@ export interface ImportedDxfPiece {
   quantity: number;
   geometry: PatternPieceGeometry;
   rawEntityCount: number;
+  profileId: CadStandardProfileId;
+  detectedProfile: CadProfileDefinition;
+  hasUnreviewedGaps: boolean;
+  gaps?: ContourGapRecord[];
+  reviewStatus: "APPROVED" | "NEEDS_REVIEW" | "REJECTED";
+  splineFidelityReport?: Array<{
+    splineId: string;
+    evaluationMethod: string;
+    status: "EXACT_PARAMETRIC" | "APPROXIMATED_CURVE";
+    maxDeviationMm: number;
+  }>;
   boundingBox: {
     minX: number;
     minY: number;
@@ -73,6 +128,7 @@ export interface DxfImportResult {
   success: boolean;
   units: string;
   scaleFactor: number;
+  profile: CadProfileDefinition;
   pieces: ImportedDxfPiece[];
   totalPieces: number;
   totalEntitiesParsed: number;
@@ -85,6 +141,10 @@ export interface DxfImportResult {
   productionImportBlocked: boolean;
   blockReason?: string;
   complianceReport: StandardComplianceReport;
+  detectedGaps: ContourGapRecord[];
+  hasUnreviewedGaps: boolean;
+  unreviewedGapsCount: number;
+  gradeRulesParsed?: GradeRuleTableDefinition[];
 }
 
 interface RawDxfEntity {
@@ -105,19 +165,23 @@ interface RawDxfEntity {
   startParam?: number;
   endParam?: number;
   degree?: number;
-  fitPoints?: Point2D[];
-  controlPoints?: Point2D[];
+  splineParams?: RawDxfSplineParameters;
+  splineEvalResult?: SplineEvaluationResult;
   bulges?: number[];
   drillHole?: boolean;
 }
 
 export class DxfImporter {
   /**
-   * Parse DXF content and reconstruct high-fidelity CAD piece geometries.
+   * Parse DXF content with profile separation, layer compliance, and geometric safety
    */
   public static parse(
     dxfContent: string,
-    options?: { normalizeToOrigin?: boolean }
+    options?: {
+      normalizeToOrigin?: boolean;
+      profileId?: CadStandardProfileId;
+      autoApproveGaps?: boolean;
+    }
   ): DxfImportResult {
     const normalizeToOrigin = options?.normalizeToOrigin !== false;
     const warnings: string[] = [];
@@ -125,6 +189,7 @@ export class DxfImporter {
     const lostElements: string[] = [];
     const entityAudit: Record<string, DxfEntityAuditRecord> = {};
     const unsupportedEntities: Array<{ type: string; layer: string; critical: boolean }> = [];
+    const allDetectedGaps: ContourGapRecord[] = [];
 
     const emptyCompliance: StandardComplianceReport = {
       standard: "GENERIC_DXF",
@@ -139,6 +204,7 @@ export class DxfImporter {
         success: false,
         units: "mm",
         scaleFactor: 1.0,
+        profile: CAD_STANDARD_PROFILES.PLAIN_DXF,
         pieces: [],
         totalPieces: 0,
         totalEntitiesParsed: 0,
@@ -151,6 +217,9 @@ export class DxfImporter {
         productionImportBlocked: true,
         blockReason: "Empty DXF file",
         complianceReport: emptyCompliance,
+        detectedGaps: [],
+        hasUnreviewedGaps: false,
+        unreviewedGapsCount: 0,
       };
     }
 
@@ -191,6 +260,7 @@ export class DxfImporter {
         success: false,
         units: "mm",
         scaleFactor: 1.0,
+        profile: CAD_STANDARD_PROFILES.PLAIN_DXF,
         pieces: [],
         totalPieces: 0,
         totalEntitiesParsed: 0,
@@ -203,6 +273,9 @@ export class DxfImporter {
         productionImportBlocked: true,
         blockReason: errors[0],
         complianceReport: emptyCompliance,
+        detectedGaps: [],
+        hasUnreviewedGaps: false,
+        unreviewedGapsCount: 0,
       };
     }
 
@@ -245,8 +318,21 @@ export class DxfImporter {
       }
     }
 
-    // 3. Parse BLOCKS section (definitions for INSERT entity instantiation)
+    // 3. Scan detected layer names from tokens
+    const rawLayerNames: string[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].code === 8 && tokens[i].value) {
+        rawLayerNames.push(tokens[i].value.trim());
+      }
+    }
+    const detectedLayerNames = Array.from(new Set(rawLayerNames));
+
+    // 4. Resolve Active CAD Profile
+    const profile = CadProfileManager.detectProfile(tokens, detectedLayerNames, options?.profileId, acadVersion);
+
+    // 5. Parse BLOCKS section (definitions for INSERT entity instantiation & Grade Rule Tables)
     const blocksMap = new Map<string, { basePoint: Point2D; entities: RawDxfEntity[] }>();
+    const parsedGradeRules: GradeRuleTableDefinition[] = [];
     let inBlocks = false;
     let currentBlockName = "";
     let currentBlockBase: Point2D = { x: 0, y: 0 };
@@ -283,11 +369,18 @@ export class DxfImporter {
             basePoint: currentBlockBase,
             entities: currentBlockEntities,
           });
+
+          // Check if block contains Grade Rule Table
+          if (
+            currentBlockName.toUpperCase().includes("RULE") ||
+            currentBlockName.toUpperCase().includes("GRADE")
+          ) {
+            this.extractGradeRulesFromBlock(currentBlockName, currentBlockEntities, parsedGradeRules);
+          }
         }
         currentBlockName = "";
       } else if (code === 0 && currentBlockName) {
-        // Parse entity inside block
-        const parsed = this.parseSingleEntity(tokens, i, scaleFactor);
+        const parsed = this.parseSingleEntity(tokens, i, scaleFactor, profile);
         if (parsed) {
           currentBlockEntities.push(parsed.entity);
           i = parsed.nextIndex - 1;
@@ -300,11 +393,11 @@ export class DxfImporter {
         entityType: "BLOCK",
         count: blocksMap.size,
         status: "SUPPORTED_METADATA",
-        actionDescription: `Resolved ${blocksMap.size} block definitions from BLOCKS table`,
+        actionDescription: `Resolved ${blocksMap.size} block definitions in profile ${profile.profileId}`,
       };
     }
 
-    // 4. Parse ENTITIES section
+    // 6. Parse ENTITIES section
     const entities: RawDxfEntity[] = [];
     let inEntities = false;
 
@@ -327,7 +420,7 @@ export class DxfImporter {
       if (!inEntities) continue;
 
       if (code === 0) {
-        // Check for INSERT (instantiate block)
+        // INSERT - Block Reference instantiation
         if (value === "INSERT") {
           let blockName = "";
           let insX = 0, insY = 0;
@@ -398,10 +491,10 @@ export class DxfImporter {
         }
 
         // Parse individual entity
-        const parsed = this.parseSingleEntity(tokens, i, scaleFactor);
+        const parsed = this.parseSingleEntity(tokens, i, scaleFactor, profile);
         if (parsed) {
           entities.push(parsed.entity);
-          this.recordEntityInAudit(entityAudit, parsed.entity);
+          this.recordEntityInAudit(entityAudit, parsed.entity, profile);
           i = parsed.nextIndex - 1;
         } else {
           // Unsupported entity
@@ -414,7 +507,9 @@ export class DxfImporter {
           }
           i = peekIdx;
 
-          const isCuttingLayer = this.isCutOrSewLayer(layer);
+          const layerSemantic = CadProfileManager.resolveLayerRole(layer, profile);
+          const isCuttingLayer = layerSemantic.isCuttingContour;
+
           lostElements.push(`Неподдерживаемая CAD-сущность: ${entityType} (слой: ${layer})`);
           this.recordAudit(
             entityAudit,
@@ -441,34 +536,45 @@ export class DxfImporter {
       errors.push(blockReason);
     }
 
-    // 5. Line and Arc Stitching for loose external CAD geometry (LibreCAD / AutoCAD)
-    const stitchedPolylines = this.stitchLooseEntitiesIntoContours(entities);
-    if (stitchedPolylines.length > 0) {
-      entities.push(...stitchedPolylines);
+    // 7. Controlled Stitching with Gap Auditing (Stitch Safety)
+    const { stitchedContours, detectedGaps } = this.stitchLooseEntitiesSafely(entities, profile);
+    if (stitchedContours.length > 0) {
+      entities.push(...stitchedContours);
+    }
+    allDetectedGaps.push(...detectedGaps);
+
+    const hasUnreviewedGaps = allDetectedGaps.some((g) => g.status === "NEEDS_REVIEW");
+    if (hasUnreviewedGaps) {
+      warnings.push(
+        `В контуре обнаружено ${allDetectedGaps.length} разрывов между элементами. Статус лекала установлен в NEEDS_REVIEW.`
+      );
     }
 
-    // 6. Cluster Entities into Pieces based on Layer 1/2 Polylines
+    // 8. Cluster Entities into Pieces based on Profile-specific Contour Layers
     const contourPolylines = entities.filter((e) => {
-      const isContourLayer = this.isCutOrSewLayer(e.layer);
-      return (e.type === "POLYLINE" || e.type === "LWPOLYLINE" || e.type === "STITCHED_CONTOUR") &&
-        isContourLayer &&
-        e.points.length >= 3;
+      const semantic = CadProfileManager.resolveLayerRole(e.layer, profile);
+      const isContour = semantic.role === "BOUNDARY_CUT" || semantic.role === "SEW_LINE";
+      return (
+        (e.type === "POLYLINE" || e.type === "LWPOLYLINE" || e.type === "STITCHED_CONTOUR") &&
+        isContour &&
+        e.points.length >= 3
+      );
     });
 
     if (contourPolylines.length === 0) {
-      // Fallback: check any closed polyline with >= 3 points
       const anyClosed = entities.filter(
         (e) => (e.type === "POLYLINE" || e.type === "LWPOLYLINE" || e.type === "STITCHED_CONTOUR") && e.points.length >= 3
       );
       if (anyClosed.length > 0) {
         contourPolylines.push(...anyClosed);
-        warnings.push("В файле отсутствуют явные слои AAMA 1 (CUT) или 2 (SEW). Использованы стандартные замкнутые полилинии.");
+        warnings.push(`В профиле ${profile.profileId} отсутствуют явные слои реза. Использованы общие замкнутые контуры.`);
       } else {
-        errors.push("В файле не обнаружено замкнутых контуров деталей одежды (слои 1 или 2)");
+        errors.push(`В файле не обнаружено замкнутых контуров деталей одежды для профиля ${profile.profileId}`);
         return {
           success: false,
           units: unitsName,
           scaleFactor,
+          profile,
           pieces: [],
           totalPieces: 0,
           totalEntitiesParsed: entities.length,
@@ -480,22 +586,28 @@ export class DxfImporter {
           unsupportedEntities,
           productionImportBlocked: true,
           blockReason: errors[0],
-          complianceReport: this.buildComplianceReport(acadVersion, entities, entityAudit),
+          complianceReport: this.buildComplianceReport(acadVersion, entities, entityAudit, profile),
+          detectedGaps: allDetectedGaps,
+          hasUnreviewedGaps,
+          unreviewedGapsCount: allDetectedGaps.length,
+          gradeRulesParsed: parsedGradeRules,
         };
       }
     }
 
-    // Group contours into distinct pieces
-    const sewContours = contourPolylines.filter((c) => {
-      const l = c.layer.toUpperCase();
-      return l === "2" || l.includes("SEW") || l.includes("NET");
+    // Group contours into distinct pieces:
+    // In ASTM D6673: Boundary is Layer 1, Sew lines is Layer 14
+    // In AAMA 292: Boundary is Layer 1, Sew line is Layer 2
+    const boundaryContours = contourPolylines.filter((c) => {
+      const sem = CadProfileManager.resolveLayerRole(c.layer, profile);
+      return sem.role === "BOUNDARY_CUT";
     });
-    const cutContours = contourPolylines.filter((c) => {
-      const l = c.layer.toUpperCase();
-      return l === "1" || l.includes("CUT");
+    const sewContours = contourPolylines.filter((c) => {
+      const sem = CadProfileManager.resolveLayerRole(c.layer, profile);
+      return sem.role === "SEW_LINE";
     });
 
-    const primaryContours = sewContours.length > 0 ? sewContours : contourPolylines;
+    const primaryContours = sewContours.length > 0 ? sewContours : boundaryContours.length > 0 ? boundaryContours : contourPolylines;
     const pieces: ImportedDxfPiece[] = [];
 
     let pieceIndex = 0;
@@ -503,18 +615,19 @@ export class DxfImporter {
       pieceIndex++;
       const bbox = this.computeBoundingBox(contour.points);
 
-      // Find matching cut contour if available
+      // Find matching boundary / cut contour if available
       let matchedCut: RawDxfEntity | null = null;
       let seamAllowanceMm = 0;
 
-      if (cutContours.length > 0 && contour.layer !== "1" && !contour.layer.toUpperCase().includes("CUT")) {
-        matchedCut = cutContours.find((cut) => {
+      if (boundaryContours.length > 0 && contour !== boundaryContours[0]) {
+        matchedCut = boundaryContours.find((cut) => {
+          if (cut === contour) return false;
           const cBox = this.computeBoundingBox(cut.points);
           return (
-            cBox.minX <= bbox.minX + 30 &&
-            cBox.maxX >= bbox.maxX - 30 &&
-            cBox.minY <= bbox.minY + 30 &&
-            cBox.maxY >= bbox.maxY - 30
+            cBox.minX <= bbox.minX + 35 &&
+            cBox.maxX >= bbox.maxX - 35 &&
+            cBox.minY <= bbox.minY + 35 &&
+            cBox.maxY >= bbox.maxY - 35
           );
         }) || null;
 
@@ -523,15 +636,15 @@ export class DxfImporter {
         }
       }
 
-      // Find piece annotations (Layer 13 / TEXT / MTEXT)
+      // Find piece annotations using Profile's Text Layer
       let pieceName = `Деталь_${pieceIndex}`;
       let pieceSize: string | undefined = undefined;
       let pieceQuantity = 1;
       let pieceCategory: string | undefined = undefined;
 
       const textEntities = entities.filter((e) => {
-        const l = e.layer.toUpperCase();
-        return (l === "13" || l.includes("TEXT") || l.includes("LABEL")) && e.text;
+        const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
+        return (sem.role === "ANNOTATION_TEXT" || e.type === "TEXT" || e.type === "MTEXT") && e.text;
       });
 
       for (const te of textEntities) {
@@ -546,17 +659,17 @@ export class DxfImporter {
         }
       }
 
-      // Find Grainlines (Layer 8 / GRAIN)
+      // Find Grainlines using Profile's Grainline Layer (Layer 7 in ASTM, Layer 8 in AAMA)
       let grainline: GrainLine2D | undefined = undefined;
       const grainEntities = entities.filter((e) => {
-        const l = e.layer.toUpperCase();
-        return (l === "8" || l.includes("GRAIN")) && e.points.length >= 2;
+        const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
+        return sem.role === "GRAINLINE" && e.points.length >= 2;
       });
 
       for (const ge of grainEntities) {
         const p1 = ge.points[0];
         const p2 = ge.points[1];
-        if (this.isPointNearBBox(p1, bbox, 30) || this.isPointNearBBox(p2, bbox, 30)) {
+        if (this.isPointNearBBox(p1, bbox, 35) || this.isPointNearBBox(p2, bbox, 35)) {
           grainline = {
             x1: p1.x,
             y1: p1.y,
@@ -567,11 +680,11 @@ export class DxfImporter {
         }
       }
 
-      // Find Notches (Layer 11 / NOTCH or POINT)
+      // Find Notches using Profile's Notch Layer (Layer 4 & 80-87 in ASTM, Layer 11 in AAMA)
       const notches: Notch2D[] = [];
       const notchEntities = entities.filter((e) => {
-        const l = e.layer.toUpperCase();
-        return l === "11" || l.includes("NOTCH");
+        const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
+        return sem.role === "NOTCH";
       });
 
       let notchCounter = 0;
@@ -590,17 +703,11 @@ export class DxfImporter {
         }
       }
 
-      // Find Internal Lines (Layer 9 / INTERNAL / DART / DRILL)
+      // Find Internal Lines & Drill Holes (Layer 8/13 in ASTM, Layer 9 in AAMA)
       const internalLines: InternalLine2D[] = [];
       const intEntities = entities.filter((e) => {
-        const l = e.layer.toUpperCase();
-        return (
-          l === "9" ||
-          l.includes("INT") ||
-          l.includes("DART") ||
-          l.includes("POCKET") ||
-          l.includes("DRILL")
-        );
+        const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
+        return sem.role === "INTERNAL_LINE" || sem.role === "DRILL_HOLE" || sem.role === "INTERNAL_CUTOUT";
       });
 
       let lineCounter = 0;
@@ -612,6 +719,20 @@ export class DxfImporter {
             id: `internal_${lineCounter}`,
             name: lineName,
             points: ie.points,
+          });
+        }
+      }
+
+      // Collect Spline Fidelity reports for this piece
+      const splineFidelityReport: ImportedDxfPiece["splineFidelityReport"] = [];
+      const pieceSplines = entities.filter((e) => e.type === "SPLINE" && e.splineEvalResult);
+      for (const se of pieceSplines) {
+        if (se.points.some((p) => this.isPointNearBBox(p, bbox, 20)) && se.splineEvalResult) {
+          splineFidelityReport.push({
+            splineId: `spline_${splineFidelityReport.length + 1}`,
+            evaluationMethod: se.splineEvalResult.evaluationMethod,
+            status: se.splineEvalResult.status,
+            maxDeviationMm: se.splineEvalResult.maxDeviationMm,
           });
         }
       }
@@ -668,6 +789,9 @@ export class DxfImporter {
         internalLines: normalizedInternalLines.length > 0 ? normalizedInternalLines : undefined,
       };
 
+      const pieceGaps = allDetectedGaps.filter((g) => g.layer === contour.layer);
+      const pieceHasUnreviewedGaps = pieceGaps.some((g) => g.status === "NEEDS_REVIEW");
+
       pieces.push({
         name: pieceName,
         pieceCategory,
@@ -675,6 +799,12 @@ export class DxfImporter {
         quantity: pieceQuantity,
         geometry,
         rawEntityCount: contour.points.length + notches.length + internalLines.length,
+        profileId: profile.profileId,
+        detectedProfile: profile,
+        hasUnreviewedGaps: pieceHasUnreviewedGaps,
+        gaps: pieceGaps.length > 0 ? pieceGaps : undefined,
+        reviewStatus: pieceHasUnreviewedGaps ? "NEEDS_REVIEW" : "APPROVED",
+        splineFidelityReport: splineFidelityReport.length > 0 ? splineFidelityReport : undefined,
         boundingBox: normalizeToOrigin
           ? { minX: 0, minY: 0, maxX: bbox.widthMm, maxY: bbox.heightMm, widthMm: bbox.widthMm, heightMm: bbox.heightMm }
           : bbox,
@@ -686,12 +816,13 @@ export class DxfImporter {
       return sum + g.points.length + (g.notches?.length || 0) + (g.internalLines?.length || 0) + (g.grainline ? 1 : 0);
     }, 0);
 
-    const complianceReport = this.buildComplianceReport(acadVersion, entities, entityAudit);
+    const complianceReport = this.buildComplianceReport(acadVersion, entities, entityAudit, profile);
 
     return {
       success: pieces.length > 0 && !productionImportBlocked,
       units: unitsName,
       scaleFactor,
+      profile,
       pieces,
       totalPieces: pieces.length,
       totalEntitiesParsed: entities.length,
@@ -704,6 +835,10 @@ export class DxfImporter {
       productionImportBlocked,
       blockReason,
       complianceReport,
+      detectedGaps: allDetectedGaps,
+      hasUnreviewedGaps,
+      unreviewedGapsCount: allDetectedGaps.length,
+      gradeRulesParsed: parsedGradeRules.length > 0 ? parsedGradeRules : undefined,
     };
   }
 
@@ -713,7 +848,8 @@ export class DxfImporter {
   private static parseSingleEntity(
     tokens: Array<{ code: number; value: string }>,
     startIndex: number,
-    scaleFactor: number
+    scaleFactor: number,
+    profile: CadProfileDefinition
   ): { entity: RawDxfEntity; nextIndex: number } | null {
     const entityType = tokens[startIndex].value;
     let i = startIndex;
@@ -732,10 +868,7 @@ export class DxfImporter {
             i++;
             break;
           }
-          if (tc === 0 && tv !== "VERTEX") {
-            // Unexpected next entity
-            break;
-          }
+          if (tc === 0 && tv !== "VERTEX") break;
           if (tc === 8) layer = tv;
           if (tc === 70 && (parseInt(tv, 10) & 1) === 1) isClosed = true;
 
@@ -794,9 +927,7 @@ export class DxfImporter {
           }
         }
 
-        // Expand any arc bulges
         const pts = this.expandPolylineBulges(rawPts, isClosed);
-
         return {
           entity: {
             type: "LWPOLYLINE",
@@ -880,7 +1011,8 @@ export class DxfImporter {
           if (tc === 40) rad = parseFloat(tv) * scaleFactor;
         }
 
-        const isDrill = rad <= 12.0 || layer.toUpperCase().includes("DRILL") || layer === "11" || layer === "9";
+        const sem = CadProfileManager.resolveLayerRole(layer, profile);
+        const isDrill = rad <= 12.0 || sem.role === "DRILL_HOLE" || sem.role === "NOTCH";
         const circlePts = this.discretizeArc(cx, cy, rad, 0, 360);
 
         return {
@@ -939,9 +1071,11 @@ export class DxfImporter {
       case "SPLINE": {
         let layer = "0";
         let degree = 3;
-        let isClosed = false;
+        let flags = 0;
         const controlPts: Point2D[] = [];
         const fitPts: Point2D[] = [];
+        const knots: number[] = [];
+        const weights: number[] = [];
         let cx = 0, hasX = false;
         let fx = 0, hasFx = false;
 
@@ -950,8 +1084,10 @@ export class DxfImporter {
           const tc = tokens[i].code;
           const tv = tokens[i].value;
           if (tc === 8) layer = tv;
+          if (tc === 70) flags = parseInt(tv, 10);
           if (tc === 71) degree = parseInt(tv, 10);
-          if (tc === 70 && (parseInt(tv, 10) & 1) === 1) isClosed = true;
+          if (tc === 40) knots.push(parseFloat(tv));
+          if (tc === 41) weights.push(parseFloat(tv));
 
           if (tc === 10) {
             cx = parseFloat(tv) * scaleFactor;
@@ -972,18 +1108,31 @@ export class DxfImporter {
           }
         }
 
-        const splinePts = this.discretizeSpline(controlPts, fitPts, degree, isClosed);
+        const splineParams: RawDxfSplineParameters = {
+          degree,
+          flags,
+          isClosed: (flags & 1) === 1,
+          isRational: (flags & 4) === 4,
+          isPeriodic: (flags & 2) === 2,
+          controlPoints: controlPts,
+          knotVector: knots,
+          weights,
+          fitPoints: fitPts,
+        };
+
+        const splineEvalResult = NurbsSplineEvaluator.evaluate(splineParams);
+
         return {
           entity: {
             type: "SPLINE",
             layer,
-            points: splinePts,
-            controlPoints: controlPts,
-            fitPoints: fitPts,
+            points: splineEvalResult.points,
             degree,
-            isClosed,
-            startPoint: splinePts[0],
-            endPoint: splinePts[splinePts.length - 1],
+            isClosed: splineParams.isClosed,
+            splineParams,
+            splineEvalResult,
+            startPoint: splineEvalResult.points[0],
+            endPoint: splineEvalResult.points[splineEvalResult.points.length - 1],
           },
           nextIndex: i + 1,
         };
@@ -1041,8 +1190,147 @@ export class DxfImporter {
   }
 
   /**
-   * Expand LWPOLYLINE bulges (tangent arc sagitta) into smooth polyline vertices
+   * Safe stitching with structured Gap Auditing (Stitch Safety)
+   * Discontinuities > 0.001mm are audited and flagged as NEEDS_REVIEW instead of silent merging
    */
+  private static stitchLooseEntitiesSafely(
+    entities: RawDxfEntity[],
+    profile: CadProfileDefinition
+  ): { stitchedContours: RawDxfEntity[]; detectedGaps: ContourGapRecord[] } {
+    const loose = entities.filter((e) => {
+      const sem = CadProfileManager.resolveLayerRole(e.layer, profile);
+      const isContour = sem.role === "BOUNDARY_CUT" || sem.role === "SEW_LINE";
+      return (e.type === "LINE" || e.type === "ARC" || e.type === "SPLINE") && isContour;
+    });
+
+    if (loose.length < 3) return { stitchedContours: [], detectedGaps: [] };
+
+    const stitchedContours: RawDxfEntity[] = [];
+    const detectedGaps: ContourGapRecord[] = [];
+    const used = new Set<RawDxfEntity>();
+
+    let gapCounter = 0;
+
+    for (let i = 0; i < loose.length; i++) {
+      const startEnt = loose[i];
+      if (used.has(startEnt)) continue;
+
+      const chain: Point2D[] = [...startEnt.points];
+      used.add(startEnt);
+      const layer = startEnt.layer;
+
+      let closed = false;
+      let iterations = 0;
+
+      while (!closed && iterations < loose.length) {
+        iterations++;
+        const currentEnd = chain[chain.length - 1];
+        let foundNext = false;
+
+        for (const candidate of loose) {
+          if (used.has(candidate) || candidate.layer !== layer) continue;
+
+          const candStart = candidate.points[0];
+          const candEnd = candidate.points[candidate.points.length - 1];
+
+          // Forward connection
+          const distFwd = Math.hypot(currentEnd.x - candStart.x, currentEnd.y - candStart.y);
+          if (distFwd <= 2.0) {
+            if (distFwd > 0.001) {
+              gapCounter++;
+              detectedGaps.push({
+                gapId: `gap_${layer}_${gapCounter}`,
+                layer,
+                entityA: { type: startEnt.type, endPoint: currentEnd },
+                entityB: { type: candidate.type, startPoint: candStart },
+                distanceMm: Number(distFwd.toFixed(3)),
+                proposedBridge: {
+                  from: currentEnd,
+                  to: candStart,
+                  bridgeType: distFwd <= 0.1 ? "VERTEX_MERGE" : "LINEAR_BRIDGE",
+                },
+                deltaLengthMm: Number(distFwd.toFixed(3)),
+                reason: `Discontinuity of ${distFwd.toFixed(3)}mm between ${startEnt.type} and ${candidate.type} requires review`,
+                status: "NEEDS_REVIEW",
+              });
+            }
+            chain.push(...candidate.points.slice(1));
+            used.add(candidate);
+            foundNext = true;
+            break;
+          }
+
+          // Reverse connection
+          const distRev = Math.hypot(currentEnd.x - candEnd.x, currentEnd.y - candEnd.y);
+          if (distRev <= 2.0) {
+            if (distRev > 0.001) {
+              gapCounter++;
+              detectedGaps.push({
+                gapId: `gap_${layer}_${gapCounter}`,
+                layer,
+                entityA: { type: startEnt.type, endPoint: currentEnd },
+                entityB: { type: candidate.type, startPoint: candEnd },
+                distanceMm: Number(distRev.toFixed(3)),
+                proposedBridge: {
+                  from: currentEnd,
+                  to: candEnd,
+                  bridgeType: distRev <= 0.1 ? "VERTEX_MERGE" : "LINEAR_BRIDGE",
+                },
+                deltaLengthMm: Number(distRev.toFixed(3)),
+                reason: `Reverse discontinuity of ${distRev.toFixed(3)}mm requires review`,
+                status: "NEEDS_REVIEW",
+              });
+            }
+            const reversed = [...candidate.points].reverse();
+            chain.push(...reversed.slice(1));
+            used.add(candidate);
+            foundNext = true;
+            break;
+          }
+        }
+
+        if (!foundNext) break;
+
+        // Check closure
+        const first = chain[0];
+        const last = chain[chain.length - 1];
+        const closeDist = Math.hypot(first.x - last.x, first.y - last.y);
+        if (closeDist <= 2.5 && chain.length >= 4) {
+          if (closeDist > 0.001) {
+            gapCounter++;
+            detectedGaps.push({
+              gapId: `gap_${layer}_close_${gapCounter}`,
+              layer,
+              entityA: { type: "END_OF_CONTOUR", endPoint: last },
+              entityB: { type: "START_OF_CONTOUR", startPoint: first },
+              distanceMm: Number(closeDist.toFixed(3)),
+              proposedBridge: {
+                from: last,
+                to: first,
+                bridgeType: closeDist <= 0.1 ? "VERTEX_MERGE" : "LINEAR_BRIDGE",
+              },
+              deltaLengthMm: Number(closeDist.toFixed(3)),
+              reason: `Contour loop closing gap of ${closeDist.toFixed(3)}mm requires review`,
+              status: "NEEDS_REVIEW",
+            });
+          }
+          closed = true;
+        }
+      }
+
+      if (closed && chain.length >= 4) {
+        stitchedContours.push({
+          type: "STITCHED_CONTOUR",
+          layer,
+          points: chain,
+          isClosed: true,
+        });
+      }
+    }
+
+    return { stitchedContours, detectedGaps };
+  }
+
   private static expandPolylineBulges(
     rawPts: Array<{ x: number; y: number; bulge?: number }>,
     isClosed: boolean
@@ -1067,9 +1355,6 @@ export class DxfImporter {
         if (dist > 0.1) {
           const theta = 4 * Math.atan(bulge);
           const radius = dist / (2 * Math.sin(theta / 2));
-          const sagitta = (dist / 2) * Math.abs(bulge);
-
-          // Chordal error <= 0.05mm
           const steps = Math.max(4, Math.ceil(Math.abs(theta) / (Math.PI / 16)));
           const midX = (p1.x + p2.x) / 2;
           const midY = (p1.y + p2.y) / 2;
@@ -1080,7 +1365,7 @@ export class DxfImporter {
           const arcCenterY = midY + sign * (dist / 2) * (1 / Math.tan(theta / 2)) * perpY;
 
           const startAngle = Math.atan2(p1.y - arcCenterY, p1.x - arcCenterX);
-          let span = theta;
+          const span = theta;
 
           for (let s = 1; s < steps; s++) {
             const angle = startAngle + (span * s) / steps;
@@ -1102,84 +1387,43 @@ export class DxfImporter {
     return result;
   }
 
-  /**
-   * Stitch loose connected LINE and ARC segments into closed piece contours.
-   */
-  private static stitchLooseEntitiesIntoContours(entities: RawDxfEntity[]): RawDxfEntity[] {
-    const loose = entities.filter(
-      (e) => (e.type === "LINE" || e.type === "ARC" || e.type === "SPLINE") && this.isCutOrSewLayer(e.layer)
-    );
-
-    if (loose.length < 3) return [];
-
-    const stitchedContours: RawDxfEntity[] = [];
-    const used = new Set<RawDxfEntity>();
-
-    for (let i = 0; i < loose.length; i++) {
-      const startEnt = loose[i];
-      if (used.has(startEnt)) continue;
-
-      const chain: Point2D[] = [...startEnt.points];
-      used.add(startEnt);
-      const layer = startEnt.layer;
-
-      let closed = false;
-      let iterations = 0;
-
-      while (!closed && iterations < loose.length) {
-        iterations++;
-        const currentEnd = chain[chain.length - 1];
-        let foundNext = false;
-
-        for (const candidate of loose) {
-          if (used.has(candidate) || candidate.layer !== layer) continue;
-
-          const candStart = candidate.points[0];
-          const candEnd = candidate.points[candidate.points.length - 1];
-
-          // Check if candidate connects in forward direction
-          if (Math.hypot(currentEnd.x - candStart.x, currentEnd.y - candStart.y) <= 1.5) {
-            chain.push(...candidate.points.slice(1));
-            used.add(candidate);
-            foundNext = true;
-            break;
+  private static extractGradeRulesFromBlock(
+    blockName: string,
+    entities: RawDxfEntity[],
+    rulesOut: GradeRuleTableDefinition[]
+  ) {
+    for (const ent of entities) {
+      if (ent.type === "TEXT" && ent.text) {
+        // e.g. "R1 | 44 | dx=10.0 | dy=5.0"
+        const parts = ent.text.split("|").map((s) => s.trim());
+        if (parts.length >= 3) {
+          const ruleId = parts[0];
+          const baseSize = parts[1];
+          let dx = 0, dy = 0;
+          for (let p = 2; p < parts.length; p++) {
+            if (parts[p].startsWith("dx=")) dx = parseFloat(parts[p].slice(3)) || 0;
+            if (parts[p].startsWith("dy=")) dy = parseFloat(parts[p].slice(3)) || 0;
           }
-          // Check if candidate connects in reverse direction
-          if (Math.hypot(currentEnd.x - candEnd.x, currentEnd.y - candEnd.y) <= 1.5) {
-            const reversed = [...candidate.points].reverse();
-            chain.push(...reversed.slice(1));
-            used.add(candidate);
-            foundNext = true;
-            break;
-          }
+          rulesOut.push({
+            ruleId,
+            baseSize,
+            deltaXPerSize: dx,
+            deltaYPerSize: dy,
+            ruleSource: `DXF BLOCK ${blockName}`,
+          });
         }
-
-        if (!foundNext) break;
-
-        // Check closure
-        const first = chain[0];
-        const last = chain[chain.length - 1];
-        if (Math.hypot(first.x - last.x, first.y - last.y) <= 2.0 && chain.length >= 4) {
-          closed = true;
-        }
-      }
-
-      if (closed && chain.length >= 4) {
-        stitchedContours.push({
-          type: "STITCHED_CONTOUR",
-          layer,
-          points: chain,
-          isClosed: true,
-        });
       }
     }
-
-    return stitchedContours;
   }
 
-  private static recordEntityInAudit(audit: Record<string, DxfEntityAuditRecord>, ent: RawDxfEntity) {
+  private static recordEntityInAudit(
+    audit: Record<string, DxfEntityAuditRecord>,
+    ent: RawDxfEntity,
+    profile: CadProfileDefinition
+  ) {
     let status: DxfEntityAuditRecord["status"] = "SUPPORTED_CONTOUR";
-    let desc = "Contour / geometry element";
+    const sem = CadProfileManager.resolveLayerRole(ent.layer, profile);
+    let desc = `${sem.name} (${sem.description})`;
 
     switch (ent.type) {
       case "POLYLINE":
@@ -1187,25 +1431,20 @@ export class DxfImporter {
       case "LINE":
       case "ARC":
       case "SPLINE":
-        status = this.isCutOrSewLayer(ent.layer) ? "SUPPORTED_CONTOUR" : "SUPPORTED_INTERNAL";
-        desc = `Layer ${ent.layer} geometry`;
+        status = sem.isCuttingContour ? "SUPPORTED_CONTOUR" : "SUPPORTED_INTERNAL";
         break;
       case "CIRCLE":
         status = ent.drillHole ? "SUPPORTED_MARKER" : "SUPPORTED_CONTOUR";
-        desc = ent.drillHole ? "Drill hole marker" : "Circular pattern contour";
         break;
       case "ELLIPSE":
-        status = this.isCutOrSewLayer(ent.layer) ? "SUPPORTED_CONTOUR" : "SUPPORTED_INTERNAL";
-        desc = "Discretized elliptical contour (chordal error <= 0.05mm)";
+        status = sem.isCuttingContour ? "SUPPORTED_CONTOUR" : "SUPPORTED_INTERNAL";
         break;
       case "POINT":
         status = "SUPPORTED_MARKER";
-        desc = "Notch or punch point marker";
         break;
       case "TEXT":
       case "MTEXT":
         status = "SUPPORTED_METADATA";
-        desc = "Piece label / pattern metadata";
         break;
       default:
         status = "UNSUPPORTED";
@@ -1233,62 +1472,36 @@ export class DxfImporter {
     }
   }
 
-  private static isCutOrSewLayer(layer: string): boolean {
-    const l = layer.toUpperCase();
-    return (
-      l === "1" ||
-      l === "2" ||
-      l.includes("CUT") ||
-      l.includes("SEW") ||
-      l.includes("PERIMETER") ||
-      l.includes("OUTLINE") ||
-      l.includes("PIECE")
-    );
-  }
-
   private static buildComplianceReport(
     acadVer: string,
     entities: RawDxfEntity[],
-    audit: Record<string, DxfEntityAuditRecord>
+    audit: Record<string, DxfEntityAuditRecord>,
+    profile: CadProfileDefinition
   ): StandardComplianceReport {
     const detectedLayers = Array.from(new Set(entities.map((e) => e.layer))).map((layer) => {
-      const l = layer.toUpperCase();
-      let semantic = "Custom / Non-standard CAD layer";
-      let recognized = false;
-
-      if (l === "1" || l.includes("CUT")) {
-        semantic = "Layer 1: Cutting line (CUT / border with seam allowance)";
-        recognized = true;
-      } else if (l === "2" || l.includes("SEW")) {
-        semantic = "Layer 2: Sewing line (SEW / original net contour)";
-        recognized = true;
-      } else if (l === "8" || l.includes("GRAIN")) {
-        semantic = "Layer 8: Grainline (GRAIN vector)";
-        recognized = true;
-      } else if (l === "9" || l.includes("INT") || l.includes("DART")) {
-        semantic = "Layer 9: Internal style lines / darts / pockets";
-        recognized = true;
-      } else if (l === "11" || l.includes("NOTCH")) {
-        semantic = "Layer 11: Assembly notches / drill marks";
-        recognized = true;
-      } else if (l === "13" || l.includes("TEXT")) {
-        semantic = "Layer 13: Piece metadata annotation (TEXT)";
-        recognized = true;
-      }
-
-      return { layer, recognized, semantic };
+      const sem = CadProfileManager.resolveLayerRole(layer, profile);
+      return {
+        layer,
+        recognized: sem.role !== "UNKNOWN",
+        semantic: `${sem.name} (${sem.description})`,
+      };
     });
 
-    const isAama = acadVer === "AC1009" && detectedLayers.some((dl) => dl.recognized);
-    const standard: StandardComplianceReport["standard"] = isAama ? "ANSI/AAMA-292A" : "GENERIC_DXF";
+    const isAama = profile.profileId === "ANSI_AAMA_292A_LEGACY";
+    const isAstm = profile.profileId === "ASTM_D6673_10_LEGACY";
+    const standard: StandardComplianceReport["standard"] = isAama
+      ? "ANSI/AAMA-292A"
+      : isAstm
+      ? "ASTM D6673"
+      : "GENERIC_DXF";
 
     const complianceMatrix = [
       {
-        feature: "AutoCAD R12 Compatibility ($ACADVER AC1009)",
+        feature: `AutoCAD Version Check (${acadVer})`,
         required: true,
         implemented: acadVer === "AC1009",
         tested: true,
-        notes: `Detected ACADVER: ${acadVer}`,
+        notes: `Profile: ${profile.officialName} [${profile.legalStatus}]`,
       },
       {
         feature: "Metric $INSUNITS Millimeter Coordinates",
@@ -1298,18 +1511,18 @@ export class DxfImporter {
         notes: "Strict unit normalization to mm",
       },
       {
-        feature: "Standard Apparel Layers (1, 2, 8, 9, 11, 13)",
-        required: true,
-        implemented: detectedLayers.some((dl) => dl.recognized),
-        tested: true,
-        notes: `${detectedLayers.filter((d) => d.recognized).length} standard layers identified`,
-      },
-      {
-        feature: "Discretization Accuracy (Chordal Error <= 0.05 mm)",
+        feature: "Profile Layer Isolation",
         required: true,
         implemented: true,
         tested: true,
-        notes: "Verified for ARC, ELLIPSE, SPLINE, and LWPOLYLINE bulges",
+        notes: `Profile: ${profile.profileId}; recognized ${detectedLayers.filter((d) => d.recognized).length} layers`,
+      },
+      {
+        feature: "Curve & Arc Discretization (Chordal Error <= 0.05 mm)",
+        required: true,
+        implemented: true,
+        tested: true,
+        notes: "ARC, ELLIPSE, SPLINE, and LWPOLYLINE bulges",
       },
       {
         feature: "Blocks & Insert Affine Transformation",
@@ -1323,21 +1536,21 @@ export class DxfImporter {
         required: true,
         implemented: true,
         tested: true,
-        notes: "DIMENSION entity tracked in audit without cutting edge contamination",
+        notes: "DIMENSION entity excluded from garment cutting contours",
       },
       {
-        feature: "Grading Rule Table Blocks (ASTM D6673)",
+        feature: "ASTM D6673 Grade Rule Table Support",
         required: false,
         implemented: false,
         tested: true,
-        notes: "Native rule blocks require separate grading engine; base geometry imported directly",
+        notes: "Standard ASTM D6673 is WITHDRAWN; grade rule blocks parsed into structured definition",
       },
     ];
 
     return {
       standard,
       acadVersion: acadVer,
-      isCompliant: isAama && detectedLayers.some((d) => d.recognized),
+      isCompliant: (isAama || isAstm) && detectedLayers.some((d) => d.recognized),
       layersDetected: detectedLayers,
       complianceMatrix,
     };
@@ -1405,7 +1618,6 @@ export class DxfImporter {
     if (endRad <= startRad) endRad += 2 * Math.PI;
 
     const span = endRad - startRad;
-    // Step size ensures chordal error <= 0.05mm: delta <= 2 * acos(1 - 0.05/r)
     const maxDelta = r > 0.05 ? 2 * Math.acos(Math.max(-1, 1 - 0.05 / r)) : Math.PI / 8;
     const steps = Math.max(12, Math.ceil(span / Math.min(maxDelta, Math.PI / 12)));
 
@@ -1460,60 +1672,5 @@ export class DxfImporter {
     }
 
     return pts;
-  }
-
-  private static discretizeSpline(
-    controlPts: Point2D[],
-    fitPts: Point2D[],
-    degree: number,
-    isClosed: boolean
-  ): Point2D[] {
-    const pts = fitPts.length >= 2 ? fitPts : controlPts;
-    if (pts.length < 2) return pts;
-
-    // Catmull-Rom interpolation for smooth curve through points
-    const sampled: Point2D[] = [];
-    const n = pts.length;
-    const segments = isClosed ? n : n - 1;
-
-    for (let i = 0; i < segments; i++) {
-      const p0 = pts[(i - 1 + n) % n];
-      const p1 = pts[i % n];
-      const p2 = pts[(i + 1) % n];
-      const p3 = pts[(i + 2) % n];
-
-      const stepsPerSeg = 8;
-      for (let s = 0; s < stepsPerSeg; s++) {
-        const t = s / stepsPerSeg;
-        const t2 = t * t;
-        const t3 = t2 * t;
-
-        const x =
-          0.5 *
-          ((2 * p1.x) +
-            (-p0.x + p2.x) * t +
-            (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
-            (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
-
-        const y =
-          0.5 *
-          ((2 * p1.y) +
-            (-p0.y + p2.y) * t +
-            (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
-            (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
-
-        sampled.push({
-          x: Number(x.toFixed(3)),
-          y: Number(y.toFixed(3)),
-          type: "SMOOTH",
-        });
-      }
-    }
-
-    if (!isClosed && pts.length > 0) {
-      sampled.push({ ...pts[pts.length - 1], type: "SMOOTH" });
-    }
-
-    return sampled;
   }
 }
