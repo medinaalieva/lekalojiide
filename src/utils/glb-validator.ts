@@ -11,6 +11,9 @@ export interface GlbValidationResult {
   vertexCount?: number;
   materialCount?: number;
   isPrimitiveBox?: boolean;
+  generator?: string;
+  hasTextures?: boolean;
+  isGarmentOrigin?: boolean;
 }
 
 export const MAX_3D_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -270,6 +273,17 @@ export function validateGlbBuffer(buffer: Buffer): GlbValidationResult {
       }
     }
 
+    const generator = typeof gltf.asset?.generator === "string" ? gltf.asset.generator : undefined;
+    const hasTextures = Array.isArray(gltf.textures) && gltf.textures.length > 0;
+    const genLower = (generator || "").toLowerCase();
+    const isGarmentOrigin =
+      genLower.includes("clo") ||
+      genLower.includes("marvelous") ||
+      genLower.includes("style3d") ||
+      genLower.includes("linctex") ||
+      genLower.includes("browzwear") ||
+      genLower.includes("optitex");
+
     return {
       isValid: true,
       format: "GLB",
@@ -281,6 +295,9 @@ export function validateGlbBuffer(buffer: Buffer): GlbValidationResult {
       vertexCount: totalVertices,
       materialCount: materials.length,
       isPrimitiveBox,
+      generator,
+      hasTextures,
+      isGarmentOrigin,
     };
   }
 

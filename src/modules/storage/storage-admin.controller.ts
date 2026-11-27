@@ -28,7 +28,7 @@ import { isAllowedOrigin } from "../../config/http.config";
 import { PrismaService } from "../../lib/prisma.service";
 import { STORAGE_SERVICE, IStorageService } from "./storage.interface";
 import { fetchFileFromSafeUrl } from "../../utils/url-fetcher";
-import { validatePdfBuffer } from "../../utils/pdf-validator";
+import { validatePdfBuffer, validatePatternFormatMatch } from "../../utils/pdf-validator";
 import { validateGlbBuffer, MAX_3D_SIZE_BYTES } from "../../utils/glb-validator";
 import { recalculateProductReadiness } from "../../utils/product-readiness";
 
@@ -80,6 +80,11 @@ const UploadPatternSchema = z.object({
   contentType: z.string().optional(),
   // Вариант 2: Загрузка по URL
   url: z.string().url().optional(),
+});
+
+const VerifyFileVersionSchema = z.object({
+  isVerified: z.boolean(),
+  verificationNote: z.string().max(500).optional().nullable(),
 });
 
 const UploadInstructionSchema = z.object({
@@ -426,6 +431,15 @@ export class StorageAdminController {
     // 1. Валидация подлинности и структуры PDF-документа (P0-1)
     const pdfValidation = validatePdfBuffer(fileBuffer);
 
+    // Проверка соответствия формата файла слоту (A4 vs PLOTTER_900)
+    const formatCheck = validatePatternFormatMatch(variant.format.code, pdfValidation);
+    if (!formatCheck.matches) {
+      throw new BadRequestError(
+        "PATTERN_FORMAT_MISMATCH",
+        formatCheck.reason || "Несоответствие формата лекала выбранному варианту"
+      );
+    }
+
     // 2. Проверка соответствия принадлежности варианта указанному товару
     if (dto.productId && variant.productId !== dto.productId) {
       throw new BadRequestError(
@@ -713,6 +727,20 @@ export class StorageAdminController {
           status: "REJECTED",
           errorCode: "FILENAME_VARIANT_MISMATCH",
           errorMessage: `Имя файла "${cleanName}" не соответствует варианту SKU (${matchedVariant.sku}). Ожидалось: "${expectedFileName}"`,
+        });
+        continue;
+      }
+
+      // Проверка соответствия формата файла слоту (A4 vs PLOTTER_900)
+      const formatCheck = validatePatternFormatMatch(matchedVariant.format.code, pdfValidation);
+      if (!formatCheck.matches) {
+        results.push({
+          fileName: cleanName,
+          variantId: matchedVariant.id,
+          sku: matchedVariant.sku,
+          status: "REJECTED",
+          errorCode: "PATTERN_FORMAT_MISMATCH",
+          errorMessage: formatCheck.reason || "Несоответствие формата лекала выбранному варианту",
         });
         continue;
       }
@@ -1316,6 +1344,87 @@ export class StorageAdminController {
     };
   }
 
+  /**
+   * PATCH /api/v1/admin/storage/variants/:variantId/files/:versionId/verify
+   * Подтверждение/отзыв верификации файла лекала администратором (P0-3)
+   * Проверка калибровочного квадрата и масштаба печати перед открытием продаж.
+   */
+  @Patch("variants/:variantId/files/:versionId/verify")
+  @HttpCode(HttpStatus.OK)
+  async verifyFileVersion(
+    @Param("variantId") variantId: string,
+    @Param("versionId") versionId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    this.authenticateAdmin(req);
+
+    const parseRes = VerifyFileVersionSchema.safeParse(body);
+    if (!parseRes.success) {
+      throw new UnprocessableEntityError(
+        "VALIDATION_ERROR",
+        "Некорректные параметры верификации файла",
+        parseRes.error.format()
+      );
+    }
+
+    const version = await this.prisma.fileVersion.findUnique({
+      where: { id: versionId },
+      include: {
+        digitalFile: {
+          include: {
+            variant: { select: { id: true, productId: true, sku: true } },
+          },
+        },
+      },
+    });
+
+    if (!version || version.digitalFile.variantId !== variantId) {
+      throw new NotFoundError("VERSION_NOT_FOUND", "Указанная версия файла не найдена для данного варианта");
+    }
+
+    const isVerified = parseRes.data.isVerified;
+    const note = parseRes.data.verificationNote?.trim();
+
+    let updatedChangelog = version.changelog;
+    if (note) {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const logEntry = `[${stamp} Верификация]: ${note} (${isVerified ? "ПОДТВЕРЖДЕНО" : "ОТКЛОНЕНО"})`;
+      updatedChangelog = updatedChangelog ? `${updatedChangelog}\n${logEntry}` : logEntry;
+    }
+
+    const updated = await this.prisma.fileVersion.update({
+      where: { id: versionId },
+      data: {
+        isVerified,
+        changelog: updatedChangelog,
+      },
+    });
+
+    const productId = version.digitalFile.variant.productId;
+    const readinessStatus = await recalculateProductReadiness(this.prisma, productId);
+
+    this.logger.log(
+      `File version ${versionId} for variant ${version.digitalFile.variant.sku} verified=${isVerified}. New product readiness: ${readinessStatus}`
+    );
+
+    return {
+      success: true,
+      data: {
+        versionId: updated.id,
+        isVerified: updated.isVerified,
+        versionNumber: updated.versionNumber,
+        originalFileName: updated.originalFileName,
+        changelog: updated.changelog,
+        readinessStatus,
+      },
+      message: isVerified
+        ? "Файл успешно верифицирован: масштаб печати и калибровка подтверждены"
+        : "Верификация файла отозвана: вариант снят с готовности к продаже",
+      meta: { timestamp: new Date().toISOString() },
+    };
+  }
+
   // =========================================================================
   // УПРАВЛЕНИЕ ИНСТРУКЦИЯМИ ПО ПОШИВУ (STAGE 5.23)
   // =========================================================================
@@ -1745,7 +1854,9 @@ export class StorageAdminController {
         format: valRes.format,
         sampleSize: dto.sampleSize?.trim() || null,
         colorName: dto.colorName?.trim() || null,
-        isPublished: dto.isPublished ?? true,
+        // Для чистовых 3D-моделей конструктора (не demo) требуется обязательное подтверждение
+        // и верификация администратором перед публикацией в каталоге (isPublished = false по умолчанию)
+        isPublished: dto.isPublished !== undefined ? dto.isPublished : (dto.isDemo ? true : false),
         isDemo: (dto.isDemo ?? false) || (valRes.isPrimitiveBox === true),
         version,
         displayOrder: dto.displayOrder ?? 0,

@@ -55,6 +55,9 @@ interface FileVersion {
   checksumSha256: string;
   createdAt: string;
   changelog: string | null;
+  isVerified?: boolean;
+  pdfPageCount?: number | null;
+  pdfVersion?: string | null;
 }
 
 interface DigitalFile {
@@ -276,6 +279,7 @@ export default function ProductFilesPage({
   const [isUploadingPdf, setIsUploadingPdf] = useState<boolean>(false);
   const [pdfMessage, setPdfMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [downloadingVersionId, setDownloadingVersionId] = useState<string | null>(null);
+  const [verifyingVersionId, setVerifyingVersionId] = useState<string | null>(null);
 
   // Состояние массовой загрузки (Bulk Upload - Stage 5.6)
   const [bulkFiles, setBulkFiles] = useState<BulkFileItem[]>([]);
@@ -953,6 +957,35 @@ export default function ProductFilesPage({
       await fetchDetails();
     } catch (err: any) {
       alert(`Ошибка удаления: ${err?.message || "Действие отклонено"}`);
+    }
+  };
+
+  // Верификация масштаба печати и калибровочного квадрата администратором (P0-3)
+  const handleToggleVerifyPattern = async (variantId: string, versionId: string, currentVerified: boolean) => {
+    const nextVerified = !currentVerified;
+    const promptMsg = nextVerified
+      ? "Подтвердить масштаб 100% и правильность калибровочного квадрата (10x10 см / 5x5 см) для этого файла?"
+      : "Отозвать верификацию файла? Вариант будет заблокирован от покупки до повторной проверки.";
+    if (!confirm(promptMsg)) return;
+
+    setVerifyingVersionId(versionId);
+    try {
+      const res = await api.patch<{ success: boolean; data: any; message: string }>(
+        `/api/v1/admin/storage/variants/${variantId}/files/${versionId}/verify`,
+        {
+          isVerified: nextVerified,
+          verificationNote: nextVerified
+            ? "Масштаб 100% и калибровочный квадрат проверены администратором"
+            : "Верификация отозвана для повторной проверки",
+        }
+      );
+      if (res.success) {
+        await fetchDetails();
+      }
+    } catch (err: any) {
+      alert(`Ошибка верификации: ${err?.message || "Действие отклонено"}`);
+    } finally {
+      setVerifyingVersionId(null);
     }
   };
 
@@ -1723,6 +1756,256 @@ export default function ProductFilesPage({
               </div>
             </div>
           )}
+
+          {/* STAGE 8.3: РЕАЛЬНЫЙ ПРИЁМ МАТЕРИАЛОВ КОНСТРУКТОРА (ASSET INTAKE CHECKLIST) */}
+          <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-6">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-atelier-border pb-4">
+              <div>
+                <div className="flex items-center space-x-2">
+                  <span className="text-[11px] uppercase tracking-wider font-semibold text-brand-900 bg-brand-50 border border-brand-200 px-2 py-0.5 rounded">
+                    Этап 8.3 • Чек-лист приёма материалов
+                  </span>
+                  <span className="text-atelier-border">•</span>
+                  <span className="text-[11px] text-atelier-muted font-mono">16 PDF + 1 3D GLB + CAD</span>
+                </div>
+                <h2 className="font-serif text-lg font-bold text-brand-950 flex items-center gap-2 mt-1">
+                  <FileCheck className="w-5 h-5 text-brand-800" />
+                  <span>Приёмка исходных файлов от конструктора</span>
+                </h2>
+                <p className="text-xs text-atelier-muted mt-0.5">
+                  Каждый файл проходит проверку структуры ISO 32000-1, соответствия формата (А4 / Плоттер) и ручную верификацию калибровочного квадрата (10x10 см / 5x5 см) перед допуском к продаже.
+                </p>
+              </div>
+
+              {/* Сводка готовности материалов */}
+              <div className="flex items-center gap-2">
+                <div className="text-right">
+                  <div className="text-xs font-semibold text-brand-950">
+                    PDF: {variantsWithFile.length} / {totalVariants}
+                  </div>
+                  <div className="text-[10px] text-atelier-muted">
+                    {variantsWithFile.length === totalVariants ? "Все 16 загружены" : `Ожидается ещё ${variantsMissingFile.length}`}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Карточки смежных ассетов: 3D и Чертежи */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* 3D-модель изделия */}
+              <div className="border border-atelier-border rounded-sm p-4 bg-atelier-surface/30 flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Box className="w-4 h-4 text-brand-800" />
+                    <span className="text-xs font-bold text-brand-950">3D-модель (GLB из CLO3D/Style3D)</span>
+                  </div>
+                  <p className="text-[11px] text-atelier-muted">
+                    {models3dList.length > 0 ? (
+                      models3dList[0].isDemo ? (
+                        <span className="text-amber-800 font-medium">Загружен демо-прототип (требуется чистовая модель)</span>
+                      ) : (
+                        <span className="text-emerald-800 font-medium">Чистовая производственная модель v{models3dList[0].version} ({models3dList[0].isPublished ? "Опубликована" : "Ожидает публикации"})</span>
+                      )
+                    ) : (
+                      "Файл .glb пока не загружен"
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("3d")}
+                  className="px-2.5 py-1 text-xs border border-atelier-border bg-white rounded-sm hover:bg-atelier-surface text-brand-950 font-medium shrink-0"
+                >
+                  Управление 3D →
+                </button>
+              </div>
+
+              {/* Технические чертежи */}
+              <div className="border border-atelier-border rounded-sm p-4 bg-atelier-surface/30 flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <PenTool className="w-4 h-4 text-brand-800" />
+                    <span className="text-xs font-bold text-brand-950">Технические чертежи & CAD-студия</span>
+                  </div>
+                  <p className="text-[11px] text-atelier-muted">
+                    Векторные ракурсы и интерактивные аннотации узлов и прибавок.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("drawings")}
+                  className="px-2.5 py-1 text-xs border border-atelier-border bg-white rounded-sm hover:bg-atelier-surface text-brand-950 font-medium shrink-0"
+                >
+                  Открыть CAD →
+                </button>
+              </div>
+            </div>
+
+            {/* Таблица 16 ожидаемых PDF-лекал */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-brand-950">
+                  Реестр 16 файлов лекал для пальто «{product.title}»
+                </h3>
+                <span className="text-[11px] text-atelier-muted font-mono">
+                  Формат: {product.slug}-[размер]-[рост]-[формат].pdf
+                </span>
+              </div>
+
+              <div className="overflow-x-auto border border-atelier-border rounded-sm">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-atelier-surface border-b border-atelier-border text-atelier-muted font-mono uppercase text-[10px]">
+                      <th className="py-2.5 px-3">Ожидаемое имя файла</th>
+                      <th className="py-2.5 px-3">Размер / Рост</th>
+                      <th className="py-2.5 px-3">Формат печати</th>
+                      <th className="py-2.5 px-3">Статус приёмки</th>
+                      <th className="py-2.5 px-3">Результат проверки / Калибровка</th>
+                      <th className="py-2.5 px-3">Версия / Дата</th>
+                      <th className="py-2.5 px-3 text-right">Действия</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-atelier-border">
+                    {product.variants
+                      .filter((v) => v.size?.code !== "ALL")
+                      .map((v) => {
+                        const expectedName = `${product.slug}-${v.size?.code}-${v.height?.code}-${v.format?.code}.pdf`;
+                        const patternFile =
+                          v.digitalFiles?.find((f) => f.fileType === "PATTERN" && f.isActive) ||
+                          v.digitalFiles?.[0];
+                        const currentVersion = patternFile?.versions?.[0];
+                        const hasFile = !!currentVersion;
+                        const isVerified = currentVersion ? currentVersion.isVerified !== false : false;
+
+                        return (
+                          <tr
+                            key={v.id}
+                            className={`transition-colors ${
+                              !hasFile
+                                ? "bg-amber-50/15 hover:bg-amber-50/30"
+                                : isVerified
+                                ? "bg-emerald-50/20 hover:bg-emerald-50/40"
+                                : "bg-blue-50/20 hover:bg-blue-50/40"
+                            }`}
+                          >
+                            <td className="py-2.5 px-3">
+                              <div className="font-mono text-xs font-semibold text-brand-950">
+                                {expectedName}
+                              </div>
+                              <div className="text-[10px] text-atelier-muted font-mono">
+                                SKU: {v.sku}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3">
+                              <div className="font-medium text-brand-950">
+                                Р-р {v.size?.code}
+                              </div>
+                              <div className="text-[10px] text-atelier-muted">
+                                {v.height?.code} см
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3">
+                              <span className="font-mono px-2 py-0.5 rounded text-[11px] bg-white border border-atelier-border font-medium">
+                                {v.format?.code === "A4" ? "A4 (принтер)" : "Плоттер 900 мм"}
+                              </span>
+                            </td>
+
+                            <td className="py-2.5 px-3">
+                              {!hasFile ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded border border-amber-300">
+                                  <AlertCircle className="w-3 h-3 text-amber-600" />
+                                  Ожидается
+                                </span>
+                              ) : isVerified ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded border border-emerald-300">
+                                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                  Верифицирован
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-blue-800 bg-blue-100/80 px-2 py-0.5 rounded border border-blue-300">
+                                  <AlertTriangle className="w-3 h-3 text-blue-600" />
+                                  Загружен (Проверка)
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-3">
+                              {hasFile && currentVersion ? (
+                                <div className="space-y-0.5 text-[11px]">
+                                  <div className="text-brand-950 font-medium">
+                                    {Math.round(currentVersion.fileSizeBytes / 1024)} КБ
+                                    {currentVersion.pdfPageCount ? ` • ${currentVersion.pdfPageCount} стр.` : ""}
+                                  </div>
+                                  <div className="text-[10px] text-atelier-muted font-mono truncate max-w-[180px]" title={currentVersion.checksumSha256}>
+                                    sha256: {currentVersion.checksumSha256.slice(0, 12)}...
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-atelier-muted italic">
+                                  Ожидается файл от конструктора
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-3">
+                              {hasFile && currentVersion ? (
+                                <div className="space-y-0.5">
+                                  <span className="font-mono text-xs font-semibold text-brand-950">
+                                    v{currentVersion.versionNumber}
+                                  </span>
+                                  <div className="text-[10px] text-atelier-muted">
+                                    {new Date(currentVersion.createdAt).toLocaleDateString("ru-RU")}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-[10px] text-atelier-muted">—</span>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-3 text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setSelectedVariant(v)}
+                                  className="h-7 px-2 text-xs border-atelier-border text-brand-950 hover:bg-atelier-surface"
+                                  title={hasFile ? "Заменить файл новой версией" : "Загрузить файл для этого варианта"}
+                                >
+                                  <Upload className="w-3 h-3 mr-1" />
+                                  <span>{hasFile ? "Заменить" : "Загрузить"}</span>
+                                </Button>
+
+                                {hasFile && currentVersion && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={isVerified ? "outline" : "primary"}
+                                    disabled={verifyingVersionId === currentVersion.id}
+                                    onClick={() => handleToggleVerifyPattern(v.id, currentVersion.id, isVerified)}
+                                    className={`h-7 px-2 text-xs ${
+                                      isVerified
+                                        ? "text-emerald-800 border-emerald-300 hover:bg-emerald-50"
+                                        : "bg-emerald-700 hover:bg-emerald-800 text-white"
+                                    }`}
+                                    title={isVerified ? "Отозвать верификацию" : "Подтвердить масштаб 100% и калибровочный квадрат"}
+                                  >
+                                    <Check className="w-3 h-3 mr-1" />
+                                    <span>{verifyingVersionId === currentVersion.id ? "..." : isVerified ? "Отозвать" : "Верифицировать"}</span>
+                                  </Button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
 
           {/* СЕКЦИЯ МАССОВОЙ ЗАГРУЗКИ (BULK UPLOAD — STAGE 5.6) */}
           <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm space-y-5">

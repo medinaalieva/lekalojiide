@@ -1,10 +1,22 @@
 import { BadRequestError } from "./errors";
 
+export interface PdfMediaBox {
+  widthPt: number;
+  heightPt: number;
+  widthMm: number;
+  heightMm: number;
+}
+
+export type PdfPatternFormat = "A4" | "PLOTTER_900" | "PLOTTER_600" | "CUSTOM";
+
 export interface PdfValidationResult {
   isValid: boolean;
   version: string;
   pageCount: number;
   sizeBytes: number;
+  mediaBox?: PdfMediaBox | null;
+  detectedFormat?: PdfPatternFormat;
+  hasCalibrationSquare?: boolean;
 }
 
 export const MAX_PDF_SIZE_BYTES = 30 * 1024 * 1024; // 30 MB
@@ -227,10 +239,97 @@ export function validatePdfBuffer(buffer: Buffer): PdfValidationResult {
     }
   }
 
+  // 9. Анализ MediaBox (геометрия страницы и размеры полотна)
+  let mediaBox: PdfMediaBox | null = null;
+  let detectedFormat: PdfPatternFormat = "CUSTOM";
+
+  const mediaBoxMatch = fullContent.match(/\/MediaBox\s*\[\s*([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s*\]/);
+  if (mediaBoxMatch) {
+    const x1 = parseFloat(mediaBoxMatch[1]);
+    const y1 = parseFloat(mediaBoxMatch[2]);
+    const x2 = parseFloat(mediaBoxMatch[3]);
+    const y2 = parseFloat(mediaBoxMatch[4]);
+
+    const widthPt = Math.abs(x2 - x1);
+    const heightPt = Math.abs(y2 - y1);
+    // 1 pt = 25.4 / 72 mm ≈ 0.352778 mm
+    const widthMm = Math.round((widthPt * 25.4) / 72 * 10) / 10;
+    const heightMm = Math.round((heightPt * 25.4) / 72 * 10) / 10;
+
+    mediaBox = { widthPt, heightPt, widthMm, heightMm };
+
+    // Определение формата:
+    // A4: 210 x 297 мм = 595.28 x 841.89 pt (допуск 15%)
+    const minA4 = 500;
+    const maxA4 = 900;
+    const isA4Dim = (w: number, h: number) =>
+      ((w >= 550 && w <= 640 && h >= 800 && h <= 890) || (h >= 550 && h <= 640 && w >= 800 && w <= 890));
+
+    // Plotter 900 mm: рулон ~900 мм = 2551 pt (диапазон 2200..2900 pt / 770..1020 мм)
+    const isPlotter900Dim = (w: number, h: number) =>
+      (w >= 2200 && w <= 2900) || (h >= 2200 && h <= 2900);
+
+    // Plotter 600 mm: рулон ~600 мм = 1700 pt (диапазон 1500..1900 pt / 530..670 мм)
+    const isPlotter600Dim = (w: number, h: number) =>
+      (w >= 1500 && w <= 1900) || (h >= 1500 && h <= 1900);
+
+    if (isA4Dim(widthPt, heightPt)) {
+      detectedFormat = "A4";
+    } else if (isPlotter900Dim(widthPt, heightPt)) {
+      detectedFormat = "PLOTTER_900";
+    } else if (isPlotter600Dim(widthPt, heightPt)) {
+      detectedFormat = "PLOTTER_600";
+    }
+  }
+
+  // 10. Проверка наличия калибровочного квадрата (тестовый квадрат масштаба 10x10 см / 5x5 см)
+  // В профессиональных CAD-лекалах на первой странице размещается квадрат для контроля масштаба печати (100%)
+  const calibrationPattern =
+    /(?:10\s*[xх*]\s*10|5\s*[xх*]\s*5|100\s*[xх*]\s*100|50\s*[xх*]\s*50|тестов(?:ый|ая)\s+квадрат|контрольн(?:ый|ая)\s+квадрат|test\s+square|calibration\s+square|scale\s+check|10\s*(?:cm|см)|5\s*(?:cm|см))/i;
+  const hasCalibrationSquare = calibrationPattern.test(fullContent);
+
   return {
     isValid: true,
     version: pdfVersion,
     pageCount,
     sizeBytes: buffer.length,
+    mediaBox,
+    detectedFormat,
+    hasCalibrationSquare,
   };
+}
+
+/**
+ * Валидатор соответствия формата файла слоту варианта (A4 vs PLOTTER_900).
+ * Защищает от случайной загрузки многостраничного A4 в плоттерный слот и наоборот.
+ */
+export function validatePatternFormatMatch(
+  expectedFormat: string,
+  pdfInfo: PdfValidationResult
+): { matches: boolean; reason?: string } {
+  const normExpected = expectedFormat.toUpperCase();
+
+  if (normExpected === "A4") {
+    // В слот A4 нельзя загружать непрерывный рулон плоттера
+    if (pdfInfo.detectedFormat === "PLOTTER_900" || (pdfInfo.mediaBox && (pdfInfo.mediaBox.widthMm > 500 || pdfInfo.mediaBox.heightMm > 500))) {
+      return {
+        matches: false,
+        reason: `Файл имеет габариты плоттерного листа (${pdfInfo.mediaBox ? `${pdfInfo.mediaBox.widthMm}×${pdfInfo.mediaBox.heightMm} мм` : "рулон"}), однако загружается в слот для печати на бытовом принтере А4.`,
+      };
+    }
+    return { matches: true };
+  }
+
+  if (normExpected.startsWith("PLOTTER")) {
+    // В плоттерный слот нельзя загружать разбитую на А4 сетку из множества страниц
+    if (pdfInfo.detectedFormat === "A4" && pdfInfo.pageCount > 1) {
+      return {
+        matches: false,
+        reason: `Файл разбит на несколько страниц формата А4 (${pdfInfo.pageCount} стр.), в то время как плоттерный слот требует единый непрерывный лист лекал на рулоне.`,
+      };
+    }
+    return { matches: true };
+  }
+
+  return { matches: true };
 }
