@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Param,
@@ -10,6 +11,7 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  ForbiddenException,
 } from "@nestjs/common";
 import { FastifyRequest } from "fastify";
 import { Role } from "@prisma/client";
@@ -369,6 +371,14 @@ export class ConstructorController {
     }
     const data = await this.constructorService.importRawPatternAsset(id, assetId, parse.data, user.sub);
     return { success: true, data };
+  }
+
+  @Put("projects/:id/raw-assets/:assetId")
+  @Patch("projects/:id/raw-assets/:assetId")
+  async updateRawAsset() {
+    throw new ForbiddenException(
+      "Исходные файлы лекал (RawPatternAsset) неизменяемы. Перезапись зарегистрированных оригиналов строго запрещена."
+    );
   }
 
   @Get("projects/:id/calibrations")

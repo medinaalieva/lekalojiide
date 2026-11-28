@@ -119,8 +119,8 @@ export const ValidateProjectGradingSchema = z.object({
 export const AddRawAssetSchema = z.object({
   originalFileName: z.string().min(1, "Оригинальное имя файла обязательно").max(255),
   format: z.string().default("DXF_AAMA"),
-  fileSizeBytes: z.number().int().min(1),
-  checksumSha256: z.string().length(64),
+  fileSizeBytes: z.number().int().min(0).optional(),
+  checksumSha256: z.string().length(64).optional(),
   units: z.string().default("mm"),
   scale: z.string().default("1:1"),
   pieceCount: z.number().int().min(0).default(0),
@@ -128,8 +128,9 @@ export const AddRawAssetSchema = z.object({
   s3Bucket: z.string().optional().nullable(),
   s3Key: z.string().optional().nullable(),
   storageUrl: z.string().optional().nullable(),
-  verificationStatus: z.enum(["UNVERIFIED", "PENDING_REVIEW", "VERIFIED", "REJECTED"]).default("UNVERIFIED"),
+  verificationStatus: z.enum(["UNVERIFIED", "PENDING_REVIEW", "VERIFIED", "REJECTED"]).default("PENDING_REVIEW"),
   metadataJson: z.any().optional(),
+  allowDuplicate: z.boolean().optional(),
 });
 
 export const RecordPhysicalCalibrationSchema = z.object({

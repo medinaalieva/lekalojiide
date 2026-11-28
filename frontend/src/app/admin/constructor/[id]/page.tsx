@@ -2087,10 +2087,11 @@ export default function ConstructorWorkspacePage() {
                         <th className="px-3 py-2">Имя файла</th>
                         <th className="px-3 py-2">Тип / Формат</th>
                         <th className="px-3 py-2 text-center">Размер</th>
-                        <th className="px-3 py-2">SHA-256 контрольная сумма</th>
-                        <th className="px-3 py-2 text-center">Версия</th>
-                        <th className="px-3 py-2">Автор</th>
-                        <th className="px-3 py-2 text-center">Статус</th>
+                        <th className="px-3 py-2">Серверный SHA-256</th>
+                        <th className="px-3 py-2 text-center">Дата / Автор</th>
+                        <th className="px-3 py-2 text-center">Статус импорта</th>
+                        <th className="px-3 py-2 text-center">Детали</th>
+                        <th className="px-3 py-2 text-center">Геометрия</th>
                         <th className="px-3 py-2 text-right">Действия</th>
                       </tr>
                     </thead>
@@ -2098,55 +2099,88 @@ export default function ConstructorWorkspacePage() {
                       {intakeData.rawAssets.map((asset: any) => {
                         const isImportable = asset.format?.includes("DXF") || asset.format?.includes("SVG");
                         const meta = asset.metadataJson || {};
+                        const importStatus = meta.importStatus || (asset.pieceCount > 0 ? "IMPORTED" : asset.verificationStatus === "REJECTED" ? "REJECTED" : "PENDING");
+                        const geomStatus = meta.geometryValidation || (asset.pieceCount > 0 ? "VALID" : asset.verificationStatus === "REJECTED" ? "INVALID" : "PENDING");
+                        const piecesCount = asset.pieceCount || meta.importedPiecesCount || 0;
+                        const unsupportedCount = meta.unsupportedElementsCount ?? 0;
+                        const blockReason = meta.blockReason;
+
                         return (
-                          <tr key={asset.id} className="hover:bg-neutral-800/40">
-                            <td className="px-3 py-2 font-medium text-white font-sans">
-                              <div>{asset.originalFileName}</div>
-                              {meta.notes && <div className="text-[10px] text-neutral-500">{meta.notes}</div>}
-                            </td>
-                            <td className="px-3 py-2 font-sans">
-                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-neutral-800 text-amber-300 border border-neutral-700">
-                                {asset.format}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2 text-center text-neutral-400">
-                              {Number(asset.fileSizeBytes)} Б
-                            </td>
-                            <td className="px-3 py-2 text-[10px] text-neutral-400 font-mono select-all">
-                              {asset.checksumSha256?.substring(0, 16)}...{asset.checksumSha256?.substring(48)}
-                            </td>
-                            <td className="px-3 py-2 text-center text-neutral-300">
-                              v{asset.version}
-                            </td>
-                            <td className="px-3 py-2 font-sans text-neutral-300 text-[10px]">
-                              {meta.author || "Не указан"}
-                            </td>
-                            <td className="px-3 py-2 text-center font-sans">
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                                  asset.verificationStatus === "VERIFIED"
-                                    ? "bg-emerald-950 text-emerald-300 border border-emerald-800"
-                                    : asset.verificationStatus === "PENDING_REVIEW"
-                                    ? "bg-amber-950 text-amber-300 border border-amber-800"
-                                    : "bg-neutral-800 text-neutral-400"
-                                }`}
-                              >
-                                {asset.verificationStatus}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2 text-right font-sans">
-                              {isImportable && (
-                                <Button
-                                  size="sm"
-                                  onClick={() => handleImportAsset(asset.id, asset.originalFileName)}
-                                  disabled={importingAssetId === asset.id}
-                                  className="text-[10px] py-1 px-2.5 bg-neutral-800 hover:bg-neutral-700 text-amber-300 border border-amber-800/60"
+                          <React.Fragment key={asset.id}>
+                            <tr className="hover:bg-neutral-800/40">
+                              <td className="px-3 py-2 font-medium text-white font-sans">
+                                <div>{asset.originalFileName}</div>
+                                {meta.notes && <div className="text-[10px] text-neutral-500">{meta.notes}</div>}
+                              </td>
+                              <td className="px-3 py-2 font-sans">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-neutral-800 text-amber-300 border border-neutral-700">
+                                  {asset.format}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-center text-neutral-400">
+                                {Number(asset.fileSizeBytes)} Б
+                              </td>
+                              <td className="px-3 py-2 text-[10px] text-neutral-400 font-mono select-all">
+                                <div className="text-amber-400/90 font-medium">{asset.checksumSha256?.substring(0, 16)}...{asset.checksumSha256?.substring(48)}</div>
+                                <div className="text-[9px] text-neutral-500">серверный хеш (авторитетный)</div>
+                              </td>
+                              <td className="px-3 py-2 text-center text-[10px] font-sans text-neutral-300">
+                                <div>{new Date(asset.createdAt).toLocaleDateString("ru-RU")}</div>
+                                <div className="text-neutral-500">{meta.author || "Не указан"}</div>
+                              </td>
+                              <td className="px-3 py-2 text-center font-sans">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
+                                    importStatus === "IMPORTED"
+                                      ? "bg-emerald-950 text-emerald-300 border border-emerald-800"
+                                      : importStatus === "REJECTED" || asset.verificationStatus === "REJECTED"
+                                      ? "bg-red-950 text-red-300 border border-red-800"
+                                      : "bg-amber-950 text-amber-300 border border-amber-800"
+                                  }`}
                                 >
-                                  {importingAssetId === asset.id ? "Импорт..." : "Импорт в САПР"}
-                                </Button>
-                              )}
-                            </td>
-                          </tr>
+                                  {importStatus}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-center font-sans text-neutral-300">
+                                <div>{piecesCount} дет.</div>
+                                {unsupportedCount > 0 && (
+                                  <div className="text-[9px] text-amber-400">{unsupportedCount} не подд.</div>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-center font-sans">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                    geomStatus === "VALID" || geomStatus === "VALID_PDF_VECTOR"
+                                      ? "bg-emerald-900/40 text-emerald-300 border border-emerald-800"
+                                      : geomStatus === "INVALID" || geomStatus === "INVALID_PDF"
+                                      ? "bg-red-900/40 text-red-300 border border-red-800"
+                                      : "bg-neutral-800 text-neutral-400"
+                                  }`}
+                                >
+                                  {geomStatus}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-right font-sans">
+                                {isImportable && (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => handleImportAsset(asset.id, asset.originalFileName)}
+                                    disabled={importingAssetId === asset.id}
+                                    className="text-[10px] py-1 px-2.5 bg-neutral-800 hover:bg-neutral-700 text-amber-300 border border-amber-800/60"
+                                  >
+                                    {importingAssetId === asset.id ? "Импорт..." : "Импорт в САПР"}
+                                  </Button>
+                                )}
+                              </td>
+                            </tr>
+                            {blockReason && (
+                              <tr className="bg-red-950/20 text-red-300 border-b border-red-900/40">
+                                <td colSpan={9} className="px-3 py-1.5 text-[10px] font-sans">
+                                  <span className="font-bold text-red-400">Причина отказа импорта:</span> {blockReason}
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
                         );
                       })}
                     </tbody>

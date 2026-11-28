@@ -249,7 +249,9 @@ test("FIRST REAL GARMENT HANDOFF: CHOLPON PRODUCTION READINESS & INTAKE PIPELINE
       scale: "1:1",
       version: 1,
       verificationStatus: "PENDING_REVIEW",
+      allowDuplicate: true,
       metadataJson: {
+        rawContent: sketchBuffer.toString("utf-8"),
         documentType: "TECHNICAL_SKETCH",
         author: "Ведущий дизайнер-конструктор",
       },

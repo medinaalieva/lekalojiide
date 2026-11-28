@@ -85,7 +85,9 @@ describe("STAGE 15.5: Real Pattern Intake & Production Readiness Tests", () => {
       pieceCount: 4,
       version: 1,
       verificationStatus: "PENDING_REVIEW",
+      allowDuplicate: true,
       metadataJson: {
+        rawContent: sampleFileBuffer.toString("utf-8"),
         layers: ["CUT", "SEW", "GRAIN", "NOTCH"],
         author: "Chief Pattern Maker",
       },

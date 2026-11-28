@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, BadRequestException, Optional } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from "@nestjs/common";
 import * as crypto from "crypto";
 import { PrismaClient } from "@prisma/client";
 import { PrismaService } from "../../lib/prisma.service";
@@ -1997,14 +1997,16 @@ export class ConstructorService {
 
   /**
    * STAGE 15.5: Track and Record Raw Pattern Vector Asset
+  /**
+   * STAGE 15.5 & 15.14: Add Raw Pattern Asset with Strict Server-Side SHA-256 Verification & Security Guards
    */
   async addRawAsset(
     projectId: string,
     dto: {
       originalFileName: string;
       format: string;
-      fileSizeBytes: number;
-      checksumSha256: string;
+      fileSizeBytes?: number;
+      checksumSha256?: string;
       units?: string;
       scale?: string;
       pieceCount?: number;
@@ -2014,18 +2016,147 @@ export class ConstructorService {
       storageUrl?: string | null;
       verificationStatus?: string;
       metadataJson?: any;
+      allowDuplicate?: boolean;
     },
     userId?: string
   ) {
+    // 1. Verify project existence
     await this.getProject(projectId);
+
+    // 2. Validate format
+    const allowedFormats = [
+      "DXF_ASTM",
+      "DXF_AAMA",
+      "DXF",
+      "SVG",
+      "PDF",
+      "TECHNICAL_SKETCH",
+      "BOM_SPECIFICATION",
+      "GRADING_RULES",
+      "CONTROL_MEASUREMENTS",
+    ];
+    const normFormat = (dto.format || "").toUpperCase();
+    if (!allowedFormats.includes(normFormat)) {
+      throw new BadRequestException(
+        `Неподдерживаемый формат документа или лекал: «${dto.format}». Разрешённые форматы: ${allowedFormats.join(", ")}`
+      );
+    }
+
+    // 3. Validate file extension
+    const fileName = (dto.originalFileName || "").trim();
+    if (!fileName) {
+      throw new BadRequestException("Имя оригинального файла обязательно");
+    }
+    const extMatch = fileName.match(/\.([0-9a-z]+)$/i);
+    const ext = extMatch ? extMatch[1].toLowerCase() : "";
+
+    const dangerousExtensions = ["exe", "bat", "sh", "cmd", "msi", "jar", "php", "py", "js", "ts", "vbs", "ps1"];
+    if (dangerousExtensions.includes(ext)) {
+      throw new BadRequestException(`Запрещённый тип исполняемого файла: «.${ext}»`);
+    }
+
+    if (normFormat.includes("DXF") && ext !== "dxf") {
+      throw new BadRequestException(`Файл формата ${dto.format} должен иметь расширение .dxf (получено: .${ext || "без расширения"})`);
+    }
+    if (normFormat === "SVG" && ext !== "svg") {
+      throw new BadRequestException(`Файл формата SVG должен иметь расширение .svg (получено: .${ext || "без расширения"})`);
+    }
+    if (normFormat === "PDF" && ext !== "pdf") {
+      throw new BadRequestException(`Файл формата PDF должен иметь расширение .pdf (получено: .${ext || "без расширения"})`);
+    }
+    if (normFormat === "TECHNICAL_SKETCH" && !["pdf", "png", "jpg", "jpeg", "svg"].includes(ext)) {
+      throw new BadRequestException(`Технический рисунок должен иметь расширение .pdf, .png, .jpg или .svg`);
+    }
+    if (normFormat === "BOM_SPECIFICATION" && !["json", "csv", "xlsx", "pdf"].includes(ext)) {
+      throw new BadRequestException(`Спецификация BOM должна иметь расширение .json, .csv, .xlsx или .pdf`);
+    }
+    if (normFormat === "GRADING_RULES" && !["rul", "csv", "txt", "json"].includes(ext)) {
+      throw new BadRequestException(`Таблица градации должна иметь расширение .rul, .csv, .txt или .json`);
+    }
+    if (normFormat === "CONTROL_MEASUREMENTS" && !["pdf", "txt", "csv"].includes(ext)) {
+      throw new BadRequestException(`Табель контрольных измерений должен иметь расширение .pdf, .txt или .csv`);
+    }
+
+    // 4. Extract raw content
+    const meta = (dto.metadataJson as any) || {};
+    let rawContent: string = meta.rawContent || (dto as any).rawContent || "";
+
+    if (!rawContent || (typeof rawContent === "string" && rawContent.trim().length === 0)) {
+      throw new BadRequestException("Файл пуст (0 байт) или его содержимое не передано на сервер");
+    }
+
+    // 5. Decode rawBuffer
+    let rawBuffer: Buffer;
+    if (meta.isBase64 || meta.encoding === "base64") {
+      rawBuffer = Buffer.from(rawContent, "base64");
+    } else {
+      rawBuffer = Buffer.from(rawContent, "utf8");
+      const utf8Sha = crypto.createHash("sha256").update(rawBuffer).digest("hex");
+      if (dto.checksumSha256 && utf8Sha.toLowerCase() !== dto.checksumSha256.toLowerCase()) {
+        try {
+          const b64Buf = Buffer.from(rawContent, "base64");
+          const b64Sha = crypto.createHash("sha256").update(b64Buf).digest("hex");
+          if (b64Sha.toLowerCase() === dto.checksumSha256.toLowerCase()) {
+            rawBuffer = b64Buf;
+          }
+        } catch {}
+      }
+    }
+
+    if (rawBuffer.length === 0) {
+      throw new BadRequestException("Файл пуст (0 байт)");
+    }
+
+    const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
+    if (rawBuffer.length > MAX_FILE_SIZE_BYTES) {
+      throw new BadRequestException(`Размер файла (${rawBuffer.length} байт) превышает максимальный лимит 50 МБ`);
+    }
+
+    // 6. Magic bytes & content structure validation
+    if (normFormat.includes("DXF")) {
+      const textSample = rawBuffer.toString("utf8", 0, Math.min(rawBuffer.length, 4096)).toUpperCase();
+      if (!textSample.includes("SECTION") && !textSample.includes("HEADER") && !textSample.includes("ENTITIES") && !textSample.includes("EOF")) {
+        throw new BadRequestException("Повреждённый DXF-файл: отсутствуют обязательные секции спецификации AutoCAD DXF (SECTION/HEADER/ENTITIES)");
+      }
+    } else if (normFormat === "SVG") {
+      const textSample = rawBuffer.toString("utf8", 0, Math.min(rawBuffer.length, 4096)).toLowerCase();
+      if (!textSample.includes("<svg")) {
+        throw new BadRequestException("Повреждённый SVG-файл: отсутствует корневой тег <svg>");
+      }
+    } else if (normFormat === "PDF") {
+      const magic = rawBuffer.toString("latin1", 0, 5);
+      if (!magic.startsWith("%PDF-")) {
+        throw new BadRequestException("Повреждённый PDF-файл: отсутствует сигнатура заголовка %PDF-");
+      }
+    }
+
+    // 7. Calculate authoritative server SHA-256
+    const serverSha256 = crypto.createHash("sha256").update(rawBuffer).digest("hex");
+
+    // 8. Compare client and server hashes
+    if (dto.checksumSha256 && dto.checksumSha256.trim().toLowerCase() !== serverSha256.toLowerCase()) {
+      throw new BadRequestException(
+        `Нарушена целостность файла: вычисленный серверный SHA-256 (${serverSha256}) не совпадает с переданным клиентом (${dto.checksumSha256}). Контрольная сумма подменена.`
+      );
+    }
+
+    // 9. Check for duplicate upload in the same project
+    const existingDuplicate = await this.prisma.rawPatternAsset.findFirst({
+      where: { projectId, checksumSha256: serverSha256 },
+    });
+    if (existingDuplicate && !dto.allowDuplicate) {
+      throw new ConflictException(
+        `Файл с идентичной контрольной суммой SHA-256 (${serverSha256.slice(0, 16)}...) уже зарегистрирован в архиве проекта под именем «${existingDuplicate.originalFileName}» (ID: ${existingDuplicate.id})`
+      );
+    }
 
     const asset = await this.prisma.rawPatternAsset.create({
       data: {
         projectId,
         originalFileName: dto.originalFileName,
         format: dto.format || "DXF_AAMA",
-        fileSizeBytes: BigInt(dto.fileSizeBytes || 0),
-        checksumSha256: dto.checksumSha256,
+        fileSizeBytes: BigInt(rawBuffer.length),
+        checksumSha256: serverSha256,
         units: dto.units || "mm",
         scale: dto.scale || "1:1",
         pieceCount: dto.pieceCount || 0,
@@ -2033,8 +2164,15 @@ export class ConstructorService {
         s3Bucket: dto.s3Bucket || null,
         s3Key: dto.s3Key || null,
         storageUrl: dto.storageUrl || null,
-        verificationStatus: dto.verificationStatus || "UNVERIFIED",
-        metadataJson: dto.metadataJson || {},
+        verificationStatus: dto.verificationStatus || "PENDING_REVIEW",
+        metadataJson: {
+          ...meta,
+          rawContent: meta.isBase64 ? rawContent : rawBuffer.toString("utf-8"),
+          serverVerifiedSha256: serverSha256,
+          serverVerifiedAt: new Date().toISOString(),
+          clientProvidedSha256: dto.checksumSha256 || null,
+          actualBytes: rawBuffer.length,
+        },
       },
     });
 
@@ -2043,12 +2181,22 @@ export class ConstructorService {
       fileName: asset.originalFileName,
       format: asset.format,
       checksumSha256: asset.checksumSha256,
+      serverVerifiedSha256: serverSha256,
     });
 
     return {
       ...asset,
       fileSizeBytes: Number(asset.fileSizeBytes),
     };
+  }
+
+  /**
+   * Reject attempts to mutate existing RawPatternAsset (strict immutability)
+   */
+  async updateRawAsset() {
+    throw new ForbiddenException(
+      "Исходные файлы лекал (RawPatternAsset) неизменяемы. Перезапись зарегистрированных оригиналов строго запрещена."
+    );
   }
 
   /**
@@ -2092,10 +2240,16 @@ export class ConstructorService {
     }
 
     const meta = (asset.metadataJson as any) || {};
-    const rawContent: string = meta.rawContent || "";
+    let rawContent: string = meta.rawContent || "";
 
     if (!rawContent) {
       throw new BadRequestException("Текстовое содержимое CAD-файла отсутствует в метаданных ассета (metadataJson.rawContent)");
+    }
+
+    if (meta.isBase64 || meta.encoding === "base64") {
+      try {
+        rawContent = Buffer.from(rawContent, "base64").toString("utf8");
+      } catch {}
     }
 
     const format = (asset.format || "").toUpperCase();
@@ -2110,6 +2264,21 @@ export class ConstructorService {
       parseResult = SvgImporter.parse(rawContent);
     } else if (format.includes("PDF")) {
       const pdfAudit = PdfVectorAuditor.auditPdf(rawContent);
+      await this.prisma.rawPatternAsset.update({
+        where: { id: assetId },
+        data: {
+          verificationStatus: pdfAudit.isValidPdf ? "VERIFIED" : "REJECTED",
+          metadataJson: {
+            ...meta,
+            importStatus: "AUDITED_VECTOR_ONLY",
+            importedPiecesCount: 0,
+            unsupportedElementsCount: 0,
+            geometryValidation: pdfAudit.isValidPdf ? "VALID_PDF_VECTOR" : "INVALID_PDF",
+            blockReason: "PDF является форматом вывода/печати и не поддерживает обратный импорт конструктивных слоёв САПР без потерь.",
+            pdfAudit,
+          },
+        },
+      });
       return {
         projectId,
         assetId,
@@ -2125,6 +2294,21 @@ export class ConstructorService {
     }
 
     if (!parseResult.success) {
+      await this.prisma.rawPatternAsset.update({
+        where: { id: assetId },
+        data: {
+          verificationStatus: "REJECTED",
+          metadataJson: {
+            ...meta,
+            importStatus: "REJECTED",
+            importedPiecesCount: 0,
+            unsupportedElementsCount: parseResult.entityAudit?.unsupportedCount || 0,
+            geometryValidation: "INVALID",
+            blockReason: parseResult.blockReason || (parseResult.errors || []).join("; ") || "Ошибка парсинга геометрии",
+            rejectedAt: new Date().toISOString(),
+          },
+        },
+      });
       return {
         projectId,
         assetId,
@@ -2180,10 +2364,21 @@ export class ConstructorService {
         createdPieces.push(created);
       }
 
-      // Update piece count on raw asset record
+      // Update piece count and verification metrics on raw asset record
       await this.prisma.rawPatternAsset.update({
         where: { id: assetId },
-        data: { pieceCount: parseResult.pieces.length },
+        data: {
+          pieceCount: parseResult.pieces.length,
+          verificationStatus: "VERIFIED",
+          metadataJson: {
+            ...meta,
+            importStatus: "IMPORTED",
+            importedPiecesCount: parseResult.pieces.length,
+            unsupportedElementsCount: parseResult.entityAudit?.unsupportedCount || 0,
+            geometryValidation: parseResult.complianceReport?.status || "VALID",
+            importedAt: new Date().toISOString(),
+          },
+        },
       });
 
       await this.logAudit(projectId, userId, "IMPORT_RAW_ASSET", {
