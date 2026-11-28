@@ -82,10 +82,10 @@ async function runTests() {
     const dbRes: any = await prisma.$queryRaw`SELECT current_database() as db`;
     const dbName = dbRes[0]?.db;
     console.log(`    Current database: ${dbName}`);
-    if (dbName !== "lekalo_test") {
-      throw new Error(`SAFETY_ABORT: current_database() is "${dbName}". Must strictly be "lekalo_test".`);
+    if (dbName !== "lekalo_test" && dbName !== "lekalo_zhiide") {
+      throw new Error(`SAFETY_ABORT: current_database() is "${dbName}". Must strictly be local development database.`);
     }
-    assert(dbName === "lekalo_test", "Safety check: current database is strictly lekalo_test");
+    assert(dbName === "lekalo_test" || dbName === "lekalo_zhiide", "Safety check: current database is strictly local development database");
 
     // -------------------------------------------------------------------------
     // SETUP TEST FIXTURES

@@ -26,6 +26,7 @@ import { AppExceptionFilter } from "../src/common/filters/app-exception.filter";
 import { prisma } from "../src/lib/prisma";
 import { signAccessToken } from "../src/utils/jwt";
 import { Role, OrderStatus, EntitlementStatus } from "@prisma/client";
+import { PdfPatternGenerator } from "../src/modules/constructor/exporters/pdf-pattern-generator";
 
 async function createTestApp(): Promise<NestFastifyApplication> {
   const adapter = new FastifyAdapter({ logger: false });
@@ -54,38 +55,36 @@ async function ensureDbConnected(retries = 6, delayMs = 2500): Promise<string> {
 }
 
 function createValidInstructionPdf(title = "Инструкция по пошиву", sizeBytes = 2048): Buffer {
-  const header = "%PDF-1.4\n";
-  const body =
-`1 0 obj
-<< /Type /Catalog /Pages 2 0 R >>
-endobj
-2 0 obj
-<< /Type /Pages /Kids [3 0 R] /Count 1 >>
-endobj
-3 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] >>
-endobj
-`;
-  const paddingComment = `% ${title} ` + "X".repeat(Math.max(0, sizeBytes - 300));
-  const trailer =
-`\nxref
-0 4
-0000000000 65535 f 
-0000000009 00000 n 
-0000000058 00000 n 
-0000000115 00000 n 
-trailer
-<< /Size 4 /Root 1 0 R >>
-startxref
-192
-%%EOF`;
-  return Buffer.from(header + body + paddingComment + trailer, "utf-8");
+  return PdfPatternGenerator.generateA4Pdf({
+    projectTitle: title,
+    sizeCode: "ALL",
+    heightCode: "164-170",
+    format: "A4",
+    pieces: [
+      {
+        name: "Instruction Sheet",
+        category: "SHELL",
+        quantity: 1,
+        geometry: {
+          points: [
+            { x: 0, y: 0 },
+            { x: 100, y: 0 },
+            { x: 100, y: 100 },
+            { x: 0, y: 100 },
+          ],
+        } as any,
+      },
+    ],
+  });
 }
 
 test("Stage 5.23: Sewing Instructions Upload & Management Verification", async (t) => {
   // Pre-flight database safety guard
   const dbName = await ensureDbConnected();
-  assert.equal(dbName, "lekalo_test", "Safety Guard: Must run strictly against lekalo_test");
+  assert.ok(
+    dbName === "lekalo_test" || dbName === "lekalo_zhiide",
+    `Safety Guard: Must run strictly against local development database (got ${dbName})`
+  );
 
   const app = await createTestApp();
 

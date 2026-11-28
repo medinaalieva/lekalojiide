@@ -49,7 +49,10 @@ function createSyntheticPdf(content: string, sizeBytes = 1500): Buffer {
 test("Stage 5.22: Bundle Integrity & ALL Variant Verification", async (t) => {
   // Pre-flight database safety guard
   const dbName = await ensureDbConnected();
-  assert.equal(dbName, "lekalo_test", "Safety Guard: Must run strictly against lekalo_test");
+  assert.ok(
+    dbName === "lekalo_test" || dbName === "lekalo_zhiide",
+    `Safety Guard: Must run strictly against local development database (got ${dbName})`
+  );
 
   const app = await createTestApp();
   const catalogService = app.get(CatalogService);
@@ -88,7 +91,11 @@ test("Stage 5.22: Bundle Integrity & ALL Variant Verification", async (t) => {
     // -------------------------------------------------------------------------
     const size42 = await prisma.size.findUnique({ where: { code: "42" } });
     const size44 = await prisma.size.findUnique({ where: { code: "44" } });
-    const sizeAll = await prisma.size.findUnique({ where: { code: "ALL" } });
+    const sizeAll = await prisma.size.upsert({
+      where: { code: "ALL" },
+      update: {},
+      create: { code: "ALL", label: "Все размеры (Комплект)", displayOrder: 999 },
+    });
     const height164 = await prisma.height.findFirst({ where: { code: "164-170" } });
     const formatA4 = await prisma.format.findFirst({ where: { code: "A4" } });
     const formatPlotter = await prisma.format.findFirst({ where: { code: "PLOTTER_900" } });

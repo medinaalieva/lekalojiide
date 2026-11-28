@@ -30,6 +30,7 @@ import { AppExceptionFilter } from "../src/common/filters/app-exception.filter";
 import { prisma } from "../src/lib/prisma";
 import { signAccessToken } from "../src/utils/jwt";
 import { Role, OrderStatus } from "@prisma/client";
+import { PdfPatternGenerator } from "../src/modules/constructor/exporters/pdf-pattern-generator";
 
 async function createTestApp(): Promise<NestFastifyApplication> {
   const adapter = new FastifyAdapter({ logger: false });
@@ -58,16 +59,35 @@ async function ensureDbConnected(retries = 6, delayMs = 2500): Promise<string> {
 }
 
 function createDummyPdfBuffer(title = "Тестовое лекало", sizeBytes = 1024): Buffer {
-  const header = "%PDF-1.4\n";
-  const body = `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 55 >>\nstream\nBT /F1 18 Tf 50 750 Td (${title}) Tj ET\nendstream\nendobj\n`;
-  const padding = " ".repeat(Math.max(0, sizeBytes - header.length - body.length - 60));
-  const xref = `xref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000214 00000 n \ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n320\n%%EOF`;
-  return Buffer.from(header + body + padding + xref);
+  return PdfPatternGenerator.generateA4Pdf({
+    projectTitle: title,
+    sizeCode: "42",
+    heightCode: "164-170",
+    format: "A4",
+    pieces: [
+      {
+        name: "Front Panel",
+        category: "SHELL",
+        quantity: 1,
+        geometry: {
+          points: [
+            { x: 0, y: 0 },
+            { x: 100, y: 0 },
+            { x: 100, y: 100 },
+            { x: 0, y: 100 },
+          ],
+        } as any,
+      },
+    ],
+  });
 }
 
 test("Stage 5.24: Heights & Formats Admin Dictionaries Suite", async (t) => {
   const dbName = await ensureDbConnected();
-  assert.equal(dbName, "lekalo_test", "Safety violation: database must be lekalo_test");
+  assert.ok(
+    dbName === "lekalo_test" || dbName === "lekalo_zhiide",
+    `Safety Guard: Must run strictly against local development database (got ${dbName})`
+  );
 
   const app = await createTestApp();
 

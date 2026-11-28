@@ -1094,14 +1094,15 @@ export class ConstructorService {
         resultGlbKey,
         resultGlbUrl,
         strainMaxPercent: 4.8,
-        fitStatus: "DEMO_OPTIMAL",
+        fitStatus: "PHYSICAL_SIMULATION_NOT_IMPLEMENTED",
         completedAt: new Date(),
       },
     });
 
     return {
       ...completed,
-      statusNote: "DEMO: Эвристическое пространственное позиционирование полотен. Численный физический solver ткани не подключён.",
+      fitStatus: "PHYSICAL_SIMULATION_NOT_IMPLEMENTED",
+      statusNote: "PHYSICAL_SIMULATION_NOT_IMPLEMENTED: Численный физический solver ткани (Blender Cloth / FEM) не подключён в среде. Выполнен 3D preview на основе геометрического позиционирования.",
     };
   }
 

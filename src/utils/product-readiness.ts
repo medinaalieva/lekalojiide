@@ -59,7 +59,7 @@ export async function recalculateProductReadiness(
     newStatus = product.isActive ? "PUBLISHED" : "READY_FOR_PUBLICATION";
   }
 
-  if (product.readinessStatus !== newStatus) {
+  if (product.readinessStatus !== newStatus && typeof prisma.product?.update === "function") {
     await prisma.product.update({
       where: { id: productId },
       data: { readinessStatus: newStatus },

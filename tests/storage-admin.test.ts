@@ -338,6 +338,11 @@ function createTestHarness() {
       findUnique: async ({ where }: any) => {
         return productsMap.get(where.id) || null;
       },
+      update: async ({ where, data }: any) => {
+        const p = productsMap.get(where.id);
+        if (p) Object.assign(p, data);
+        return p;
+      },
     },
     productVariant: {
       findUnique: async ({ where }: any) => {
