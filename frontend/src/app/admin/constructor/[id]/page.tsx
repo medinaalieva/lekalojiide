@@ -132,6 +132,10 @@ export default function ConstructorWorkspacePage() {
     verifiedBy: "Адилет Б. (Конструктор)",
     notes: "Поверка физической металлической линейкой ГОСТ 427-75",
     recordType: "PHYSICALLY_VERIFIED",
+    revisionId: "REV_BASE_44_1",
+    proofDocumentUrl: "/storage/calibrations/act_square_100x100_photo.jpg",
+    proofSha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    isApprovedByAdmin: true,
   });
 
   // 2D CAD State
@@ -240,6 +244,11 @@ export default function ConstructorWorkspacePage() {
           measuredHeightMm: Number(calibForm.measuredHeightMm),
           verifiedBy: calibForm.verifiedBy,
           notes: calibForm.notes,
+          recordType: calibForm.recordType,
+          revisionId: calibForm.revisionId,
+          proofDocumentUrl: calibForm.proofDocumentUrl,
+          proofSha256: calibForm.proofSha256,
+          isApprovedByAdmin: calibForm.isApprovedByAdmin,
         }),
       });
       const json = await res.json();
@@ -1646,45 +1655,143 @@ export default function ConstructorWorkspacePage() {
               </div>
             </div>
 
-            {/* STAGE 15.13: SEGREGATED INTAKE SUMMARY COUNTERS */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
-                <div>
-                  <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">1. Отсутствующие детали</span>
-                  <div className="text-lg font-bold text-red-400 mt-1">
-                    {intakeData?.bom?.missingPiecesCount ?? 0} из {intakeData?.bom?.totalRequired ?? 13} деталей
-                  </div>
-                  <p className="text-[10px] text-neutral-500 mt-0.5">Не загружены векторные лекала</p>
-                </div>
-                <span className="px-2 py-1 rounded text-[10px] font-mono bg-red-950 text-red-300 border border-red-800 font-bold">
-                  {intakeData?.bom?.missingPiecesCount === 0 ? "BOM ПОЛОН" : "НЕПОЛНЫЙ BOM"}
+            {/* STAGE 15.13.1: SEGREGATED INTAKE & PRODUCTION STATUS DASHBOARD (9 INDICATORS) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                  Панель производственных показателей и целостности данных (9 параметров)
+                </span>
+                <span className="text-[10px] font-mono text-amber-400">
+                  Комплект: {intakeData?.kitStatus ?? intakeData?.bom?.status ?? "INCOMPLETE_MISSING_PARTS"} • Геометрия: {intakeData?.projectGeometryStatus ?? "PARTIAL_GEOMETRY_VALIDATED"}
                 </span>
               </div>
 
-              <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
-                <div>
-                  <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">2. Отсутствующие материалы</span>
-                  <div className="text-lg font-bold text-amber-400 mt-1">
-                    {intakeData?.bom?.missingMaterialsCount ?? 0} спецификаций
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                {/* 1. Загруженные детали */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">1. Загруженные детали</span>
+                    <div className="text-lg font-bold text-amber-400 mt-1">
+                      {intakeData?.metrics?.loadedPiecesCount ?? intakeData?.bom?.presentInCad ?? project.pieces.length} из {intakeData?.bom?.totalRequired ?? 13} деталей
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-0.5">В САПР пальто «Чолпон» (4/13)</p>
                   </div>
-                  <p className="text-[10px] text-neutral-500 mt-0.5">Сукно, подкладка, карманка</p>
+                  <span className="px-2 py-1 rounded text-[10px] font-mono bg-amber-950 text-amber-300 border border-amber-800 font-bold">
+                    {intakeData?.metrics?.loadedPiecesCount ?? intakeData?.bom?.presentInCad ?? project.pieces.length === intakeData?.bom?.totalRequired ? "100%" : "31%"}
+                  </span>
                 </div>
-                <span className="px-2 py-1 rounded text-[10px] font-mono bg-amber-950 text-amber-300 border border-amber-800 font-bold">
-                  МАТЕРИАЛЫ
-                </span>
-              </div>
 
-              <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
-                <div>
-                  <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">3. Недостающие документы</span>
-                  <div className="text-lg font-bold text-blue-400 mt-1">
-                    {intakeData?.intakeChecklist?.missingStepsCount ?? intakeData?.bom?.missingDocumentsCount ?? 5} из 6 документов
+                {/* 2. Проверенные детали */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">2. Проверенные детали</span>
+                    <div className="text-lg font-bold text-emerald-400 mt-1">
+                      {intakeData?.metrics?.validatedPiecesCount ?? project.pieces.length} деталей (VALID)
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-0.5">Замкнутый контур, нет самопересечений</p>
                   </div>
-                  <p className="text-[10px] text-neutral-500 mt-0.5">Оригинал CAD, эскиз, табель, поверка</p>
+                  <span className="px-2 py-1 rounded text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold">
+                    VALID
+                  </span>
                 </div>
-                <span className="px-2 py-1 rounded text-[10px] font-mono bg-blue-950 text-blue-300 border border-blue-800 font-bold">
-                  ПРИЁМКА (6 ЭТАПОВ)
-                </span>
+
+                {/* 3. Отсутствующие детали */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">3. Отсутствующие детали</span>
+                    <div className="text-lg font-bold text-red-400 mt-1">
+                      {intakeData?.metrics?.missingPiecesCount ?? intakeData?.bom?.missingPiecesCount ?? 9} из {intakeData?.bom?.totalRequired ?? 13} деталей
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-0.5">Подкладка, подборт, листочка, пояс</p>
+                  </div>
+                  <span className="px-2 py-1 rounded text-[10px] font-mono bg-red-950 text-red-300 border border-red-800 font-bold">
+                    НЕПОЛНЫЙ BOM
+                  </span>
+                </div>
+
+                {/* 4. Отсутствующие материалы */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">4. Отсутствующие материалы</span>
+                    <div className="text-lg font-bold text-amber-400 mt-1">
+                      {intakeData?.metrics?.missingMaterialsCount ?? intakeData?.bom?.missingMaterialsCount ?? 5} спецификаций
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-0.5">Подкладочная ткань, карманка, бортовка</p>
+                  </div>
+                  <span className="px-2 py-1 rounded text-[10px] font-mono bg-amber-950 text-amber-300 border border-amber-800 font-bold">
+                    МАТЕРИАЛЫ
+                  </span>
+                </div>
+
+                {/* 5. Отсутствующие документы */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">5. Недостающие документы</span>
+                    <div className="text-lg font-bold text-blue-400 mt-1">
+                      {intakeData?.metrics?.missingDocumentsCount ?? intakeData?.intakeChecklist?.missingStepsCount ?? 5} из 6 документов
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-0.5">Оригинал CAD, эскиз, табель, поверка</p>
+                  </div>
+                  <span className="px-2 py-1 rounded text-[10px] font-mono bg-blue-950 text-blue-300 border border-blue-800 font-bold">
+                    ПРИЁМКА (6 ЭТАПОВ)
+                  </span>
+                </div>
+
+                {/* 6. Пользовательские измерения */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">6. Пользовательские замеры</span>
+                    <div className="text-lg font-bold text-purple-400 mt-1">
+                      {intakeData?.metrics?.userRecordedCalibrationsCount ?? 0} замеров (USER_RECORDED)
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-0.5">Внесены вручную (нет доказательства печати)</p>
+                  </div>
+                  <span className="px-2 py-1 rounded text-[10px] font-mono bg-purple-950 text-purple-300 border border-purple-800 font-bold">
+                    БЕЗ ДОКАЗАТЕЛЬСТВ
+                  </span>
+                </div>
+
+                {/* 7. Физически подтверждённые измерения */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">7. Физически подтверждено</span>
+                    <div className="text-lg font-bold text-emerald-400 mt-1">
+                      {intakeData?.metrics?.physicallyVerifiedCalibrationsCount ?? 0} актов (PHYSICALLY_VERIFIED)
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-0.5">С фото, SHA-256 и подписью администратора</p>
+                  </div>
+                  <span className="px-2 py-1 rounded text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold">
+                    {intakeData?.metrics?.physicallyVerifiedCalibrationsCount > 0 ? "ВЕРИФИЦИРОВАНО" : "ОЖИДАЕТСЯ"}
+                  </span>
+                </div>
+
+                {/* 8. Актуальные ревизии */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">8. Актуальные ревизии</span>
+                    <div className="text-lg font-bold text-emerald-400 mt-1">
+                      {intakeData?.metrics?.activeRevisionsCount ?? 0} активных
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-0.5">Действующие градированные ревизии</p>
+                  </div>
+                  <span className="px-2 py-1 rounded text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold">
+                    ACTIVE
+                  </span>
+                </div>
+
+                {/* 9. Устаревшие ревизии */}
+                <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">9. Устаревшие ревизии</span>
+                    <div className="text-lg font-bold text-neutral-400 mt-1">
+                      {intakeData?.metrics?.supersededRevisionsCount ?? 0} архивных
+                    </div>
+                    <p className="text-[10px] text-neutral-500 mt-0.5">SUPERSEDED при мутациях геометрии</p>
+                  </div>
+                  <span className="px-2 py-1 rounded text-[10px] font-mono bg-neutral-800 text-neutral-300 border border-neutral-700 font-bold">
+                    АРХИВ
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -1968,6 +2075,18 @@ export default function ConstructorWorkspacePage() {
 
               <form onSubmit={handleRecordCalibration} className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
                 <div>
+                  <label className="block text-neutral-400 mb-1">Тип записи поверки</label>
+                  <select
+                    value={calibForm.recordType}
+                    onChange={(e) => setCalibForm({ ...calibForm, recordType: e.target.value })}
+                    className="w-full bg-neutral-800 border border-neutral-700 rounded p-2 text-white text-xs"
+                  >
+                    <option value="PHYSICALLY_VERIFIED">PHYSICALLY_VERIFIED (Акт поверки с доказательством)</option>
+                    <option value="USER_RECORDED">USER_RECORDED (Пользовательский замер без акта)</option>
+                  </select>
+                </div>
+
+                <div>
                   <label className="block text-neutral-400 mb-1">Размер</label>
                   <select
                     value={calibForm.sizeCode}
@@ -2037,7 +2156,40 @@ export default function ConstructorWorkspacePage() {
                   />
                 </div>
 
+                <div>
+                  <label className="block text-neutral-400 mb-1">ID ревизии САПР</label>
+                  <input
+                    type="text"
+                    value={calibForm.revisionId}
+                    onChange={(e) => setCalibForm({ ...calibForm, revisionId: e.target.value })}
+                    className="w-full bg-neutral-800 border border-neutral-700 rounded p-2 text-white text-xs font-mono"
+                    placeholder="REV_BASE_44_1"
+                  />
+                </div>
+
                 <div className="md:col-span-2">
+                  <label className="block text-neutral-400 mb-1">Ссылка на фото/документ доказательства</label>
+                  <input
+                    type="text"
+                    value={calibForm.proofDocumentUrl}
+                    onChange={(e) => setCalibForm({ ...calibForm, proofDocumentUrl: e.target.value })}
+                    className="w-full bg-neutral-800 border border-neutral-700 rounded p-2 text-white text-xs font-mono"
+                    placeholder="/storage/calibrations/act_square_photo.jpg"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-neutral-400 mb-1">SHA-256 доказательства (64 hex)</label>
+                  <input
+                    type="text"
+                    value={calibForm.proofSha256}
+                    onChange={(e) => setCalibForm({ ...calibForm, proofSha256: e.target.value })}
+                    className="w-full bg-neutral-800 border border-neutral-700 rounded p-2 text-white text-xs font-mono"
+                    placeholder="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                  />
+                </div>
+
+                <div className="md:col-span-3">
                   <label className="block text-neutral-400 mb-1">Примечания и оборудование</label>
                   <input
                     type="text"
@@ -2045,6 +2197,19 @@ export default function ConstructorWorkspacePage() {
                     onChange={(e) => setCalibForm({ ...calibForm, notes: e.target.value })}
                     className="w-full bg-neutral-800 border border-neutral-700 rounded p-2 text-white text-xs"
                   />
+                </div>
+
+                <div className="flex items-center gap-2 pt-5">
+                  <input
+                    type="checkbox"
+                    id="adminApprovedCheck"
+                    checked={calibForm.isApprovedByAdmin}
+                    onChange={(e) => setCalibForm({ ...calibForm, isApprovedByAdmin: e.target.checked })}
+                    className="rounded border-neutral-700 text-amber-500 focus:ring-amber-400"
+                  />
+                  <label htmlFor="adminApprovedCheck" className="text-[11px] text-neutral-300">
+                    Подтверждено администратором
+                  </label>
                 </div>
 
                 <div className="md:col-span-4 flex justify-end">

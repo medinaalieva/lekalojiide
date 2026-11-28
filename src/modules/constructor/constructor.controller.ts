@@ -31,6 +31,7 @@ import {
   RecordPhysicalCalibrationSchema,
   ImportGradingRulesTableSchema,
   RestorePieceRevisionSchema,
+  RestoreArchivedPieceSchema,
 } from "./constructor.dto";
 
 @Controller("constructor")
@@ -411,6 +412,36 @@ export class ConstructorController {
       throw new BadRequestException("Неверные параметры восстановления ревизии (revisionIndex)");
     }
     const data = await this.constructorService.restorePieceRevision(pieceId, parse.data.revisionIndex, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/grading-rules/import")
+  async importGradingRulesTable(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = ImportGradingRulesTableSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException("Неверная структура таблицы правил градации");
+    }
+    const data = await this.constructorService.importGradingRulesTable(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/restore-archived-piece")
+  async restoreArchivedPiece(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = RestoreArchivedPieceSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException("Неверный ID детали для восстановления из архива");
+    }
+    const data = await this.constructorService.restoreArchivedPiece(id, parse.data.pieceId, user.sub);
     return { success: true, data };
   }
 }

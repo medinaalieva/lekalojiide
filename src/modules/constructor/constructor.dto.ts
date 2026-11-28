@@ -142,10 +142,19 @@ export const RecordPhysicalCalibrationSchema = z.object({
   verifiedBy: z.string().min(1, "ФИО проверяющего обязательно").max(150),
   notes: z.string().max(1000).optional().nullable(),
   recordType: z.enum(["AUTOMATED_TEST", "DEMO_FIXTURE", "USER_RECORDED", "PHYSICALLY_VERIFIED"]).optional().default("USER_RECORDED"),
+  revisionId: z.string().max(100).optional().nullable(),
+  proofDocumentUrl: z.string().max(500).optional().nullable(),
+  proofSha256: z.string().max(64).optional().nullable(),
+  isApprovedByAdmin: z.boolean().optional(),
+  confirmedByAdminId: z.string().max(100).optional().nullable(),
 });
 
 export const RestorePieceRevisionSchema = z.object({
   revisionIndex: z.number().int(),
+});
+
+export const RestoreArchivedPieceSchema = z.object({
+  pieceId: z.string().uuid("ID детали должен быть корректным UUID"),
 });
 
 export const ImportGradingRulesTableSchema = z.object({
