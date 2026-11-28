@@ -30,6 +30,7 @@ import {
   ImportRawAssetSchema,
   RecordPhysicalCalibrationSchema,
   ImportGradingRulesTableSchema,
+  RestorePieceRevisionSchema,
 } from "./constructor.dto";
 
 @Controller("constructor")
@@ -391,18 +392,25 @@ export class ConstructorController {
     return { success: true, data };
   }
 
-  @Post("projects/:id/grading-rules/import")
-  async importGradingRulesTable(
-    @Param("id") id: string,
+  @Get("projects/:id/intake-checklist")
+  async getPatternIntakeChecklist(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.getPatternIntakeChecklist(id);
+    return { success: true, data };
+  }
+
+  @Post("pieces/:pieceId/restore-revision")
+  async restorePieceRevision(
+    @Param("pieceId") pieceId: string,
     @Body() body: unknown,
     @Req() req: FastifyRequest
   ) {
     const user = this.checkAccess(req);
-    const parse = ImportGradingRulesTableSchema.safeParse(body);
+    const parse = RestorePieceRevisionSchema.safeParse(body);
     if (!parse.success) {
-      throw new BadRequestException("Неверная структура таблицы правил градации");
+      throw new BadRequestException("Неверные параметры восстановления ревизии (revisionIndex)");
     }
-    const data = await this.constructorService.importGradingRulesTable(id, parse.data, user.sub);
+    const data = await this.constructorService.restorePieceRevision(pieceId, parse.data.revisionIndex, user.sub);
     return { success: true, data };
   }
 }

@@ -176,12 +176,13 @@ test("STAGE 15.12: Independent Acceptance Audit & First Real Garment Readiness",
         },
       });
 
-      // Post-condition 1: Old graded revisions derived from old geometry MUST be invalidated/deleted!
+      // Post-condition 1: Old graded revisions derived from old geometry MUST be invalidated/superseded!
       const revsAfter = await prisma.gradedPieceRevision.findMany({ where: { pieceId: piece.id } });
+      const approvedRevs = revsAfter.filter((r) => r.status === "APPROVED" || r.validationStatus === "VALID");
       assert.equal(
-        revsAfter.length,
+        approvedRevs.length,
         0,
-        "Prior graded revisions must be deleted upon base geometry modification"
+        "Prior graded revisions must lose approved production status upon base geometry modification"
       );
 
       // Post-condition 2: Project status MUST revert from APPROVED to IN_PROGRESS

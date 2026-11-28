@@ -131,6 +131,7 @@ export default function ConstructorWorkspacePage() {
     measuredHeightMm: 100.0,
     verifiedBy: "Адилет Б. (Конструктор)",
     notes: "Поверка физической металлической линейкой ГОСТ 427-75",
+    recordType: "PHYSICALLY_VERIFIED",
   });
 
   // 2D CAD State
@@ -1645,6 +1646,48 @@ export default function ConstructorWorkspacePage() {
               </div>
             </div>
 
+            {/* STAGE 15.13: SEGREGATED INTAKE SUMMARY COUNTERS */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">1. Отсутствующие детали</span>
+                  <div className="text-lg font-bold text-red-400 mt-1">
+                    {intakeData?.bom?.missingPiecesCount ?? 0} из {intakeData?.bom?.totalRequired ?? 13} деталей
+                  </div>
+                  <p className="text-[10px] text-neutral-500 mt-0.5">Не загружены векторные лекала</p>
+                </div>
+                <span className="px-2 py-1 rounded text-[10px] font-mono bg-red-950 text-red-300 border border-red-800 font-bold">
+                  {intakeData?.bom?.missingPiecesCount === 0 ? "BOM ПОЛОН" : "НЕПОЛНЫЙ BOM"}
+                </span>
+              </div>
+
+              <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">2. Отсутствующие материалы</span>
+                  <div className="text-lg font-bold text-amber-400 mt-1">
+                    {intakeData?.bom?.missingMaterialsCount ?? 0} спецификаций
+                  </div>
+                  <p className="text-[10px] text-neutral-500 mt-0.5">Сукно, подкладка, карманка</p>
+                </div>
+                <span className="px-2 py-1 rounded text-[10px] font-mono bg-amber-950 text-amber-300 border border-amber-800 font-bold">
+                  МАТЕРИАЛЫ
+                </span>
+              </div>
+
+              <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-semibold">3. Недостающие документы</span>
+                  <div className="text-lg font-bold text-blue-400 mt-1">
+                    {intakeData?.intakeChecklist?.missingStepsCount ?? intakeData?.bom?.missingDocumentsCount ?? 5} из 6 документов
+                  </div>
+                  <p className="text-[10px] text-neutral-500 mt-0.5">Оригинал CAD, эскиз, табель, поверка</p>
+                </div>
+                <span className="px-2 py-1 rounded text-[10px] font-mono bg-blue-950 text-blue-300 border border-blue-800 font-bold">
+                  ПРИЁМКА (6 ЭТАПОВ)
+                </span>
+              </div>
+            </div>
+
             {/* SECTION 1: MASTER PIECES BOM (ВЕДОМОСТЬ ДЕТАЛЕЙ) */}
             <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">
               <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
@@ -1667,16 +1710,17 @@ export default function ConstructorWorkspacePage() {
                 <table className="w-full text-left text-xs text-neutral-300">
                   <thead className="bg-neutral-800/80 text-neutral-400 uppercase text-[10px] tracking-wider">
                     <tr>
-                      <th className="px-3 py-2 w-8">№</th>
-                      <th className="px-3 py-2">Название детали</th>
-                      <th className="px-3 py-2">Категория</th>
-                      <th className="px-3 py-2 text-center">Кол-во</th>
-                      <th className="px-3 py-2">Материал</th>
-                      <th className="px-3 py-2 text-center">Базовая геометрия</th>
-                      <th className="px-3 py-2 text-center">Припуски</th>
-                      <th className="px-3 py-2 text-center">Надсечки</th>
-                      <th className="px-3 py-2 text-center">Долевая</th>
-                      <th className="px-3 py-2">Статус детали</th>
+                      <th className="px-2 py-2 w-8">№</th>
+                      <th className="px-2 py-2">Название детали</th>
+                      <th className="px-2 py-2 text-center">Кол-во</th>
+                      <th className="px-2 py-2">Материал</th>
+                      <th className="px-2 py-2 text-center">CAD-исходник</th>
+                      <th className="px-2 py-2 text-center">Геометрия</th>
+                      <th className="px-2 py-2 text-center">Припуски</th>
+                      <th className="px-2 py-2 text-center">Надсечки</th>
+                      <th className="px-2 py-2 text-center">Градация</th>
+                      <th className="px-2 py-2 text-center">Ревизия</th>
+                      <th className="px-2 py-2">Причина блокировки</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-800 font-mono text-[11px]">
@@ -1685,20 +1729,15 @@ export default function ConstructorWorkspacePage() {
                         key={item.index}
                         className={item.hasBaseGeometry ? "bg-neutral-900/60" : "bg-red-950/20 text-neutral-400"}
                       >
-                        <td className="px-3 py-2 text-neutral-500 font-sans">{item.index}</td>
-                        <td className="px-3 py-2 font-sans font-medium text-white">
+                        <td className="px-2 py-2 text-neutral-500 font-sans">{item.index}</td>
+                        <td className="px-2 py-2 font-sans font-medium text-white">
                           <div>{item.name}</div>
                           <div className="text-[10px] text-neutral-500 font-normal">{item.description}</div>
                         </td>
-                        <td className="px-3 py-2">
-                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-neutral-800 text-neutral-300">
-                            {item.pieceCategory}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 text-center">
+                        <td className="px-2 py-2 text-center">
                           {item.quantity} шт. {item.isSymmetric ? "(парная)" : ""}
                         </td>
-                        <td className="px-3 py-2 font-sans">
+                        <td className="px-2 py-2 font-sans">
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] ${
                               item.materialType === "SHELL"
@@ -1709,35 +1748,51 @@ export default function ConstructorWorkspacePage() {
                             {item.materialName}
                           </span>
                         </td>
-                        <td className="px-3 py-2 text-center">
-                          {item.hasBaseGeometry ? (
-                            <span className="text-emerald-400 inline-flex items-center gap-1 font-sans">
-                              <Check className="w-3.5 h-3.5" /> Да
-                            </span>
+                        <td className="px-2 py-2 text-center font-sans">
+                          {item.cadSourceStatus === "PRESENT" ? (
+                            <span className="text-emerald-400 text-[10px] font-bold">✓ В наличии</span>
                           ) : (
-                            <span className="text-red-400 inline-flex items-center gap-1 font-sans">
-                              <X className="w-3.5 h-3.5" /> Нет
-                            </span>
+                            <span className="text-red-400 text-[10px] font-bold">✗ Отсутствует</span>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-center">
+                        <td className="px-2 py-2 text-center font-sans">
+                          {item.geometryStatus === "VALID" ? (
+                            <span className="text-emerald-400 text-[10px] font-semibold">VALID</span>
+                          ) : item.geometryStatus === "MISSING_SOURCE" ? (
+                            <span className="text-neutral-500 text-[10px]">—</span>
+                          ) : (
+                            <span className="text-red-400 text-[10px] font-bold">{item.geometryStatus}</span>
+                          )}
+                        </td>
+                        <td className="px-2 py-2 text-center">
                           {item.hasSeamAllowance ? `${item.seamAllowanceMm} мм` : "—"}
                         </td>
-                        <td className="px-3 py-2 text-center">
+                        <td className="px-2 py-2 text-center">
                           {item.hasNotches ? `${item.notchesCount} шт` : "—"}
                         </td>
-                        <td className="px-3 py-2 text-center font-sans">
-                          {item.hasGrainline ? <span className="text-emerald-400">✓ Задана</span> : <span className="text-neutral-500">—</span>}
+                        <td className="px-2 py-2 text-center font-sans">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                              item.gradingStatus === "APPROVED"
+                                ? "bg-emerald-950 text-emerald-300 border border-emerald-800"
+                                : item.gradingStatus === "SUPERSEDED"
+                                ? "bg-amber-950 text-amber-300 border border-amber-800"
+                                : item.gradingStatus === "DEMO"
+                                ? "bg-neutral-800 text-neutral-300"
+                                : "text-neutral-500"
+                            }`}
+                          >
+                            {item.gradingStatus}
+                          </span>
                         </td>
-                        <td className="px-3 py-2 font-sans">
-                          {item.checkStatus === "IN_PROGRESS_TEMPLATE" ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">
-                              Шаблон в САПР
-                            </span>
+                        <td className="px-2 py-2 text-center font-mono text-[10px] text-neutral-300">
+                          {item.currentRevision}
+                        </td>
+                        <td className="px-2 py-2 font-sans text-[10px]">
+                          {item.blockingReason ? (
+                            <span className="text-red-400 font-medium">{item.blockingReason}</span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-red-950 text-red-300 border border-red-800">
-                              ОТСУТСТВУЕТ В ИСХОДНИКАХ
-                            </span>
+                            <span className="text-emerald-400">✓ Допущено</span>
                           )}
                         </td>
                       </tr>
@@ -1747,47 +1802,70 @@ export default function ConstructorWorkspacePage() {
               </div>
             </div>
 
-            {/* SECTION 2: MISSING SOURCES CHECKLIST */}
+            {/* SECTION 2: STRUCTURED 6-STEP PATTERN INTAKE FLOW */}
             <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">
-              <div className="flex items-center gap-2 border-b border-neutral-800 pb-3">
-                <AlertTriangle className="w-4 h-4 text-amber-400" />
-                <h3 className="font-semibold text-sm text-neutral-100">
-                  2. Чек-лист отсутствующих исходных материалов от конструктора
-                </h3>
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <FileCheck className="w-4 h-4 text-amber-400" />
+                  <h3 className="font-semibold text-sm text-neutral-100">
+                    2. Последовательность приёмки лекал от конструктора (6 этапов)
+                  </h3>
+                </div>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-blue-950 text-blue-300 border border-blue-800">
+                  {intakeData?.intakeChecklist?.completedStepsCount ?? 0} из 6 этапов завершено
+                </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                <div className="p-3 bg-red-950/20 border border-red-800/60 rounded-lg space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold text-red-200">
-                    <X className="w-4 h-4 text-red-400 shrink-0" />
-                    <span>Недостающие детали ({intakeData?.bom?.missingCount ?? 0} шт.)</span>
-                  </div>
-                  <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    {intakeData?.bom?.missingPiecesSummary && intakeData.bom.missingPiecesSummary.length > 0
-                      ? `Отсутствуют в САПР: ${intakeData.bom.missingPiecesSummary.join(", ")}.`
-                      : "Все нормативные детали кроя загружены в САПР."}
-                  </p>
-                </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                {(intakeData?.intakeChecklist?.checklist || [
+                  { step: 1, title: "1. Исходный CAD-файл", status: "MISSING", description: "Оригинал DXF (ASTM D6673 / AAMA 292A)" },
+                  { step: 2, title: "2. Технический рисунок", status: "MISSING", description: "Векторный эскиз изделия и узлов" },
+                  { step: 3, title: "3. Спецификация деталей (BOM)", status: "MISSING", description: "Ведомость полного комплекта кроя" },
+                  { step: 4, title: "4. Таблица градации", status: "MISSING", description: "Приращения ΔX, ΔY по точкам (ГОСТ)" },
+                  { step: 5, title: "5. Контрольные измерения", status: "MISSING", description: "Табель мер готового изделия" },
+                  { step: 6, title: "6. Физическая поверка PDF", status: "MISSING", description: "Акт поверки квадрата 100 × 100 мм" },
+                ]).map((stepItem: any) => (
+                  <div
+                    key={stepItem.step}
+                    className={`p-3 rounded-lg border space-y-2 ${
+                      stepItem.status === "PRESENT"
+                        ? "bg-emerald-950/20 border-emerald-800/40"
+                        : "bg-red-950/20 border-red-800/60"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 font-bold text-neutral-200">
+                        {stepItem.status === "PRESENT" ? (
+                          <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                        ) : (
+                          <X className="w-4 h-4 text-red-400 shrink-0" />
+                        )}
+                        <span>{stepItem.title}</span>
+                      </div>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
+                          stepItem.status === "PRESENT"
+                            ? "bg-emerald-900/60 text-emerald-200 border border-emerald-700"
+                            : "bg-red-900/60 text-red-200 border border-red-700"
+                        }`}
+                      >
+                        {stepItem.status === "PRESENT" ? "В НАЛИЧИИ" : "MISSING"}
+                      </span>
+                    </div>
 
-                <div className="p-3 bg-red-950/20 border border-red-800/60 rounded-lg space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold text-red-200">
-                    <X className="w-4 h-4 text-red-400 shrink-0" />
-                    <span>Векторные CAD-исходники</span>
-                  </div>
-                  <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Зарегистрировано исходников: {intakeData?.rawAssets?.length ?? 0}. Требуются неизменяемые файлы DXF-AAMA / SVG / PDF в масштабе 1:1 с фиксацией SHA-256.
-                  </p>
-                </div>
+                    <p className="text-[11px] text-neutral-400 leading-relaxed">
+                      {stepItem.description}
+                    </p>
 
-                <div className="p-3 bg-red-950/20 border border-red-800/60 rounded-lg space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold text-red-200">
-                    <X className="w-4 h-4 text-red-400 shrink-0" />
-                    <span>Таблица приращений ГОСТ</span>
+                    {stepItem.document && (
+                      <div className="pt-2 border-t border-neutral-800/60 font-mono text-[10px] text-neutral-400 space-y-0.5">
+                        <div className="text-white font-medium truncate">{stepItem.document.name}</div>
+                        <div>Тип: {stepItem.document.type} • Версия: {stepItem.document.version}</div>
+                        <div className="text-[9px] text-neutral-500 truncate">SHA-256: {stepItem.document.checksumSha256}</div>
+                      </div>
+                    )}
                   </div>
-                  <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Статус: {intakeData?.gradingTableStatus?.status ?? "NOT_APPROVED"} ({intakeData?.gradingTableStatus?.approvedRules ?? 0} из {intakeData?.gradingTableStatus?.totalRules ?? 0} утверждено). Требуется подпись конструктора.
-                  </p>
-                </div>
+                ))}
               </div>
             </div>
 

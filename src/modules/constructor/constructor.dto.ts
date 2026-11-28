@@ -141,6 +141,11 @@ export const RecordPhysicalCalibrationSchema = z.object({
   measuredHeightMm: z.number().min(50).max(150),
   verifiedBy: z.string().min(1, "ФИО проверяющего обязательно").max(150),
   notes: z.string().max(1000).optional().nullable(),
+  recordType: z.enum(["AUTOMATED_TEST", "DEMO_FIXTURE", "USER_RECORDED", "PHYSICALLY_VERIFIED"]).optional().default("USER_RECORDED"),
+});
+
+export const RestorePieceRevisionSchema = z.object({
+  revisionIndex: z.number().int(),
 });
 
 export const ImportGradingRulesTableSchema = z.object({

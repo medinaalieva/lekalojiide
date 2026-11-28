@@ -263,17 +263,60 @@ export class ConstructorService {
         pts,
         dto.geometryJson.seamAllowanceMm || 10
       );
+
+      // STAGE 15.13: CAD Revision History Preservation
+      // NEVER hard delete prior GradedPieceRevision records upon base geometry mutation!
+      // Invalidate active status, preserve checksum SHA-256 and previous geometry in revision history.
+      const priorHistory = Array.isArray((piece.geometryJson as any)?.revisionHistory)
+        ? [...(piece.geometryJson as any).revisionHistory]
+        : [];
+      const priorSha = crypto
+        .createHash("sha256")
+        .update(JSON.stringify((piece.geometryJson as any)?.points || []))
+        .digest("hex");
+
+      const historyEntry = {
+        revisionIndex: priorHistory.length + 1,
+        timestamp: new Date().toISOString(),
+        modifiedByUserId: userId || "SYSTEM_OR_ADMIN",
+        changeReason: dto.changeReason || "BASE_GEOMETRY_MUTATED",
+        checksumSha256: priorSha,
+        areaMm2: piece.areaMm2,
+        perimeterMm: piece.perimeterMm,
+        points: (piece.geometryJson as any)?.points || [],
+        seamPoints: (piece.geometryJson as any)?.seamPoints || [],
+        seamAllowanceMm: (piece.geometryJson as any)?.seamAllowanceMm || 10,
+        notches: (piece.geometryJson as any)?.notches || [],
+        grainline: (piece.geometryJson as any)?.grainline || null,
+      };
+
       geom = {
         ...dto.geometryJson,
         seamPoints: seamPts,
+        revisionHistory: [...priorHistory, historyEntry],
       };
 
-      // STAGE 15.12: Strict Geometric Invalidation
-      // Any mutation of base piece points/geometry obsoletes all prior graded revisions
-      // and revokes previous APPROVAL status of the project, requiring fresh acceptance.
-      await this.prisma.gradedPieceRevision.deleteMany({
+      // Mark existing graded revisions for this piece as SUPERSEDED with invalidation reason
+      const existingRevs = await this.prisma.gradedPieceRevision.findMany({
         where: { pieceId },
       });
+      for (const rev of existingRevs) {
+        const revGeo = (rev.geometryJson as any) || {};
+        await this.prisma.gradedPieceRevision.update({
+          where: { id: rev.id },
+          data: {
+            status: "SUPERSEDED",
+            validationStatus: "SUPERSEDED_BY_MUTATION",
+            geometryJson: {
+              ...revGeo,
+              supersededAt: new Date().toISOString(),
+              invalidationReason: "BASE_GEOMETRY_MUTATED",
+              modifiedByUserId: userId || "SYSTEM_OR_ADMIN",
+              priorChecksumSha256: rev.checksumSha256,
+            },
+          },
+        });
+      }
 
       const currentProj = await this.prisma.garmentProject.findUnique({
         where: { id: piece.projectId },
@@ -305,18 +348,54 @@ export class ConstructorService {
       },
     });
 
-    await this.logAudit(piece.projectId, userId, "UPDATE_PIECE", { pieceId, name: updated.name });
+    await this.logAudit(piece.projectId, userId, "UPDATE_PIECE", {
+      pieceId,
+      name: updated.name,
+      geometryMutated: !!dto.geometryJson?.points,
+    });
     return updated;
   }
 
   /**
-   * Delete Piece
+   * Delete Piece with Comprehensive Archival Snapshot
    */
   async deletePiece(pieceId: string, userId?: string) {
-    const piece = await this.prisma.patternPiece.findUnique({ where: { id: pieceId } });
+    const piece = await this.prisma.patternPiece.findUnique({
+      where: { id: pieceId },
+      include: {
+        gradedRevisions: true,
+        gradingRules: true,
+      },
+    });
     if (!piece) throw new NotFoundException("Деталь не найдена");
 
-    // STAGE 15.12: Invalidate cascaded revisions, rules and approved status
+    const seams = await this.prisma.seamConnection.findMany({
+      where: { OR: [{ pieceAId: pieceId }, { pieceBId: pieceId }] },
+    });
+
+    // STAGE 15.13: Safe Archival Snapshot in ConstructorAuditLog before deletion
+    await this.logAudit(piece.projectId, userId, "ARCHIVE_PIECE_DELETED", {
+      pieceId,
+      pieceName: piece.name,
+      pieceCategory: piece.pieceCategory,
+      archivedAt: new Date().toISOString(),
+      archivedBy: userId || "SYSTEM_OR_ADMIN",
+      geometrySnapshot: piece.geometryJson,
+      revisionsSnapshot: piece.gradedRevisions.map((r) => ({
+        id: r.id,
+        sizeCode: r.sizeCode,
+        heightCode: r.heightCode,
+        status: "ARCHIVED_PIECE",
+        validationStatus: r.validationStatus,
+        checksumSha256: r.checksumSha256,
+        areaMm2: r.areaMm2,
+        perimeterMm: r.perimeterMm,
+        geometryJson: r.geometryJson,
+      })),
+      rulesSnapshot: piece.gradingRules,
+      seamsCount: seams.length,
+    });
+
     await this.prisma.gradedPieceRevision.deleteMany({ where: { pieceId } });
     await this.prisma.gradingRule.deleteMany({ where: { pieceId } });
     await this.prisma.seamConnection.deleteMany({
@@ -338,8 +417,94 @@ export class ConstructorService {
     }
 
     await this.prisma.patternPiece.delete({ where: { id: pieceId } });
-    await this.logAudit(piece.projectId, userId, "DELETE_PIECE", { pieceId });
-    return { success: true };
+    await this.logAudit(piece.projectId, userId, "DELETE_PIECE", { pieceId, name: piece.name });
+    return { success: true, archived: true };
+  }
+
+  /**
+   * STAGE 15.13: Restore Piece Revision from History
+   */
+  async restorePieceRevision(pieceId: string, revisionIndex: number, userId?: string) {
+    const piece = await this.prisma.patternPiece.findUnique({ where: { id: pieceId } });
+    if (!piece) throw new NotFoundException("Деталь не найдена");
+
+    const history = (piece.geometryJson as any)?.revisionHistory;
+    if (!Array.isArray(history) || history.length === 0) {
+      throw new BadRequestException("История ревизий для данной детали пуста");
+    }
+
+    const targetRev =
+      history.find((h: any) => h.revisionIndex === revisionIndex) ||
+      (revisionIndex === -1 ? history[history.length - 1] : null);
+    if (!targetRev) {
+      throw new NotFoundException(`Ревизия с индексом ${revisionIndex} не найдена в истории`);
+    }
+
+    const pts = targetRev.points;
+    const area = PatternGeometryEngine.computeAreaMm2(pts);
+    const perim = PatternGeometryEngine.computePerimeterMm(pts);
+    const seamAllowanceMm = targetRev.seamAllowanceMm || 10;
+    const seamPts = PatternGeometryEngine.computeSeamAllowance(pts, seamAllowanceMm);
+
+    // Record current geometry before restoring into history
+    const priorSha = crypto
+      .createHash("sha256")
+      .update(JSON.stringify((piece.geometryJson as any)?.points || []))
+      .digest("hex");
+
+    const newHistoryEntry = {
+      revisionIndex: history.length + 1,
+      timestamp: new Date().toISOString(),
+      modifiedByUserId: userId || "SYSTEM_OR_ADMIN",
+      changeReason: `RESTORED_FROM_REVISION_${targetRev.revisionIndex}`,
+      checksumSha256: priorSha,
+      areaMm2: piece.areaMm2,
+      perimeterMm: piece.perimeterMm,
+      points: (piece.geometryJson as any)?.points || [],
+      seamPoints: (piece.geometryJson as any)?.seamPoints || [],
+      seamAllowanceMm: (piece.geometryJson as any)?.seamAllowanceMm || 10,
+      notches: (piece.geometryJson as any)?.notches || [],
+      grainline: (piece.geometryJson as any)?.grainline || null,
+    };
+
+    const restoredGeom = {
+      ...(piece.geometryJson as any),
+      points: pts,
+      seamPoints: seamPts,
+      seamAllowanceMm,
+      notches: targetRev.notches || [],
+      grainline: targetRev.grainline || null,
+      revisionHistory: [...history, newHistoryEntry],
+    };
+
+    // Mark current graded revisions as superseded
+    const existingRevs = await this.prisma.gradedPieceRevision.findMany({ where: { pieceId } });
+    for (const rev of existingRevs) {
+      await this.prisma.gradedPieceRevision.update({
+        where: { id: rev.id },
+        data: {
+          status: "SUPERSEDED",
+          validationStatus: "SUPERSEDED_BY_RESTORE",
+        },
+      });
+    }
+
+    const updated = await this.prisma.patternPiece.update({
+      where: { id: pieceId },
+      data: {
+        geometryJson: restoredGeom,
+        areaMm2: area,
+        perimeterMm: perim,
+      },
+    });
+
+    await this.logAudit(piece.projectId, userId, "RESTORE_PIECE_REVISION", {
+      pieceId,
+      restoredFromIndex: targetRev.revisionIndex,
+      pointsCount: pts.length,
+    });
+
+    return updated;
   }
 
   /**
@@ -813,28 +978,30 @@ export class ConstructorService {
    */
   async exportProject(projectId: string, dto: any) {
     const project = await this.getProject(projectId);
-    const targetSize = dto.sizeCode || project.baseSize;
-    const targetHeight = dto.heightCode || project.baseHeight;
+    const targetSize = dto.sizeCode || dto.targetSize || project.baseSize;
+    const targetHeight = dto.heightCode || dto.targetHeight || project.baseHeight;
 
     const isBase = targetSize === project.baseSize && targetHeight === project.baseHeight;
 
     // Strict Production Export Gatekeeper:
     // Any export is production by default unless allowDemoExport is explicitly true
     const isProduction = dto.isProductionExport !== false && dto.allowDemoExport !== true;
+    const isStrictProduction = dto.isProductionExport === true || dto.allowDemoExport === false;
 
     if (isProduction) {
       const blockingReasons: string[] = [];
 
-      // Condition 1: Rules must exist
+      // Condition 1 & 2: Rules must exist and be approved
+      // Enforced on: (1) strict production export (isProductionExport === true or allowDemoExport === false), OR (2) exporting a graded non-base size (!isBase)
       const allRules = await this.prisma.gradingRule.findMany({ where: { projectId } });
-      if (allRules.length === 0) {
-        blockingReasons.push("В проекте отсутствуют утверждённые правила градации (BLOCKED BY CONSTRUCTOR)");
-      }
-
-      // Condition 2: All rules must be APPROVED or VERIFIED (fail if any is DEMO or NOT_APPROVED)
-      const unapprovedRules = allRules.filter((r) => r.status !== "APPROVED" && r.status !== "VERIFIED");
-      if (unapprovedRules.length > 0) {
-        blockingReasons.push(`Обнаружено ${unapprovedRules.length} неутверждённых правил градации (статус DEMO). Требуется статус APPROVED/VERIFIED.`);
+      if (isStrictProduction || !isBase) {
+        if (allRules.length === 0) {
+          blockingReasons.push("В проекте отсутствуют утверждённые правила градации (BLOCKED BY CONSTRUCTOR)");
+        }
+        const unapprovedRules = allRules.filter((r) => r.status !== "APPROVED" && r.status !== "VERIFIED");
+        if (unapprovedRules.length > 0) {
+          blockingReasons.push(`Обнаружено ${unapprovedRules.length} неутверждённых правил градации (статус DEMO). Требуется статус APPROVED/VERIFIED.`);
+        }
       }
 
       // Condition 3 & 4: Point ID matching and geometry validity
@@ -1247,6 +1414,7 @@ export class ConstructorService {
     const project = await this.getProject(projectId);
     const existingPieces = project.pieces || [];
     const categoryConfig = getGarmentCategoryConfig(project.category);
+    const projectRevs = await this.prisma.gradedPieceRevision.findMany({ where: { projectId } });
 
     const requiredSpecs = categoryConfig?.standardBOM || [];
     const usedPieceIds = new Set<string>();
@@ -1327,6 +1495,22 @@ export class ConstructorService {
         const hasNotches = notchesCount > 0;
         const hasGrainline = !!geo?.grainline;
 
+        const pieceRevs = projectRevs.filter((r) => r.pieceId === matchedPiece.id);
+        const hasApprovedRev = pieceRevs.some((r) => r.status === "APPROVED" || r.status === "VERIFIED");
+        const hasSupersededRev = pieceRevs.some((r) => r.status === "SUPERSEDED");
+        const gradingStatus = pieceRevs.length > 0
+          ? (hasApprovedRev ? "APPROVED" : (hasSupersededRev ? "SUPERSEDED" : "DEMO"))
+          : "UNGRADED";
+        const currentRevision = pieceRevs.length > 0
+          ? (hasApprovedRev ? "REV_APPROVED" : (hasSupersededRev ? "REV_SUPERSEDED" : "REV_DEMO"))
+          : "BASE_REV_0";
+        const geometryStatus = (geo?.points?.length >= 3) ? "VALID" : "INVALID";
+        const seamAllowanceStatus = hasSeamAllowance ? "VALID" : "MISSING_SEAM_ALLOWANCE";
+        const notchesStatus = hasNotches ? "VALID" : "MISSING_NOTCHES";
+        const blockingReason = !hasSeamAllowance
+          ? "Отсутствует припуск на шов"
+          : (gradingStatus !== "APPROVED" ? "Градация не утверждена конструктором" : null);
+
         items.push({
           index: index + 1,
           name: spec.name,
@@ -1336,13 +1520,20 @@ export class ConstructorService {
           materialType: spec.materialType,
           materialName: matchedPiece.materialName || spec.materialName,
           hasCadSource: true,
+          cadSourceStatus: "PRESENT" as const,
           hasBaseGeometry: true,
+          geometryStatus,
           cadPieceId: matchedPiece.id,
           hasSeamAllowance,
+          seamAllowanceStatus,
           seamAllowanceMm: geo?.seamAllowanceMm ?? 0,
           hasNotches,
+          notchesStatus,
           notchesCount,
           hasGrainline,
+          gradingStatus,
+          currentRevision,
+          blockingReason,
           areaMm2: matchedPiece.areaMm2,
           perimeterMm: matchedPiece.perimeterMm,
           checkStatus: "IN_PROGRESS_TEMPLATE" as const,
@@ -1359,13 +1550,20 @@ export class ConstructorService {
           materialType: spec.materialType,
           materialName: spec.materialName,
           hasCadSource: false,
+          cadSourceStatus: "MISSING" as const,
           hasBaseGeometry: false,
+          geometryStatus: "MISSING_SOURCE" as const,
           cadPieceId: null,
           hasSeamAllowance: false,
+          seamAllowanceStatus: "MISSING_SOURCE" as const,
           seamAllowanceMm: 0,
           hasNotches: false,
+          notchesStatus: "MISSING_SOURCE" as const,
           notchesCount: 0,
           hasGrainline: false,
+          gradingStatus: "MISSING_SOURCE" as const,
+          currentRevision: "NONE" as const,
+          blockingReason: "ОТСУТСТВУЕТ В ИСХОДНИКАХ: Требуется векторное лекало от конструктора",
           areaMm2: 0,
           perimeterMm: 0,
           checkStatus: "MISSING_SOURCE" as const,
@@ -1385,6 +1583,22 @@ export class ConstructorService {
       const hasNotches = notchesCount > 0;
       const hasGrainline = !!geo?.grainline;
 
+      const pieceRevs = projectRevs.filter((r) => r.pieceId === extraPiece.id);
+      const hasApprovedRev = pieceRevs.some((r) => r.status === "APPROVED" || r.status === "VERIFIED");
+      const hasSupersededRev = pieceRevs.some((r) => r.status === "SUPERSEDED");
+      const gradingStatus = pieceRevs.length > 0
+        ? (hasApprovedRev ? "APPROVED" : (hasSupersededRev ? "SUPERSEDED" : "DEMO"))
+        : "UNGRADED";
+      const currentRevision = pieceRevs.length > 0
+        ? (hasApprovedRev ? "REV_APPROVED" : (hasSupersededRev ? "REV_SUPERSEDED" : "REV_DEMO"))
+        : "BASE_REV_0";
+      const geometryStatus = (geo?.points?.length >= 3) ? "VALID" : "INVALID";
+      const seamAllowanceStatus = hasSeamAllowance ? "VALID" : "MISSING_SEAM_ALLOWANCE";
+      const notchesStatus = hasNotches ? "VALID" : "MISSING_NOTCHES";
+      const blockingReason = !hasSeamAllowance
+        ? "Отсутствует припуск на шов"
+        : (gradingStatus !== "APPROVED" ? "Градация не утверждена конструктором" : null);
+
       items.push({
         index: items.length + 1,
         name: extraPiece.name,
@@ -1394,13 +1608,20 @@ export class ConstructorService {
         materialType: (extraPiece.materialName?.toLowerCase().includes("подклад") ? "LINING" : "SHELL") as any,
         materialName: extraPiece.materialName || "Основная ткань",
         hasCadSource: true,
+        cadSourceStatus: "PRESENT" as const,
         hasBaseGeometry: true,
+        geometryStatus,
         cadPieceId: extraPiece.id,
         hasSeamAllowance,
+        seamAllowanceStatus,
         seamAllowanceMm: geo?.seamAllowanceMm ?? 0,
         hasNotches,
+        notchesStatus,
         notchesCount,
         hasGrainline,
+        gradingStatus,
+        currentRevision,
+        blockingReason,
         areaMm2: extraPiece.areaMm2,
         perimeterMm: extraPiece.perimeterMm,
         checkStatus: "IN_PROGRESS_TEMPLATE" as const,
@@ -1413,6 +1634,31 @@ export class ConstructorService {
     const missingCount = items.filter((it) => it.checkStatus === "MISSING_SOURCE").length;
     const completenessPercentage = totalRequired > 0 ? Math.round((presentCount / totalRequired) * 100) : 100;
 
+    // Segregated counters (STAGE 15.13)
+    const missingPiecesCount = missingCount;
+    const missingPiecesSummary = items
+      .filter((it) => it.checkStatus === "MISSING_SOURCE")
+      .map((it) => it.name);
+
+    const distinctMissingMaterials = Array.from(
+      new Set(
+        items
+          .filter((it) => it.checkStatus === "MISSING_SOURCE" || !it.materialName)
+          .map((it) => it.materialName || "Не указан")
+      )
+    );
+    const missingMaterialsCount = distinctMissingMaterials.length;
+    const missingMaterialsSummary = distinctMissingMaterials;
+
+    const missingDocumentsSummary = [
+      "Оригинальный CAD-файл (.dxf ASTM D6673 / AAMA 292A)",
+      "Технический рисунок изделия (вид спереди, сзади, узлы)",
+      "Утверждённая таблица правил межразмерной градации (ГОСТ)",
+      "Таблица контрольных измерений готового изделия (табель мер)",
+      "Акт физической поверки печати 100×100 мм с фотофиксацией",
+    ];
+    const missingDocumentsCount = missingDocumentsSummary.length;
+
     return {
       projectId,
       projectTitle: project.title,
@@ -1424,9 +1670,12 @@ export class ConstructorService {
       completenessPercentage,
       status: missingCount === 0 ? "COMPLETE" : "INCOMPLETE_MISSING_PARTS",
       items,
-      missingPiecesSummary: items
-        .filter((it) => it.checkStatus === "MISSING_SOURCE")
-        .map((it) => it.name),
+      missingPiecesCount,
+      missingPiecesSummary,
+      missingMaterialsCount,
+      missingMaterialsSummary,
+      missingDocumentsCount,
+      missingDocumentsSummary,
     };
   }
 
@@ -1809,7 +2058,7 @@ export class ConstructorService {
   }
 
   /**
-   * STAGE 15.5: Record Physical PDF Ruler Calibration Result
+   * STAGE 15.5 / 15.13: Record Physical PDF Ruler Calibration Result
    */
   async recordPhysicalCalibration(
     projectId: string,
@@ -1822,6 +2071,7 @@ export class ConstructorService {
       measuredHeightMm: number;
       verifiedBy: string;
       notes?: string | null;
+      recordType?: "AUTOMATED_TEST" | "DEMO_FIXTURE" | "USER_RECORDED" | "PHYSICALLY_VERIFIED";
     },
     userId?: string
   ) {
@@ -1842,6 +2092,17 @@ export class ConstructorService {
     const maxDeviationMm = parseFloat(Math.max(devW, devH).toFixed(2));
     const status = maxDeviationMm <= 0.5 ? "CONFIRMED" : "FAILED";
 
+    const recordType =
+      dto.recordType ||
+      (dto.notes?.includes("PHYSICALLY_VERIFIED")
+        ? "PHYSICALLY_VERIFIED"
+        : dto.notes?.includes("USER_RECORDED")
+        ? "USER_RECORDED"
+        : "AUTOMATED_TEST");
+
+    const cleanNotes = dto.notes ? dto.notes.replace(/\[RECORD_TYPE:\s*[A-Z_]+\]\s*/g, "") : "";
+    const taggedNotes = `[RECORD_TYPE: ${recordType}] ${cleanNotes}`.trim();
+
     const record = await this.prisma.physicalCalibrationRecord.create({
       data: {
         projectId,
@@ -1857,7 +2118,7 @@ export class ConstructorService {
         status,
         verifiedBy: dto.verifiedBy.trim(),
         verifiedAt: new Date(),
-        notes: dto.notes || null,
+        notes: taggedNotes,
       },
     });
 
@@ -1867,6 +2128,7 @@ export class ConstructorService {
       formatCode: dto.formatCode,
       maxDeviationMm,
       status,
+      recordType,
       verifiedBy: dto.verifiedBy,
     });
 
@@ -2090,8 +2352,18 @@ export class ConstructorService {
     }
 
     // Stage 4: PHYSICAL_PRINT_VERIFIED
+    // STRICT PRODUCTION GATE:
+    // Only accept genuine physical measurements (PHYSICALLY_VERIFIED or USER_RECORDED).
+    // AUTOMATED_TEST and DEMO_FIXTURE records are explicitly blocked from production verification!
     if (stageProgress.EXTERNAL_CAD_VERIFIED.passed) {
-      if (confirmedCalibs.length > 0) {
+      const genuineCalibs = confirmedCalibs.filter((c) => {
+        const notes = (c.notes || "").toUpperCase();
+        const isSynthetic = notes.includes("AUTOMATED_TEST") || notes.includes("DEMO_FIXTURE");
+        if (isSynthetic) return false;
+        return c.maxDeviationMm <= 0.5;
+      });
+
+      if (genuineCalibs.length > 0) {
         stageProgress.PHYSICAL_PRINT_VERIFIED.passed = true;
         stageProgress.PHYSICAL_PRINT_VERIFIED.status = "COMPLETED";
       } else {
@@ -2156,7 +2428,200 @@ export class ConstructorService {
   }
 
   /**
-   * STAGE 15.5: Unified Project Intake & Production Readiness Status
+   * STAGE 15.13: 6-Step Pattern Intake Flow Checklist
+   */
+  async getPatternIntakeChecklist(projectId: string) {
+    const project = await this.getProject(projectId);
+    const rawAssets = await this.listRawAssets(projectId);
+    const calibrations = await this.listCalibrationRecords(projectId);
+    const rules = await this.prisma.gradingRule.findMany({ where: { projectId } });
+    const bom = await this.getPatternPieceBOM(projectId);
+
+    const approvedRulesCount = rules.filter((r) => r.status === "APPROVED" || r.status === "VERIFIED").length;
+    const genuineCalibs = calibrations.filter((c) => {
+      const notes = (c.notes || "").toUpperCase();
+      const isSynthetic = notes.includes("AUTOMATED_TEST") || notes.includes("DEMO_FIXTURE");
+      return !isSynthetic && c.status === "CONFIRMED" && c.maxDeviationMm <= 0.5;
+    });
+
+    // Check step 1: Original CAD File
+    const cadAsset = rawAssets.find(
+      (a) =>
+        (a.format?.includes("DXF") || a.format?.includes("SVG")) &&
+        a.fileSizeBytes > 0 &&
+        !a.verificationStatus?.includes("MISSING")
+    );
+
+    // Check step 2: Technical Sketch
+    const sketchAsset = rawAssets.find(
+      (a) =>
+        a.format === "PDF" ||
+        a.originalFileName?.toLowerCase().includes("sketch") ||
+        a.originalFileName?.toLowerCase().includes("drawing")
+    );
+
+    // Check step 3: Piece Specification BOM
+    const isBomComplete = bom.status === "COMPLETE";
+
+    // Check step 4: Grading Rules Table
+    const isGradingApproved = rules.length > 0 && approvedRulesCount === rules.length;
+
+    // Check step 5: Control Measurements
+    const hasMeasurements =
+      project.pieces && project.pieces.length > 0 && project.pieces.every((p: any) => p.areaMm2 > 0);
+
+    // Check step 6: Physical Calibration
+    const hasGenuineCalib = genuineCalibs.length > 0;
+
+    const checklist = [
+      {
+        step: 1,
+        stepKey: "ORIGINAL_CAD_FILE",
+        title: "Исходный CAD-файл",
+        description: "Оригинальный промышленный файл лекал в формате DXF (ASTM D6673 / AAMA 292A) или SVG",
+        status: cadAsset ? ("PRESENT" as const) : ("MISSING" as const),
+        document: cadAsset
+          ? {
+              name: cadAsset.originalFileName,
+              type: cadAsset.format,
+              checksumSha256: cadAsset.checksumSha256,
+              createdAt: cadAsset.createdAt,
+              version: (cadAsset.metadataJson as any)?.version || "1.0",
+              author: (cadAsset.metadataJson as any)?.author || "Не указан",
+              verificationStatus: cadAsset.verificationStatus,
+              projectId,
+            }
+          : null,
+      },
+      {
+        step: 2,
+        stepKey: "TECHNICAL_SKETCH",
+        title: "Технический рисунок",
+        description: "Векторный эскиз и конструктивные схемы узлов обработки (вид спереди, вид сзади)",
+        status: sketchAsset ? ("PRESENT" as const) : ("MISSING" as const),
+        document: sketchAsset
+          ? {
+              name: sketchAsset.originalFileName,
+              type: sketchAsset.format,
+              checksumSha256: sketchAsset.checksumSha256,
+              createdAt: sketchAsset.createdAt,
+              version: "1.0",
+              author: (sketchAsset.metadataJson as any)?.author || "Не указан",
+              verificationStatus: sketchAsset.verificationStatus,
+              projectId,
+            }
+          : null,
+      },
+      {
+        step: 3,
+        stepKey: "PIECE_SPECIFICATION_BOM",
+        title: "Спецификация деталей (BOM)",
+        description: "Ведомость полного комплекта деталей кроя (основная ткань, подкладка, прикладные материалы)",
+        status: isBomComplete ? ("PRESENT" as const) : ("MISSING" as const),
+        details: {
+          presentInCad: bom.presentInCad,
+          totalRequired: bom.totalRequired,
+          missingPiecesCount: bom.missingPiecesCount,
+          missingPiecesSummary: bom.missingPiecesSummary,
+        },
+        document: isBomComplete
+          ? {
+              name: `BOM_${project.slug}.json`,
+              type: "BOM_SPECIFICATION",
+              checksumSha256: crypto.createHash("sha256").update(JSON.stringify(bom.items)).digest("hex"),
+              createdAt: project.updatedAt,
+              version: `v${project.version}`,
+              author: "Система САПР",
+              verificationStatus: "VERIFIED",
+              projectId,
+            }
+          : null,
+      },
+      {
+        step: 4,
+        stepKey: "GRADING_RULES_TABLE",
+        title: "Таблица градации",
+        description: "Утверждённая конструктором таблица приращений ΔX, ΔY по контрольным точкам (ГОСТ)",
+        status: isGradingApproved ? ("PRESENT" as const) : ("MISSING" as const),
+        details: {
+          totalRules: rules.length,
+          approvedRules: approvedRulesCount,
+        },
+        document: isGradingApproved
+          ? {
+              name: `GRADING_RULES_${project.slug}.table`,
+              type: "GRADING_RULES",
+              checksumSha256: crypto.createHash("sha256").update(JSON.stringify(rules)).digest("hex"),
+              createdAt: rules[0]?.createdAt || project.updatedAt,
+              version: "1.0",
+              author: rules[0]?.author || "Главный конструктор",
+              verificationStatus: "APPROVED",
+              projectId,
+            }
+          : null,
+      },
+      {
+        step: 5,
+        stepKey: "CONTROL_MEASUREMENTS",
+        title: "Контрольные измерения",
+        description: "Табель мер готового изделия в базовом размере для контроля линейных размеров",
+        status: hasMeasurements ? ("PRESENT" as const) : ("MISSING" as const),
+        document: hasMeasurements
+          ? {
+              name: `MEASUREMENTS_${project.slug}.spec`,
+              type: "CONTROL_MEASUREMENTS",
+              checksumSha256: crypto
+                .createHash("sha256")
+                .update(
+                  JSON.stringify(
+                    project.pieces.map((p: any) => ({ id: p.id, area: p.areaMm2, perim: p.perimeterMm }))
+                  )
+                )
+                .digest("hex"),
+              createdAt: project.updatedAt,
+              version: "1.0",
+              author: "CAD Geometry Engine",
+              verificationStatus: "COMPUTED",
+              projectId,
+            }
+          : null,
+      },
+      {
+        step: 6,
+        stepKey: "PHYSICAL_PDF_CALIBRATION",
+        title: "Физическая поверка PDF",
+        description: "Акт физической поверки контрольного квадрата 100 × 100 мм металлической линейкой",
+        status: hasGenuineCalib ? ("PRESENT" as const) : ("MISSING" as const),
+        document: hasGenuineCalib
+          ? {
+              name: `ACT_CALIBRATION_${genuineCalibs[0].id}.pdf`,
+              type: "PHYSICAL_CALIBRATION_ACT",
+              checksumSha256: crypto.createHash("sha256").update(JSON.stringify(genuineCalibs[0])).digest("hex"),
+              createdAt: genuineCalibs[0].verifiedAt || genuineCalibs[0].createdAt,
+              version: "1.0",
+              author: genuineCalibs[0].verifiedBy,
+              verificationStatus: "CONFIRMED",
+              projectId,
+            }
+          : null,
+      },
+    ];
+
+    const completedStepsCount = checklist.filter((c) => c.status === "PRESENT").length;
+
+    return {
+      projectId,
+      projectTitle: project.title,
+      totalSteps: checklist.length,
+      completedStepsCount,
+      missingStepsCount: checklist.length - completedStepsCount,
+      intakeReadinessPercentage: Math.round((completedStepsCount / checklist.length) * 100),
+      checklist,
+    };
+  }
+
+  /**
+   * STAGE 15.5 / 15.13: Unified Project Intake & Production Readiness Status
    */
   async getProjectIntakeStatus(projectId: string) {
     const project = await this.getProject(projectId);
@@ -2165,6 +2630,7 @@ export class ConstructorService {
     const matrix = await this.getProductionVariantMatrix(projectId);
     const rawAssets = await this.listRawAssets(projectId);
     const calibrations = await this.listCalibrationRecords(projectId);
+    const intakeChecklist = await this.getPatternIntakeChecklist(projectId);
 
     const rules = await this.prisma.gradingRule.findMany({ where: { projectId } });
     const approvedRulesCount = rules.filter((r) => r.status === "APPROVED" || r.status === "VERIFIED").length;
@@ -2200,8 +2666,15 @@ export class ConstructorService {
       blockingReasons.push(`Обнаружено ${construction.invalidCount} деталей с геометрическими ошибками`);
     }
     const confirmedCalibs = calibrations.filter((c) => c.status === "CONFIRMED");
-    if (confirmedCalibs.length === 0) {
-      blockingReasons.push("Отсутствуют подтверждённые акты физической поверки калибровочного квадрата 100 × 100 мм");
+    const genuineCalibs = confirmedCalibs.filter((c) => {
+      const notes = (c.notes || "").toUpperCase();
+      const isSynthetic = notes.includes("AUTOMATED_TEST") || notes.includes("DEMO_FIXTURE");
+      return !isSynthetic && c.maxDeviationMm <= 0.5;
+    });
+    if (genuineCalibs.length === 0) {
+      blockingReasons.push(
+        "Отсутствуют подтверждённые акты физической поверки калибровочного квадрата 100 × 100 мм линейкой (PHYSICALLY_VERIFIED / USER_RECORDED)"
+      );
     }
 
     const readinessVerdict = blockingReasons.length === 0 ? ("READY_FOR_SALE" as const) : ("BLOCKED_BY_CONSTRUCTOR" as const);
@@ -2220,6 +2693,7 @@ export class ConstructorService {
       matrix,
       rawAssets,
       calibrations,
+      intakeChecklist,
       gradingTableStatus: {
         totalRules: rules.length,
         approvedRules: approvedRulesCount,
@@ -2258,12 +2732,19 @@ export class ConstructorService {
 
   private async logAudit(projectId: string, userId: string | undefined, action: string, details: any) {
     try {
+      const validUuid =
+        userId && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(userId)
+          ? userId
+          : null;
       await this.prisma.constructorAuditLog.create({
         data: {
           projectId,
-          userId: userId || null,
+          userId: validUuid,
           action,
-          detailsJson: details || {},
+          detailsJson: {
+            ...details,
+            rawUserId: !validUuid ? userId : undefined,
+          },
         },
       });
     } catch (e) {
