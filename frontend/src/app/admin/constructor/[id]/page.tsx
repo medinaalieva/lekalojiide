@@ -36,6 +36,14 @@ import {
   ClipboardList,
   Ruler,
   FileCheck,
+  UploadCloud,
+  FileUp,
+  Archive,
+  Lock,
+  AlertCircle,
+  Info,
+  ExternalLink,
+  CheckSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
@@ -137,6 +145,21 @@ export default function ConstructorWorkspacePage() {
     proofSha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     isApprovedByAdmin: true,
   });
+
+  // FIRST REAL GARMENT HANDOFF: Raw Asset & Document Intake State
+  const [assetUploadForm, setAssetUploadForm] = useState({
+    format: "DXF_ASTM",
+    author: "Адилет (Главный конструктор)",
+    version: 1,
+    notes: "Оригинальные конструктивные лекала",
+    verificationStatus: "PENDING_REVIEW" as "UNVERIFIED" | "PENDING_REVIEW" | "VERIFIED" | "REJECTED",
+  });
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileContentText, setFileContentText] = useState<string>("");
+  const [fileSha256, setFileSha256] = useState<string>("");
+  const [isUploadingAsset, setIsUploadingAsset] = useState(false);
+  const [importingAssetId, setImportingAssetId] = useState<string | null>(null);
+  const [assetActionMsg, setAssetActionMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // 2D CAD State
   const [activePieceIndex, setActivePieceIndex] = useState(0);
@@ -268,6 +291,141 @@ export default function ConstructorWorkspacePage() {
       setActionMessage({ type: "error", text: err.message });
     } finally {
       setCalibSubmitting(false);
+    }
+  };
+
+  // File change handler with SHA-256 computation
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSelectedFile(file);
+    setAssetActionMsg(null);
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const hashBuffer = await crypto.subtle.digest("SHA-256", buffer);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      const hashHex = hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+      setFileSha256(hashHex);
+
+      const isText =
+        file.name.endsWith(".dxf") ||
+        file.name.endsWith(".svg") ||
+        file.name.endsWith(".json") ||
+        file.name.endsWith(".txt") ||
+        file.name.endsWith(".rul") ||
+        file.name.endsWith(".csv");
+      if (isText) {
+        const text = new TextDecoder("utf-8").decode(buffer);
+        setFileContentText(text);
+      } else {
+        let binary = "";
+        const bytes = new Uint8Array(buffer);
+        const len = bytes.byteLength;
+        for (let i = 0; i < len; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        setFileContentText(btoa(binary));
+      }
+    } catch (err: any) {
+      setAssetActionMsg({ type: "error", text: "Ошибка чтения файла: " + err.message });
+    }
+  };
+
+  // Upload Raw Asset Handler
+  const handleUploadRawAsset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile || !fileSha256) {
+      setAssetActionMsg({ type: "error", text: "Пожалуйста, выберите файл на диске перед загрузкой" });
+      return;
+    }
+    setIsUploadingAsset(true);
+    setAssetActionMsg(null);
+    try {
+      const token = getAuthToken();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      const res = await fetch(`/api/v1/constructor/projects/${projectId}/raw-assets`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify({
+          originalFileName: selectedFile.name,
+          format: assetUploadForm.format,
+          fileSizeBytes: selectedFile.size,
+          checksumSha256: fileSha256,
+          units: "mm",
+          scale: "1:1",
+          version: Number(assetUploadForm.version) || 1,
+          verificationStatus: assetUploadForm.verificationStatus,
+          metadataJson: {
+            rawContent: fileContentText,
+            author: assetUploadForm.author,
+            notes: assetUploadForm.notes,
+            documentType: assetUploadForm.format,
+            uploadedAt: new Date().toISOString(),
+          },
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || json.error?.message || "Ошибка при сохранении документа");
+      }
+
+      setAssetActionMsg({
+        type: "success",
+        text: `Оригинальный документ «${selectedFile.name}» успешно зарегистрирован в архиве (SHA-256: ${fileSha256.substring(0, 16)}...)!`,
+      });
+      setSelectedFile(null);
+      setFileContentText("");
+      setFileSha256("");
+      await loadIntakeData();
+    } catch (err: any) {
+      setAssetActionMsg({ type: "error", text: err.message });
+    } finally {
+      setIsUploadingAsset(false);
+    }
+  };
+
+  // Import Asset to CAD pieces Handler
+  const handleImportAsset = async (assetId: string, assetName: string) => {
+    if (!confirm(`Импортировать лекала из файла «${assetName}» в САПР? Исходный файл в архиве останется неизменяемым.`)) {
+      return;
+    }
+    setImportingAssetId(assetId);
+    setAssetActionMsg(null);
+    try {
+      const token = getAuthToken();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      const res = await fetch(`/api/v1/constructor/projects/${projectId}/raw-assets/${assetId}/import`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify({
+          previewOnly: false,
+          replaceExistingPieces: false,
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || json.error?.message || "Ошибка импорта CAD-ассета");
+      }
+
+      setAssetActionMsg({
+        type: "success",
+        text: `Успешно импортировано деталей в САПР: ${json.data?.createdPiecesCount || 0}. Оригинал в архиве сохранён без изменений.`,
+      });
+      await loadProject();
+      await loadIntakeData();
+    } catch (err: any) {
+      setAssetActionMsg({ type: "error", text: err.message });
+    } finally {
+      setImportingAssetId(null);
     }
   };
 
@@ -1653,6 +1811,348 @@ export default function ConstructorWorkspacePage() {
                   100% BLOCKED BY CONSTRUCTOR
                 </p>
               </div>
+            </div>
+
+            {/* ACTION NOTIFICATION MESSAGE */}
+            {assetActionMsg && (
+              <div
+                className={`p-4 rounded-xl border flex items-center justify-between text-xs ${
+                  assetActionMsg.type === "success"
+                    ? "bg-emerald-950/40 border-emerald-800 text-emerald-200"
+                    : "bg-red-950/40 border-red-800 text-red-200"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {assetActionMsg.type === "success" ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                  )}
+                  <span>{assetActionMsg.text}</span>
+                </div>
+                <button
+                  onClick={() => setAssetActionMsg(null)}
+                  className="text-neutral-400 hover:text-white ml-2 text-xs font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {/* OWNER ACTION DASHBOARD (ПАНЕЛЬ ВЛАДЕЛЬЦА) */}
+            <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-amber-400" />
+                  <h3 className="font-semibold text-sm text-neutral-100">
+                    Панель владельца: производственный статус и действия до запуска
+                  </h3>
+                </div>
+                <span className="px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-red-950 text-red-300 border border-red-800">
+                  {intakeData?.readinessVerdict ?? "BLOCKED_BY_CONSTRUCTOR"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                {/* Левая колонка: Статус полученных и недостающих материалов */}
+                <div className="space-y-3 bg-neutral-950/60 p-4 rounded-lg border border-neutral-800/80">
+                  <div className="flex items-center justify-between border-b border-neutral-800/60 pb-2">
+                    <span className="font-semibold text-neutral-200 flex items-center gap-1.5">
+                      <Archive className="w-3.5 h-3.5 text-amber-400" />
+                      Сводка переданных материалов изделия
+                    </span>
+                    <span className="text-[10px] font-mono text-neutral-400">
+                      ID: {projectId.slice(0, 8)}...
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-neutral-400">Полученные документы:</span>
+                      <span className="font-mono text-white font-medium">
+                        {intakeData?.rawAssets?.length ?? 0} шт. в архиве
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <span className="text-neutral-400">Недостающие документы:</span>
+                      <span className="font-mono text-amber-400 font-medium">
+                        {intakeData?.intakeChecklist?.missingStepsCount ?? 5} из 6 этапов
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <span className="text-neutral-400">Оцифрованные лекала в САПР:</span>
+                      <span className="font-mono text-emerald-400 font-medium">
+                        {intakeData?.bom?.presentInCad ?? project.pieces.length} из {intakeData?.bom?.totalRequired ?? 13} лекал
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <span className="text-neutral-400">Отсутствующие детали кроя:</span>
+                      <span className="font-mono text-red-400 font-medium">
+                        {intakeData?.bom?.missingPiecesCount ?? 9} лекал (18 деталей кроя)
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <span className="text-neutral-400">Утверждённые правила градации:</span>
+                      <span className="font-mono text-amber-400 font-medium">
+                        {intakeData?.gradingTableStatus?.approvedRules ?? 0} из {intakeData?.gradingTableStatus?.totalRules ?? 0} (DEMO)
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <span className="text-neutral-400">Физическая поверка (линейка):</span>
+                      <span className="font-mono text-red-400 font-medium">
+                        {intakeData?.metrics?.physicallyVerifiedCalibrationsCount > 0 ? "ВЕРИФИЦИРОВАНО" : "НЕ ВЫПОЛНЕНА"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Правая колонка: Оставшиеся действия владельца (Adilet) */}
+                <div className="space-y-3 bg-neutral-950/60 p-4 rounded-lg border border-neutral-800/80">
+                  <div className="flex items-center justify-between border-b border-neutral-800/60 pb-2">
+                    <span className="font-semibold text-neutral-200 flex items-center gap-1.5">
+                      <CheckSquare className="w-3.5 h-3.5 text-amber-400" />
+                      Оставшиеся действия владельца (Адилет)
+                    </span>
+                    <span className="text-[10px] font-mono text-amber-400 font-bold">
+                      ТРЕБУЕТСЯ ДЕЙСТВИЕ
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5 text-[11px] text-neutral-300">
+                    <div className="flex items-start gap-2">
+                      <span className="text-amber-400 font-bold shrink-0">1.</span>
+                      <span>Загрузить <strong>9 недостающих лекал</strong> (стойка, подборт, листочка, подзор, 5 подкладочных) в DXF/SVG.</span>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="text-amber-400 font-bold shrink-0">2.</span>
+                      <span>Согласовать и утвердить <strong>спецификацию деталей (Master BOM)</strong> пальто «Чолпон».</span>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="text-amber-400 font-bold shrink-0">3.</span>
+                      <span>Утвердить <strong>таблицу градации ГОСТ</strong> по контрольным точкам (перевод из DEMO в APPROVED).</span>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="text-amber-400 font-bold shrink-0">4.</span>
+                      <span>Распечатать лист, измерить квадрат 100 × 100 мм линейкой и внести <strong>акт поверки со статусом PHYSICALLY_VERIFIED</strong>.</span>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="text-amber-400 font-bold shrink-0">5.</span>
+                      <span>Загрузить карту расхода материалов и инструкцию по пошиву (Tech Pack).</span>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="text-amber-400 font-bold shrink-0">6.</span>
+                      <span>Внести боевой Merchant ID и Secret Key шлюза Freedom Pay в production .env.</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* RAW PATTERN ASSET & DOCUMENT INTAKE UPLOAD FORM */}
+            <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <UploadCloud className="w-4 h-4 text-amber-400" />
+                  <h3 className="font-semibold text-sm text-neutral-100">
+                    Приёмка и загрузка оригинальных файлов и документов изделия
+                  </h3>
+                </div>
+                <span className="text-[10px] text-neutral-400 font-mono">
+                  Неизменяемое хранение • Авторасчёт SHA-256
+                </span>
+              </div>
+
+              <p className="text-xs text-neutral-400 leading-relaxed">
+                Загрузите оригинальные файлы лекал от конструктора или сопутствующие документы (эскизы, спецификации, таблицы градации). Система сохраняет оригиналы неизменяемыми, вычисляет контрольную сумму SHA-256 и связывает их с данным изделием.
+              </p>
+
+              <form onSubmit={handleUploadRawAsset} className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-neutral-400 mb-1">Тип документа / Формат</label>
+                    <select
+                      value={assetUploadForm.format}
+                      onChange={(e) => setAssetUploadForm({ ...assetUploadForm, format: e.target.value })}
+                      className="w-full bg-neutral-800 border border-neutral-700 rounded p-2 text-white text-xs"
+                    >
+                      <option value="DXF_ASTM">Оригинальные лекала DXF (ASTM D6673-10)</option>
+                      <option value="DXF_AAMA">Оригинальные лекала DXF (ANSI/AAMA-292A)</option>
+                      <option value="SVG">Векторные лекала SVG (W3C)</option>
+                      <option value="PDF">Векторный файл лекал PDF (ISO 32000-1)</option>
+                      <option value="TECHNICAL_SKETCH">Технический рисунок изделия (PDF / PNG / SVG)</option>
+                      <option value="BOM_SPECIFICATION">Спецификация деталей BOM (PDF / Excel / JSON)</option>
+                      <option value="GRADING_RULES">Таблица градации ГОСТ (CSV / TXT / RUL)</option>
+                      <option value="CONTROL_MEASUREMENTS">Табель контрольных измерений (PDF / TXT)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-neutral-400 mb-1">Автор / Конструктор</label>
+                    <input
+                      type="text"
+                      value={assetUploadForm.author}
+                      onChange={(e) => setAssetUploadForm({ ...assetUploadForm, author: e.target.value })}
+                      className="w-full bg-neutral-800 border border-neutral-700 rounded p-2 text-white text-xs"
+                      placeholder="ФИО конструктора или САПР"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-neutral-400 mb-1">Версия документа</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={assetUploadForm.version}
+                      onChange={(e) => setAssetUploadForm({ ...assetUploadForm, version: parseInt(e.target.value) || 1 })}
+                      className="w-full bg-neutral-800 border border-neutral-700 rounded p-2 text-white text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-neutral-400 mb-1">Выбор файла на локальном диске</label>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="file"
+                      onChange={handleFileChange}
+                      className="text-xs text-neutral-300 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-neutral-800 file:text-neutral-200 hover:file:bg-neutral-700 cursor-pointer"
+                    />
+                    {selectedFile && (
+                      <span className="text-[11px] text-neutral-400 font-mono">
+                        {selectedFile.size} байт ({Math.round(selectedFile.size / 1024)} КБ)
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {fileSha256 && (
+                  <div className="p-3 bg-neutral-950/80 border border-neutral-800 rounded font-mono text-[11px] text-neutral-300 space-y-1">
+                    <div className="text-neutral-400 text-[10px] uppercase tracking-wider">Вычисленная контрольная сумма SHA-256 (64 hex):</div>
+                    <div className="text-amber-400 break-all select-all">{fileSha256}</div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-neutral-400 mb-1">Примечания к файлу / источник САПР</label>
+                  <input
+                    type="text"
+                    value={assetUploadForm.notes}
+                    onChange={(e) => setAssetUploadForm({ ...assetUploadForm, notes: e.target.value })}
+                    className="w-full bg-neutral-800 border border-neutral-700 rounded p-2 text-white text-xs"
+                    placeholder="Например: Экспорт из САПР «Грация», версия с припусками 15 мм"
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    disabled={isUploadingAsset || !selectedFile}
+                    className="text-xs bg-amber-600 hover:bg-amber-500 text-white font-medium"
+                  >
+                    <FileUp className="w-3.5 h-3.5 mr-1.5" />
+                    <span>{isUploadingAsset ? "Регистрация документа..." : "Зарегистрировать оригинальный документ в архиве"}</span>
+                  </Button>
+                </div>
+              </form>
+            </div>
+
+            {/* REGISTERED RAW PATTERN ASSETS (НЕИЗМЕНЯЕМЫЙ АРХИВ) */}
+            <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <Archive className="w-4 h-4 text-amber-400" />
+                  <h3 className="font-semibold text-sm text-neutral-100">
+                    Архив оригинальных зарегистрированных файлов и документов ({intakeData?.rawAssets?.length ?? 0})
+                  </h3>
+                </div>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-neutral-800 text-neutral-300">
+                  Неизменяемый реестр
+                </span>
+              </div>
+
+              {(!intakeData?.rawAssets || intakeData.rawAssets.length === 0) ? (
+                <p className="text-xs text-neutral-500 py-4 text-center">
+                  Оригинальные CAD-файлы и документы ещё не зарегистрированы.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-neutral-300">
+                    <thead className="bg-neutral-800/80 text-neutral-400 uppercase text-[10px] tracking-wider">
+                      <tr>
+                        <th className="px-3 py-2">Имя файла</th>
+                        <th className="px-3 py-2">Тип / Формат</th>
+                        <th className="px-3 py-2 text-center">Размер</th>
+                        <th className="px-3 py-2">SHA-256 контрольная сумма</th>
+                        <th className="px-3 py-2 text-center">Версия</th>
+                        <th className="px-3 py-2">Автор</th>
+                        <th className="px-3 py-2 text-center">Статус</th>
+                        <th className="px-3 py-2 text-right">Действия</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-800 font-mono text-[11px]">
+                      {intakeData.rawAssets.map((asset: any) => {
+                        const isImportable = asset.format?.includes("DXF") || asset.format?.includes("SVG");
+                        const meta = asset.metadataJson || {};
+                        return (
+                          <tr key={asset.id} className="hover:bg-neutral-800/40">
+                            <td className="px-3 py-2 font-medium text-white font-sans">
+                              <div>{asset.originalFileName}</div>
+                              {meta.notes && <div className="text-[10px] text-neutral-500">{meta.notes}</div>}
+                            </td>
+                            <td className="px-3 py-2 font-sans">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-neutral-800 text-amber-300 border border-neutral-700">
+                                {asset.format}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-center text-neutral-400">
+                              {Number(asset.fileSizeBytes)} Б
+                            </td>
+                            <td className="px-3 py-2 text-[10px] text-neutral-400 font-mono select-all">
+                              {asset.checksumSha256?.substring(0, 16)}...{asset.checksumSha256?.substring(48)}
+                            </td>
+                            <td className="px-3 py-2 text-center text-neutral-300">
+                              v{asset.version}
+                            </td>
+                            <td className="px-3 py-2 font-sans text-neutral-300 text-[10px]">
+                              {meta.author || "Не указан"}
+                            </td>
+                            <td className="px-3 py-2 text-center font-sans">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
+                                  asset.verificationStatus === "VERIFIED"
+                                    ? "bg-emerald-950 text-emerald-300 border border-emerald-800"
+                                    : asset.verificationStatus === "PENDING_REVIEW"
+                                    ? "bg-amber-950 text-amber-300 border border-amber-800"
+                                    : "bg-neutral-800 text-neutral-400"
+                                }`}
+                              >
+                                {asset.verificationStatus}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-right font-sans">
+                              {isImportable && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleImportAsset(asset.id, asset.originalFileName)}
+                                  disabled={importingAssetId === asset.id}
+                                  className="text-[10px] py-1 px-2.5 bg-neutral-800 hover:bg-neutral-700 text-amber-300 border border-amber-800/60"
+                                >
+                                  {importingAssetId === asset.id ? "Импорт..." : "Импорт в САПР"}
+                                </Button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             {/* STAGE 15.13.1: SEGREGATED INTAKE & PRODUCTION STATUS DASHBOARD (9 INDICATORS) */}

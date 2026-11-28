@@ -2678,18 +2678,42 @@ export class ConstructorService {
     // Check step 2: Technical Sketch
     const sketchAsset = rawAssets.find(
       (a) =>
+        a.format === "TECHNICAL_SKETCH" ||
+        (a.metadataJson as any)?.documentType === "TECHNICAL_SKETCH" ||
         a.format === "PDF" ||
         a.originalFileName?.toLowerCase().includes("sketch") ||
-        a.originalFileName?.toLowerCase().includes("drawing")
+        a.originalFileName?.toLowerCase().includes("drawing") ||
+        a.originalFileName?.toLowerCase().includes("эскиз")
     );
 
     // Check step 3: Piece Specification BOM
+    const bomAsset = rawAssets.find(
+      (a) =>
+        a.format === "BOM_SPECIFICATION" ||
+        (a.metadataJson as any)?.documentType === "BOM_SPECIFICATION" ||
+        a.originalFileName?.toLowerCase().includes("bom") ||
+        a.originalFileName?.toLowerCase().includes("спецификация")
+    );
     const isBomComplete = bom.status === "COMPLETE";
 
     // Check step 4: Grading Rules Table
+    const gradingAsset = rawAssets.find(
+      (a) =>
+        a.format === "GRADING_RULES" ||
+        (a.metadataJson as any)?.documentType === "GRADING_RULES" ||
+        a.originalFileName?.toLowerCase().includes("grading") ||
+        a.originalFileName?.toLowerCase().includes("градация")
+    );
     const isGradingApproved = rules.length > 0 && approvedRulesCount === rules.length;
 
     // Check step 5: Control Measurements
+    const measurementsAsset = rawAssets.find(
+      (a) =>
+        a.format === "CONTROL_MEASUREMENTS" ||
+        (a.metadataJson as any)?.documentType === "CONTROL_MEASUREMENTS" ||
+        a.originalFileName?.toLowerCase().includes("measurement") ||
+        a.originalFileName?.toLowerCase().includes("табель")
+    );
     const hasMeasurements =
       project.pieces && project.pieces.length > 0 && project.pieces.every((p: any) => p.areaMm2 > 0);
 
@@ -2728,7 +2752,7 @@ export class ConstructorService {
               type: sketchAsset.format,
               checksumSha256: sketchAsset.checksumSha256,
               createdAt: sketchAsset.createdAt,
-              version: "1.0",
+              version: (sketchAsset.metadataJson as any)?.version || "1.0",
               author: (sketchAsset.metadataJson as any)?.author || "Не указан",
               verificationStatus: sketchAsset.verificationStatus,
               projectId,
@@ -2740,14 +2764,25 @@ export class ConstructorService {
         stepKey: "PIECE_SPECIFICATION_BOM",
         title: "Спецификация деталей (BOM)",
         description: "Ведомость полного комплекта деталей кроя (основная ткань, подкладка, прикладные материалы)",
-        status: isBomComplete ? ("PRESENT" as const) : ("MISSING" as const),
+        status: isBomComplete || bomAsset ? ("PRESENT" as const) : ("MISSING" as const),
         details: {
           presentInCad: bom.presentInCad,
           totalRequired: bom.totalRequired,
           missingPiecesCount: bom.missingPiecesCount,
           missingPiecesSummary: bom.missingPiecesSummary,
         },
-        document: isBomComplete
+        document: bomAsset
+          ? {
+              name: bomAsset.originalFileName,
+              type: bomAsset.format,
+              checksumSha256: bomAsset.checksumSha256,
+              createdAt: bomAsset.createdAt,
+              version: (bomAsset.metadataJson as any)?.version || "1.0",
+              author: (bomAsset.metadataJson as any)?.author || "Конструктор",
+              verificationStatus: bomAsset.verificationStatus,
+              projectId,
+            }
+          : isBomComplete
           ? {
               name: `BOM_${project.slug}.json`,
               type: "BOM_SPECIFICATION",
@@ -2765,12 +2800,23 @@ export class ConstructorService {
         stepKey: "GRADING_RULES_TABLE",
         title: "Таблица градации",
         description: "Утверждённая конструктором таблица приращений ΔX, ΔY по контрольным точкам (ГОСТ)",
-        status: isGradingApproved ? ("PRESENT" as const) : ("MISSING" as const),
+        status: isGradingApproved || gradingAsset ? ("PRESENT" as const) : ("MISSING" as const),
         details: {
           totalRules: rules.length,
           approvedRules: approvedRulesCount,
         },
-        document: isGradingApproved
+        document: gradingAsset
+          ? {
+              name: gradingAsset.originalFileName,
+              type: gradingAsset.format,
+              checksumSha256: gradingAsset.checksumSha256,
+              createdAt: gradingAsset.createdAt,
+              version: (gradingAsset.metadataJson as any)?.version || "1.0",
+              author: (gradingAsset.metadataJson as any)?.author || "Главный конструктор",
+              verificationStatus: gradingAsset.verificationStatus,
+              projectId,
+            }
+          : isGradingApproved
           ? {
               name: `GRADING_RULES_${project.slug}.table`,
               type: "GRADING_RULES",
@@ -2788,8 +2834,19 @@ export class ConstructorService {
         stepKey: "CONTROL_MEASUREMENTS",
         title: "Контрольные измерения",
         description: "Табель мер готового изделия в базовом размере для контроля линейных размеров",
-        status: hasMeasurements ? ("PRESENT" as const) : ("MISSING" as const),
-        document: hasMeasurements
+        status: hasMeasurements || measurementsAsset ? ("PRESENT" as const) : ("MISSING" as const),
+        document: measurementsAsset
+          ? {
+              name: measurementsAsset.originalFileName,
+              type: measurementsAsset.format,
+              checksumSha256: measurementsAsset.checksumSha256,
+              createdAt: measurementsAsset.createdAt,
+              version: (measurementsAsset.metadataJson as any)?.version || "1.0",
+              author: (measurementsAsset.metadataJson as any)?.author || "ОТК / Конструктор",
+              verificationStatus: measurementsAsset.verificationStatus,
+              projectId,
+            }
+          : hasMeasurements
           ? {
               name: `MEASUREMENTS_${project.slug}.spec`,
               type: "CONTROL_MEASUREMENTS",
