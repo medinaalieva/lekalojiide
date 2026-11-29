@@ -34,6 +34,7 @@ import {
   ImportGradingRulesTableSchema,
   RestorePieceRevisionSchema,
   RestoreArchivedPieceSchema,
+  DraftWomensSkirtSchema,
 } from "./constructor.dto";
 
 @Controller("constructor")
@@ -379,6 +380,21 @@ export class ConstructorController {
     throw new ForbiddenException(
       "Исходные файлы лекал (RawPatternAsset) неизменяемы. Перезапись зарегистрированных оригиналов строго запрещена."
     );
+  }
+
+  @Post("projects/:id/draft/skirt")
+  async draftSkirt(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = DraftWomensSkirtSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.format());
+    }
+    const result = await this.constructorService.draftSkirtPattern(id, parse.data, user.sub);
+    return { success: true, data: result };
   }
 
   @Get("projects/:id/calibrations")

@@ -187,3 +187,29 @@ export const ImportRawAssetSchema = z.object({
   replaceExistingPieces: z.boolean().default(false),
   scaleFactorOverride: z.number().positive().optional(),
 });
+
+export const DraftWomensSkirtSchema = z.object({
+  waistHalfGirthMm: z.number().min(250).max(650).default(340), // Ст (норма 340 мм для размера 44)
+  hipHalfGirthMm: z.number().min(350).max(850).default(480),   // Сб (норма 480 мм для размера 44)
+  backWaistLengthMm: z.number().min(300).max(550).optional().default(400), // Дтс (400 мм)
+  hipHeightMm: z.number().min(120).max(300).optional().default(190),       // Вб (190 мм)
+  skirtLengthMm: z.number().min(300).max(1200).optional().default(650),    // Дизд (650 мм)
+  waistEaseMm: z.number().min(0).max(50).optional().default(10),           // Пт (10 мм)
+  hipEaseMm: z.number().min(0).max(60).optional().default(20),             // Пб (20 мм)
+  skirtEaseWaistMm: z.number().min(0).max(25).optional().default(5),       // Ppos (5.0 мм)
+  silhouette: z.enum(["STRAIGHT", "TAPERED", "A_LINE"]).optional().default("STRAIGHT"),
+  taperingMm: z.number().min(0).max(60).optional().default(15),
+  flareMm: z.number().min(0).max(100).optional().default(30),
+  hasSlit: z.boolean().optional().default(true),
+  slitLengthMm: z.number().min(50).max(400).optional().default(180),
+  slitWidthMm: z.number().min(20).max(80).optional().default(40),
+  sideSeamAllowanceMm: z.number().min(0).max(30).optional().default(15),
+  waistSeamAllowanceMm: z.number().min(0).max(30).optional().default(10),
+  hemAllowanceMm: z.number().min(0).max(80).optional().default(40),
+  centerBackSeamAllowanceMm: z.number().min(0).max(30).optional().default(15),
+  replaceExistingPieces: z.boolean().optional().default(true),
+});
+
+export type DraftWomensSkirtDto = z.infer<typeof DraftWomensSkirtSchema>;
+export type DraftWomensSkirtInput = z.input<typeof DraftWomensSkirtSchema>;
+

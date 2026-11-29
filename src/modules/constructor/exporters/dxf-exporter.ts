@@ -75,12 +75,18 @@ export class DxfExporter {
       const pts = piece.geometry.points || [];
       if (pts.length < 3) continue;
 
+      const allPiecePts = [...(piece.geometry.seamPoints || []), ...pts];
+      const minPieceX = Math.min(...allPiecePts.map((p) => p.x));
+      const maxPieceX = Math.max(...allPiecePts.map((p) => p.x));
+      const pieceWidth = Math.max(50, maxPieceX - minPieceX);
+      const localShiftX = offsetX - minPieceX;
+
       // 1. Layer 1: Piece Boundary Cut
       const cutPts = piece.geometry.seamPoints || pts;
-      this.addPolyline(lines, cutPts, offsetX, "1");
+      this.addPolyline(lines, cutPts, localShiftX, "1");
 
       // 2. Layer 14: Sew Lines (Finished stitching seam guide, distinct from cut!)
-      this.addPolyline(lines, pts, offsetX, "14");
+      this.addPolyline(lines, pts, localShiftX, "14");
 
       // 3. Layer 11: Internal Cutouts & Layer 8: Internal Lines
       if (piece.geometry.internalLines) {
@@ -94,7 +100,7 @@ export class DxfExporter {
 
             if (isCutout && il.points.length >= 3) {
               // Internal cutouts on Layer 11 (closed polyline)
-              this.addPolyline(lines, il.points, offsetX, "11");
+              this.addPolyline(lines, il.points, localShiftX, "11");
             } else {
               // Open internal construction line on Layer 8
               lines.push("0", "POLYLINE");
@@ -104,7 +110,7 @@ export class DxfExporter {
               for (const pt of il.points) {
                 lines.push("0", "VERTEX");
                 lines.push("8", "8");
-                lines.push("10", (pt.x + offsetX).toFixed(2));
+                lines.push("10", (pt.x + localShiftX).toFixed(2));
                 lines.push("20", pt.y.toFixed(2));
                 lines.push("30", "0.0");
               }
@@ -119,10 +125,10 @@ export class DxfExporter {
         const gl = piece.geometry.grainline;
         lines.push("0", "LINE");
         lines.push("8", "7"); // Layer 7 in ASTM
-        lines.push("10", (gl.x1 + offsetX).toFixed(2));
+        lines.push("10", (gl.x1 + localShiftX).toFixed(2));
         lines.push("20", gl.y1.toFixed(2));
         lines.push("30", "0.0");
-        lines.push("11", (gl.x2 + offsetX).toFixed(2));
+        lines.push("11", (gl.x2 + localShiftX).toFixed(2));
         lines.push("21", gl.y2.toFixed(2));
         lines.push("31", "0.0");
       }
@@ -132,14 +138,14 @@ export class DxfExporter {
         for (const notch of piece.geometry.notches) {
           lines.push("0", "POINT");
           lines.push("8", "4"); // Layer 4 in ASTM
-          lines.push("10", (notch.x + offsetX).toFixed(2));
+          lines.push("10", (notch.x + localShiftX).toFixed(2));
           lines.push("20", notch.y.toFixed(2));
           lines.push("30", "0.0");
         }
       }
 
       // 6. Layer 15: Annotation Text
-      const centerX = pts.reduce((s, p) => s + p.x, 0) / pts.length + offsetX;
+      const centerX = pts.reduce((s, p) => s + p.x, 0) / pts.length + localShiftX;
       const centerY = pts.reduce((s, p) => s + p.y, 0) / pts.length;
 
       lines.push("0", "TEXT");
@@ -150,8 +156,7 @@ export class DxfExporter {
       lines.push("40", "15.0");
       lines.push("1", `${piece.name} | ${piece.size} | x${piece.quantity}`);
 
-      const maxPieceX = Math.max(...pts.map((p) => p.x));
-      offsetX += maxPieceX + 50.0;
+      offsetX += pieceWidth + 150.0;
     }
 
     lines.push("0", "ENDSEC");
@@ -207,22 +212,28 @@ export class DxfExporter {
       const pts = piece.geometry.points || [];
       if (pts.length < 3) continue;
 
+      const allPiecePts = [...(piece.geometry.seamPoints || []), ...pts];
+      const minPieceX = Math.min(...allPiecePts.map((p) => p.x));
+      const maxPieceX = Math.max(...allPiecePts.map((p) => p.x));
+      const pieceWidth = Math.max(50, maxPieceX - minPieceX);
+      const localShiftX = offsetX - minPieceX;
+
       // 1. Layer 2: SEW (Original net finished seam line)
-      this.addPolyline(lines, pts, offsetX, "2");
+      this.addPolyline(lines, pts, localShiftX, "2");
 
       // 2. Layer 1: CUT (Piece boundary cut with seam allowance)
       const cutPts = piece.geometry.seamPoints || pts;
-      this.addPolyline(lines, cutPts, offsetX, "1");
+      this.addPolyline(lines, cutPts, localShiftX, "1");
 
       // 3. Layer 8: GRAIN (Grainline)
       if (piece.geometry.grainline) {
         const gl = piece.geometry.grainline;
         lines.push("0", "LINE");
         lines.push("8", "8"); // Layer 8
-        lines.push("10", (gl.x1 + offsetX).toFixed(2));
+        lines.push("10", (gl.x1 + localShiftX).toFixed(2));
         lines.push("20", gl.y1.toFixed(2));
         lines.push("30", "0.0");
-        lines.push("11", (gl.x2 + offsetX).toFixed(2));
+        lines.push("11", (gl.x2 + localShiftX).toFixed(2));
         lines.push("21", gl.y2.toFixed(2));
         lines.push("31", "0.0");
       }
@@ -232,7 +243,7 @@ export class DxfExporter {
         for (const notch of piece.geometry.notches) {
           lines.push("0", "POINT");
           lines.push("8", "11"); // Layer 11
-          lines.push("10", (notch.x + offsetX).toFixed(2));
+          lines.push("10", (notch.x + localShiftX).toFixed(2));
           lines.push("20", notch.y.toFixed(2));
           lines.push("30", "0.0");
         }
@@ -249,7 +260,7 @@ export class DxfExporter {
             for (const pt of il.points) {
               lines.push("0", "VERTEX");
               lines.push("8", "9");
-              lines.push("10", (pt.x + offsetX).toFixed(2));
+              lines.push("10", (pt.x + localShiftX).toFixed(2));
               lines.push("20", pt.y.toFixed(2));
               lines.push("30", "0.0");
             }
@@ -259,7 +270,7 @@ export class DxfExporter {
       }
 
       // 6. Layer 13: TEXT (Piece annotation)
-      const centerX = pts.reduce((s, p) => s + p.x, 0) / pts.length + offsetX;
+      const centerX = pts.reduce((s, p) => s + p.x, 0) / pts.length + localShiftX;
       const centerY = pts.reduce((s, p) => s + p.y, 0) / pts.length;
 
       lines.push("0", "TEXT");
@@ -270,9 +281,7 @@ export class DxfExporter {
       lines.push("40", "15.0"); // Text height: 15mm
       lines.push("1", `${piece.name} | ${piece.size} | x${piece.quantity}`);
 
-      // Advance offset for next piece
-      const maxPieceX = Math.max(...pts.map((p) => p.x));
-      offsetX += maxPieceX + 50.0; // 50mm spacing
+      offsetX += pieceWidth + 150.0;
     }
 
     lines.push("0", "ENDSEC");

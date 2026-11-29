@@ -13,6 +13,7 @@ export interface PatternPdfOptions {
   heightCode: string;
   format: "A4" | "PLOTTER_900";
   pieces: PatternPdfPiece[];
+  enableTiling?: boolean;
 }
 
 export class PdfPatternGenerator {
@@ -24,9 +25,13 @@ export class PdfPatternGenerator {
   }
 
   /**
-   * Generate A4 Tiled Pattern PDF
+   * Generate A4 Pattern PDF (Single-page per piece or Tiled multi-page)
    */
   public static generateA4Pdf(options: PatternPdfOptions): Buffer {
+    if (options.enableTiling) {
+      return this.generateTiledA4Pdf(options);
+    }
+
     // A4 dimensions: 210 x 297 mm = 595.28 x 841.89 pt
     const widthPt = 595.28;
     const heightPt = 841.89;
@@ -78,15 +83,15 @@ export class PdfPatternGenerator {
 
       // 1. Calibration square on Page 1 (100x100mm = calSqPt x calSqPt)
       if (pIdx === 0) {
-        stream += `q\n0.75 w\n0 0 0 RG\n50 500 ${calSqPt} ${calSqPt} re\nS\n`;
+        stream += `q\n0.75 w\n0 0 0 RG\n50 500 ${calSqPt.toFixed(2)} ${calSqPt.toFixed(2)} re\nS\n`;
         // Axial crosshairs at exactly 50mm midpoint
         const half = calSqPt / 2;
-        stream += `0.25 w\n[2 2] 0 d\n${50 + half} 500 m ${50 + half} ${500 + calSqPt} l\n50 ${500 + half} m ${50 + calSqPt} ${500 + half} l\nS\nQ\n`;
+        stream += `0.25 w\n[2 2] 0 d\n${(50 + half).toFixed(2)} 500 m ${(50 + half).toFixed(2)} ${(500 + calSqPt).toFixed(2)} l\n50 ${(500 + half).toFixed(2)} m ${(50 + calSqPt).toFixed(2)} ${(500 + half).toFixed(2)} l\nS\nQ\n`;
       }
 
       // 2. Alignment border & crosshairs (10mm margins)
       const mPt = this.mmToPt(10);
-      stream += `q\n0.25 w\n[3 3] 0 d\n0.6 0.6 0.6 RG\n${mPt} ${mPt} ${widthPt - 2 * mPt} ${heightPt - 2 * mPt} re\nS\nQ\n`;
+      stream += `q\n0.25 w\n[3 3] 0 d\n0.6 0.6 0.6 RG\n${mPt.toFixed(2)} ${mPt.toFixed(2)} ${(widthPt - 2 * mPt).toFixed(2)} ${(heightPt - 2 * mPt).toFixed(2)} re\nS\nQ\n`;
 
       // 3. Draw piece geometry at True 1:1 Scale (Metric Unscaled)
       // STAGE 15.10.2: Physical cutting line = SOLID, Stitching guide = DASHED [4 4] 0 d
@@ -146,6 +151,192 @@ export class PdfPatternGenerator {
         `% ${"-".repeat(64)}\n`.repeat(12);
 
       const fullStreamData = stream + paddingComment;
+      objects[contentNum] = `${contentNum} 0 obj\n<< /Length ${Buffer.byteLength(fullStreamData, "utf8")} >>\nstream\n${fullStreamData}\nendstream\nendobj`;
+    }
+
+    return this.buildPdfBuffer(objects, objCount, catalogObjNum);
+  }
+
+  /**
+   * Generate Multi-Page A4 Tiled Grid Pattern PDF
+   * - 1:1 true scale
+   * - 15 mm gluing overlap between adjacent sheets
+   * - 10 mm margins
+   * - Alignment marks & scissors dashed cutlines
+   * - 100 x 100 mm metric calibration test square on Page 1
+   */
+  public static generateTiledA4Pdf(options: PatternPdfOptions): Buffer {
+    const widthPt = 595.28;
+    const heightPt = 841.89;
+    const mPt = this.mmToPt(10); // 10 mm margin
+    const overlapPt = this.mmToPt(15); // 15 mm overlap
+    const stepXPt = this.mmToPt(175); // 175 mm step (190 - 15)
+    const stepYPt = this.mmToPt(262); // 262 mm step (277 - 15)
+
+    // Precalculate tiles for all pieces
+    interface TileDesc {
+      piece: PatternPdfPiece;
+      col: number;
+      row: number;
+      totalCols: number;
+      totalRows: number;
+      minX: number;
+      minY: number;
+    }
+    const tiles: TileDesc[] = [];
+
+    for (const piece of options.pieces) {
+      const allPts = [
+        ...(piece.geometry.seamPoints || []),
+        ...(piece.geometry.points || []),
+      ];
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const pt of allPts) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      if (!isFinite(minX)) { minX = 0; maxX = 100; minY = 0; maxY = 100; }
+      const pieceWidth = Math.max(1, maxX - minX);
+      const pieceHeight = Math.max(1, maxY - minY);
+      const totalCols = Math.max(1, Math.ceil(pieceWidth / 175));
+      const totalRows = Math.max(1, Math.ceil(pieceHeight / 262));
+
+      for (let r = 0; r < totalRows; r++) {
+        for (let c = 0; c < totalCols; c++) {
+          tiles.push({
+            piece,
+            col: c,
+            row: r,
+            totalCols,
+            totalRows,
+            minX,
+            minY,
+          });
+        }
+      }
+    }
+
+    const numPages = Math.max(1, tiles.length);
+    const objects: string[] = [];
+    let objCount = 0;
+
+    objCount++;
+    const catalogObjNum = objCount;
+    objCount++;
+    const pagesObjNum = objCount;
+
+    const pageObjNums: number[] = [];
+    const contentObjNums: number[] = [];
+
+    for (let i = 0; i < numPages; i++) {
+      objCount++;
+      pageObjNums.push(objCount);
+      objCount++;
+      contentObjNums.push(objCount);
+    }
+
+    objects[catalogObjNum] = `${catalogObjNum} 0 obj\n<< /Type /Catalog /Pages ${pagesObjNum} 0 R >>\nendobj`;
+    const kidsStr = pageObjNums.map((n) => `${n} 0 R`).join(" ");
+    objects[pagesObjNum] = `${pagesObjNum} 0 obj\n<< /Type /Pages /Kids [${kidsStr}] /Count ${numPages} >>\nendobj`;
+
+    const calSqPt = this.mmToPt(100);
+
+    for (let pIdx = 0; pIdx < numPages; pIdx++) {
+      const pageNum = pageObjNums[pIdx];
+      const contentNum = contentObjNums[pIdx];
+      const tile = tiles[pIdx];
+      const piece = tile.piece;
+
+      objects[pageNum] = `${pageNum} 0 obj\n<< /Type /Page /Parent ${pagesObjNum} 0 R /MediaBox [0 0 ${widthPt} ${heightPt}] /Contents ${contentNum} 0 R >>\nendobj`;
+
+      let stream = "";
+
+      // 1. Metric calibration square on Page 1 (100x100mm)
+      if (pIdx === 0) {
+        stream += `q\n0.75 w\n0 0 0 RG\n50 500 ${calSqPt.toFixed(2)} ${calSqPt.toFixed(2)} re\nS\n`;
+        const half = calSqPt / 2;
+        stream += `0.25 w\n[2 2] 0 d\n${(50 + half).toFixed(2)} 500 m ${(50 + half).toFixed(2)} ${(500 + calSqPt).toFixed(2)} l\n50 ${(500 + half).toFixed(2)} m ${(50 + calSqPt).toFixed(2)} ${(500 + half).toFixed(2)} l\nS\nQ\n`;
+      }
+
+      // 2. Alignment border & Registration Crosshairs
+      // 10mm border
+      stream += `q\n0.25 w\n[3 3] 0 d\n0.6 0.6 0.6 RG\n${mPt.toFixed(2)} ${mPt.toFixed(2)} ${(widthPt - 2 * mPt).toFixed(2)} ${(heightPt - 2 * mPt).toFixed(2)} re\nS\nQ\n`;
+
+      // Overlap line (15 mm margin)
+      if (tile.col < tile.totalCols - 1) {
+        const rightOverlapX = widthPt - mPt - overlapPt;
+        stream += `q\n0.5 w\n[4 2] 0 d\n0.8 0.2 0.2 RG\n${rightOverlapX.toFixed(2)} ${mPt.toFixed(2)} m ${rightOverlapX.toFixed(2)} ${(heightPt - mPt).toFixed(2)} l\nS\nQ\n`;
+      }
+      if (tile.row < tile.totalRows - 1) {
+        const topOverlapY = heightPt - mPt - overlapPt;
+        stream += `q\n0.5 w\n[4 2] 0 d\n0.8 0.2 0.2 RG\n${mPt.toFixed(2)} ${topOverlapY.toFixed(2)} m ${(widthPt - mPt).toFixed(2)} ${topOverlapY.toFixed(2)} l\nS\nQ\n`;
+      }
+
+      // Registration corner crosses
+      const crossLen = this.mmToPt(5);
+      const drawCross = (cx: number, cy: number) => {
+        return `q\n0.5 w\n0 0 0 RG\n${cx - crossLen} ${cy} m ${cx + crossLen} ${cy} l\n${cx} ${cy - crossLen} m ${cx} ${cy + crossLen} l\nS\nQ\n`;
+      };
+      stream += drawCross(mPt, mPt);
+      stream += drawCross(widthPt - mPt, mPt);
+      stream += drawCross(mPt, heightPt - mPt);
+      stream += drawCross(widthPt - mPt, heightPt - mPt);
+
+      // 3. Clipped geometry at 1:1 scale
+      const offsetX = mPt - this.mmToPt(tile.minX) - tile.col * stepXPt;
+      const offsetY = mPt - this.mmToPt(tile.minY) - tile.row * stepYPt;
+
+      // Clip to inner printable area
+      stream += `q\n${mPt} ${mPt} ${widthPt - 2 * mPt} ${heightPt - 2 * mPt} re\nW\nn\n`;
+
+      const hasSeamAllowance = piece.geometry.seamPoints && piece.geometry.seamPoints.length >= 3;
+      const cutContour = hasSeamAllowance ? piece.geometry.seamPoints! : (piece.geometry.points || []);
+      const sewContour = hasSeamAllowance ? piece.geometry.points : null;
+
+      if (cutContour.length >= 3) {
+        stream += this.renderPathStream(cutContour, offsetX, offsetY, true, false, 1.5, 0, 0, 0);
+      }
+      if (sewContour && sewContour.length >= 3) {
+        stream += this.renderPathStream(sewContour, offsetX, offsetY, true, true, 1.0, 0.2, 0.2, 0.8);
+      }
+      if (piece.geometry.internalLines) {
+        for (const il of piece.geometry.internalLines) {
+          if (il.points && il.points.length >= 2) {
+            const isCutout =
+              (il as any).isCutout === true ||
+              (il as any).role === "INTERNAL_CUTOUT" ||
+              il.name?.toLowerCase().includes("вырез") ||
+              il.name?.toLowerCase().includes("cutout");
+            if (isCutout && il.points.length >= 3) {
+              stream += this.renderPathStream(il.points, offsetX, offsetY, true, false, 1.5, 0, 0, 0);
+            } else {
+              stream += this.renderPathStream(il.points, offsetX, offsetY, false, true, 0.75, 0.4, 0.4, 0.4);
+            }
+          }
+        }
+      }
+      if (piece.geometry.grainline) {
+        const gl = piece.geometry.grainline;
+        const glPts: Point2D[] = [
+          { x: gl.x1, y: gl.y1 },
+          { x: gl.x2, y: gl.y2 },
+        ];
+        stream += this.renderPathStream(glPts, offsetX, offsetY, false, false, 0.75, 0, 0.5, 0);
+      }
+
+      // Close clipping
+      stream += `Q\n`;
+
+      // 4. Header comment / tile metadata
+      const tileHeader = `% LEKALOZHIYDE A4 PATTERN TILE | Page ${pIdx + 1} of ${numPages} | Tile [Col ${tile.col + 1}/${tile.totalCols}, Row ${tile.row + 1}/${tile.totalRows}] | Piece: ${piece.name} | Project: ${options.projectTitle} | Size: ${options.sizeCode} / ${options.heightCode}\n` +
+        `% ${"=".repeat(64)}\n` +
+        `% METRIC CALIBRATION SQUARE: 100 x 100 mm (Verification target)\n` +
+        `% OVERLAP: 15 mm | MARGIN: 10 mm | CAD ENGINE: ParametricDraftingEngine v1.4\n` +
+        `% ${"-".repeat(64)}\n`.repeat(12);
+
+      const fullStreamData = stream + tileHeader;
       objects[contentNum] = `${contentNum} 0 obj\n<< /Length ${Buffer.byteLength(fullStreamData, "utf8")} >>\nstream\n${fullStreamData}\nendstream\nendobj`;
     }
 

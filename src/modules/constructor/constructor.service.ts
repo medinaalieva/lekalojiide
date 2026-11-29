@@ -4,6 +4,8 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaService } from "../../lib/prisma.service";
 import { prisma as defaultPrisma } from "../../lib/prisma";
 import { PatternGeometryEngine } from "./geometry/pattern-geometry.engine";
+import { ParametricDraftingEngine } from "./geometry/parametric-drafting.engine";
+import { DraftWomensSkirtDto, DraftWomensSkirtInput, DraftWomensSkirtSchema } from "./constructor.dto";
 import { DxfExporter } from "./exporters/dxf-exporter";
 import { PdfPatternGenerator } from "./exporters/pdf-pattern-generator";
 import { GlbGarmentExporter } from "./exporters/glb-garment-exporter";
@@ -203,6 +205,132 @@ export class ConstructorService {
 
     await this.logAudit(id, userId, "UPDATE_PROJECT", dto);
     return updated;
+  }
+
+  /**
+   * Parametric Drafting: Classic Women's Straight Two-Seam Skirt
+   * Based on Matuzova (1983) and TSNIISHP EMKO SEV (1988)
+   */
+  async draftSkirtPattern(projectId: string, dto: DraftWomensSkirtInput, userId?: string) {
+    const project = await this.prisma.garmentProject.findUnique({
+      where: { id: projectId },
+    });
+    if (!project) {
+      throw new NotFoundException(`Проект с ID ${projectId} не найден`);
+    }
+
+    const sanitized = DraftWomensSkirtSchema.parse(dto);
+
+    // Run Parametric Drafting Engine
+    const report = ParametricDraftingEngine.draftWomensStraightSkirt(sanitized);
+
+    if (!report.success) {
+      throw new BadRequestException({
+        message: "Геометрическая валидация параметров юбки не пройдена",
+        validation: report.validation,
+        warnings: report.warnings,
+      });
+    }
+
+    // Persist to database in atomic transaction
+    const savedPieces = await this.prisma.$transaction(async (tx) => {
+      if (dto.replaceExistingPieces !== false) {
+        const existingPieces = await tx.patternPiece.findMany({
+          where: { projectId },
+          select: { id: true },
+        });
+        const pieceIds = existingPieces.map((p) => p.id);
+        if (pieceIds.length > 0) {
+          await tx.gradedPieceRevision.deleteMany({
+            where: { pieceId: { in: pieceIds } },
+          });
+          await tx.seamConnection.deleteMany({
+            where: {
+              OR: [
+                { pieceAId: { in: pieceIds } },
+                { pieceBId: { in: pieceIds } },
+              ],
+            },
+          });
+          await tx.patternPiece.deleteMany({
+            where: { id: { in: pieceIds } },
+          });
+        }
+      }
+
+      const piecesOut = [];
+      let order = 1;
+      for (const piece of report.pieces) {
+        const created = await tx.patternPiece.create({
+          data: {
+            projectId,
+            name: piece.name,
+            pieceCategory: piece.pieceCategory,
+            quantity: piece.quantity,
+            isSymmetric: piece.isSymmetric,
+            materialName: piece.materialName,
+            colorHex: "#B77D78",
+            displayOrder: order++,
+            geometryJson: piece.geometryJson as any,
+            areaMm2: piece.areaMm2,
+            perimeterMm: piece.perimeterMm,
+          },
+        });
+
+        // Create baseline revision for baseSize / baseHeight
+        // STAGE 16: Status is "VERIFIED" (Geometrically verified by algorithm; physical approval pending)
+        const revHash = PatternGeometryEngine.computeRevisionHash(piece.geometryJson);
+        await tx.gradedPieceRevision.create({
+          data: {
+            projectId,
+            pieceId: created.id,
+            sizeCode: project.baseSize || "44",
+            heightCode: project.baseHeight || "164-170",
+            geometryJson: piece.geometryJson as any,
+            areaMm2: piece.areaMm2,
+            perimeterMm: piece.perimeterMm,
+            isSelfIntersect: false,
+            isClosedLoop: true,
+            validationStatus: "VALID",
+            status: "VERIFIED",
+            checksumSha256: revHash,
+          },
+        });
+
+        piecesOut.push(created);
+      }
+
+      // Update garmentProject metadata
+      await tx.garmentProject.update({
+        where: { id: projectId },
+        data: {
+          category: "ЮБКИ",
+          constructionType: "Классическая прямая двухшовная юбка со шлицей",
+        },
+      });
+
+      return piecesOut;
+    });
+
+    await this.logAudit(projectId, userId, "PARAMETRIC_DRAFT_SKIRT", {
+      model: report.model,
+      measurements: report.measurements,
+      calculations: report.calculations,
+      pieceCount: savedPieces.length,
+    });
+
+    return {
+      ...report,
+      savedPieces: savedPieces.map((p) => ({
+        id: p.id,
+        name: p.name,
+        pieceCategory: p.pieceCategory,
+        quantity: p.quantity,
+        isSymmetric: p.isSymmetric,
+        areaMm2: p.areaMm2,
+        perimeterMm: p.perimeterMm,
+      })),
+    };
   }
 
   /**

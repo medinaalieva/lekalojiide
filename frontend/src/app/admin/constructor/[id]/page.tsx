@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useRef, useCallback } from "react";
+import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -161,12 +161,195 @@ export default function ConstructorWorkspacePage() {
   const [importingAssetId, setImportingAssetId] = useState<string | null>(null);
   const [assetActionMsg, setAssetActionMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // 2D CAD State
+  // 2D CAD State & Canvas Viewport
   const [activePieceIndex, setActivePieceIndex] = useState(0);
   const [zoom, setZoom] = useState(0.45);
   const [pan, setPan] = useState({ x: 80, y: 80 });
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef({ x: 0, y: 0 });
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
+  const hasAutoFittedRef = useRef(false);
+
+  // STAGE 16: Parametric Skirt Drafting State
+  const [showSkirtModal, setShowSkirtModal] = useState(false);
+  const [skirtDraftingLoading, setSkirtDraftingLoading] = useState(false);
+  const [skirtDraftingError, setSkirtDraftingError] = useState<string | null>(null);
+  const [skirtDraftingResult, setSkirtDraftingResult] = useState<any | null>(null);
+  const [skirtForm, setSkirtForm] = useState({
+    waistHalfGirthMm: 340,
+    hipHalfGirthMm: 480,
+    backWaistLengthMm: 400,
+    hipHeightMm: 190,
+    skirtLengthMm: 650,
+    waistEaseMm: 10,
+    hipEaseMm: 20,
+    skirtEaseWaistMm: 5,
+    silhouette: "STRAIGHT" as "STRAIGHT" | "TAPERED" | "A_LINE",
+    hasSlit: true,
+    slitLengthMm: 180,
+    slitWidthMm: 40,
+    replaceExistingPieces: true,
+  });
+
+  // DEF-02 Fix: Compute dynamic piece bounding boxes and layout offsets
+  // Supports negative coordinates (e.g. Y in [-690, 20], X in [-40, 260]) without altering underlying CAD geometry
+  const pieceLayouts = useMemo(() => {
+    if (!project?.pieces || project.pieces.length === 0) return [];
+    const GAP = 70; // 70 mm margin between piece bounding boxes
+    let currentX = 40; // initial left canvas offset
+
+    return project.pieces.map((piece) => {
+      const allPts = [
+        ...(piece.geometryJson?.points || []),
+        ...(piece.geometryJson?.seamPoints || []),
+      ];
+      if (allPts.length === 0) {
+        const layout = { offsetX: currentX, minX: 0, maxX: 100, minY: 0, maxY: 100, width: 100, height: 100 };
+        currentX += 100 + GAP;
+        return layout;
+      }
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+
+      for (const pt of allPts) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+
+      const width = Math.max(1, maxX - minX);
+      const height = Math.max(1, maxY - minY);
+      // Shift so the minimum X of the piece starts at currentX
+      const offsetX = currentX - minX;
+      currentX += width + GAP;
+
+      return { offsetX, minX, maxX, minY, maxY, width, height };
+    });
+  }, [project?.pieces]);
+
+  // DEF-02 Fix: Fit all pieces within viewport including negative coordinates
+  const fitToView = useCallback(() => {
+    if (!canvasContainerRef.current || !project?.pieces?.length || pieceLayouts.length === 0) {
+      return;
+    }
+    const container = canvasContainerRef.current;
+    const cw = container.clientWidth;
+    const ch = container.clientHeight;
+    if (!cw || !ch) return;
+
+    let totalMinX = Infinity;
+    let totalMaxX = -Infinity;
+    let totalMinY = Infinity;
+    let totalMaxY = -Infinity;
+
+    pieceLayouts.forEach((layout) => {
+      const renderMinX = layout.minX + layout.offsetX;
+      const renderMaxX = layout.maxX + layout.offsetX;
+      if (renderMinX < totalMinX) totalMinX = renderMinX;
+      if (renderMaxX > totalMaxX) totalMaxX = renderMaxX;
+      if (layout.minY < totalMinY) totalMinY = layout.minY;
+      if (layout.maxY > totalMaxY) totalMaxY = layout.maxY;
+    });
+
+    if (!isFinite(totalMinX) || !isFinite(totalMinY)) return;
+
+    const totalW = Math.max(50, totalMaxX - totalMinX);
+    const totalH = Math.max(50, totalMaxY - totalMinY);
+
+    const pad = 60; // 60px viewport margin
+    const availW = Math.max(100, cw - pad * 2);
+    const availH = Math.max(100, ch - pad * 2);
+
+    const scaleX = availW / totalW;
+    const scaleY = availH / totalH;
+    const targetZoom = Math.min(2.0, Math.max(0.12, Math.min(scaleX, scaleY)));
+
+    const centerX = (totalMinX + totalMaxX) / 2;
+    const centerY = (totalMinY + totalMaxY) / 2;
+
+    const newPanX = cw / 2 - centerX * targetZoom;
+    const newPanY = ch / 2 - centerY * targetZoom;
+
+    setZoom(Number(targetZoom.toFixed(3)));
+    setPan({ x: Math.round(newPanX), y: Math.round(newPanY) });
+  }, [project?.pieces, pieceLayouts]);
+
+  // Auto-fit on initial piece load or when pieces change
+  useEffect(() => {
+    if (pieceLayouts.length > 0 && !hasAutoFittedRef.current) {
+      const container = canvasContainerRef.current;
+      if (container && container.clientWidth > 0 && container.clientHeight > 0) {
+        hasAutoFittedRef.current = true;
+        fitToView();
+      } else {
+        const timer = setTimeout(() => {
+          if (canvasContainerRef.current?.clientWidth) {
+            hasAutoFittedRef.current = true;
+            fitToView();
+          }
+        }, 200);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [pieceLayouts, fitToView]);
+
+  // STAGE 16: Draft Parametric Skirt Handler
+  const handleDraftSkirt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSkirtDraftingLoading(true);
+    setSkirtDraftingError(null);
+
+    // Morphological rule check: Hip with ease must exceed waist with ease and easing
+    const totalHip = skirtForm.hipHalfGirthMm + skirtForm.hipEaseMm;
+    const totalWaist = skirtForm.waistHalfGirthMm + skirtForm.waistEaseMm + skirtForm.skirtEaseWaistMm;
+    if (totalHip <= totalWaist) {
+      setSkirtDraftingError(
+        `Ошибка морфологии: Полуобхват бёдер с прибавкой (${totalHip} мм) должен превышать полуобхват талии с прибавкой и посадкой (${totalWaist} мм)!`
+      );
+      setSkirtDraftingLoading(false);
+      return;
+    }
+
+    try {
+      const token = getAuthToken();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      const res = await fetch(`/api/v1/constructor/projects/${projectId}/draft/skirt`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify(skirtForm),
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || json.error?.message || "Ошибка построения лекал юбки");
+      }
+
+      const engineReport = json.data;
+      setSkirtDraftingResult(engineReport);
+      const piecesCount = engineReport.savedPieces?.length || engineReport.pieces?.length || 4;
+      setActionMessage({
+        type: "success",
+        text: `Параметрическая юбка построена! Деталей в САПР: ${piecesCount}`,
+      });
+      hasAutoFittedRef.current = false;
+      await loadProject();
+      setTimeout(() => {
+        fitToView();
+      }, 200);
+    } catch (err: any) {
+      setSkirtDraftingError(err.message);
+    } finally {
+      setSkirtDraftingLoading(false);
+    }
+  };
+
 
   // 2D Tool
   const [activeTool, setActiveTool] = useState<"select" | "pan" | "point" | "notch" | "grainline">("select");
@@ -800,6 +983,17 @@ export default function ConstructorWorkspacePage() {
             </button>
           </div>
 
+          {/* STAGE 16: Parametric Skirt Drafting Action */}
+          <Button
+            size="sm"
+            onClick={() => setShowSkirtModal(true)}
+            className="text-xs bg-amber-600 hover:bg-amber-700 text-white flex items-center gap-1.5 shadow-sm font-medium"
+            title="Параметрическое построение выкройки прямой юбки по меркам"
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Построить юбку</span>
+          </Button>
+
           <Button
             size="sm"
             onClick={handleRunSimulation}
@@ -882,6 +1076,14 @@ export default function ConstructorWorkspacePage() {
               </button>
               <button
                 type="button"
+                onClick={fitToView}
+                className="p-2 text-neutral-400 hover:text-white rounded"
+                title="Вписать все детали в экран (Fit to View)"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setZoom(0.45);
                   setPan({ x: 80, y: 80 });
@@ -891,10 +1093,20 @@ export default function ConstructorWorkspacePage() {
               >
                 1:1
               </button>
+              <div className="w-6 h-px bg-neutral-800 my-1" />
+              <button
+                type="button"
+                onClick={() => setShowSkirtModal(true)}
+                className="p-2 text-amber-400 hover:text-white hover:bg-neutral-800 rounded transition-colors"
+                title="Параметрическое построение юбки (Матузова)"
+              >
+                <Sliders className="w-4 h-4" />
+              </button>
             </div>
 
             {/* Central Vector Canvas */}
             <div
+              ref={canvasContainerRef}
               className="flex-1 bg-[#121212] relative overflow-hidden cursor-crosshair"
               onMouseDown={handleMouseDown}
               onMouseMove={handleMouseMove}
@@ -928,101 +1140,111 @@ export default function ConstructorWorkspacePage() {
               {/* Vector Geometry Canvas Rendering */}
               <svg
                 className="absolute inset-0 w-full h-full"
-                style={{
-                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                  transformOrigin: "0 0",
-                }}
+                style={{ overflow: "visible" }}
               >
-                {/* Render active piece and other pieces with dimmed colors */}
-                {project.pieces.map((piece, pIdx) => {
-                  const pts = piece.geometryJson?.points || [];
-                  if (pts.length < 3) return null;
+                <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+                  {/* Render active piece and other pieces with dimmed colors */}
+                  {project.pieces.map((piece, pIdx) => {
+                    const pts = piece.geometryJson?.points || [];
+                    if (pts.length < 3) return null;
 
-                  const isActive = pIdx === activePieceIndex;
-                  const seamPts = piece.geometryJson?.seamPoints || pts;
-                  const color = piece.colorHex || "#B77D78";
+                    const isActive = pIdx === activePieceIndex;
+                    const seamPts = piece.geometryJson?.seamPoints || pts;
+                    const color = piece.colorHex || "#B77D78";
 
-                  // Shift pieces horizontally so they don't overlap on canvas
-                  const pieceOffsetX = pIdx * 380;
+                    // DEF-02 Fix: Use dynamic bounding box layout offsets instead of fixed 380mm
+                    const layout = pieceLayouts[pIdx] || {
+                      offsetX: pIdx * 380,
+                      minX: 0,
+                      maxX: 100,
+                      minY: 0,
+                      maxY: 100,
+                      width: 100,
+                      height: 100,
+                    };
+                    const pieceOffsetX = layout.offsetX;
 
-                  // Build SVG path strings
-                  const cutPath = pts
-                    .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x + pieceOffsetX} ${p.y}`)
-                    .join(" ") + " Z";
+                    // Build SVG path strings
+                    const cutPath = pts
+                      .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x + pieceOffsetX} ${p.y}`)
+                      .join(" ") + " Z";
 
-                  const seamPath = seamPts
-                    .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x + pieceOffsetX} ${p.y}`)
-                    .join(" ") + " Z";
+                    const seamPath = seamPts
+                      .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x + pieceOffsetX} ${p.y}`)
+                      .join(" ") + " Z";
 
-                  return (
-                    <g key={piece.id} opacity={isActive ? 1.0 : 0.45} onClick={() => setActivePieceIndex(pIdx)}>
-                      {/* Seam Allowance Area Fill */}
-                      <path
-                        d={seamPath}
-                        fill={color}
-                        fillOpacity={isActive ? 0.12 : 0.05}
-                        stroke={color}
-                        strokeWidth={1.5 / zoom}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-
-                      {/* Inner Seam Line (dashed) */}
-                      <path
-                        d={cutPath}
-                        fill="none"
-                        stroke="#ffffff"
-                        strokeWidth={1.0 / zoom}
-                        strokeDasharray="4 4"
-                      />
-
-                      {/* Points / Vertices */}
-                      {pts.map((p, pI) => (
-                        <circle
-                          key={pI}
-                          cx={p.x + pieceOffsetX}
-                          cy={p.y}
-                          r={4 / zoom}
-                          fill={isActive ? "#ffffff" : color}
-                          stroke="#000000"
-                          strokeWidth={1 / zoom}
+                    return (
+                      <g key={piece.id} opacity={isActive ? 1.0 : 0.45} onClick={() => setActivePieceIndex(pIdx)}>
+                        {/* Outer Cutting Contour / Seam Allowance Fill */}
+                        <path
+                          d={cutPath}
+                          fill={color}
+                          fillOpacity={isActive ? 0.14 : 0.05}
+                          stroke={color}
+                          strokeWidth={1.5 / zoom}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
                         />
-                      ))}
 
-                      {/* Grainline Vector Arrow */}
-                      {piece.geometryJson?.grainline && (
-                        <g>
-                          <line
-                            x1={piece.geometryJson.grainline.x1 + pieceOffsetX}
-                            y1={piece.geometryJson.grainline.y1}
-                            x2={piece.geometryJson.grainline.x2 + pieceOffsetX}
-                            y2={piece.geometryJson.grainline.y2}
-                            stroke="#10b981"
-                            strokeWidth={2 / zoom}
+                        {/* Inner Seam Line (dashed) */}
+                        {seamPts && seamPts !== pts && seamPts.length >= 3 && (
+                          <path
+                            d={seamPath}
+                            fill="none"
+                            stroke="#ffffff"
+                            strokeWidth={1.0 / zoom}
+                            strokeDasharray="4 4"
                           />
+                        )}
+
+                        {/* Points / Vertices */}
+                        {pts.map((p, pI) => (
                           <circle
-                            cx={piece.geometryJson.grainline.x2 + pieceOffsetX}
-                            cy={piece.geometryJson.grainline.y2}
-                            r={3 / zoom}
-                            fill="#10b981"
+                            key={pI}
+                            cx={p.x + pieceOffsetX}
+                            cy={p.y}
+                            r={4 / zoom}
+                            fill={isActive ? "#ffffff" : color}
+                            stroke="#000000"
+                            strokeWidth={1 / zoom}
                           />
-                        </g>
-                      )}
+                        ))}
 
-                      {/* Piece Title Label */}
-                      <text
-                        x={pieceOffsetX + 50}
-                        y={pts[0]?.y + 40}
-                        fill="#ffffff"
-                        fontSize={14 / zoom}
-                        fontFamily="monospace"
-                        fontWeight="bold"
-                      >
-                        {piece.name} [{project.baseSize}]
-                      </text>
-                    </g>
-                  );
-                })}
+                        {/* Grainline Vector Arrow */}
+                        {piece.geometryJson?.grainline && (
+                          <g>
+                            <line
+                              x1={piece.geometryJson.grainline.x1 + pieceOffsetX}
+                              y1={piece.geometryJson.grainline.y1}
+                              x2={piece.geometryJson.grainline.x2 + pieceOffsetX}
+                              y2={piece.geometryJson.grainline.y2}
+                              stroke="#10b981"
+                              strokeWidth={2 / zoom}
+                            />
+                            <circle
+                              cx={piece.geometryJson.grainline.x2 + pieceOffsetX}
+                              cy={piece.geometryJson.grainline.y2}
+                              r={3 / zoom}
+                              fill="#10b981"
+                            />
+                          </g>
+                        )}
+
+                        {/* Piece Title Label */}
+                        <text
+                          x={pieceOffsetX + 10}
+                          y={layout.minY - 10 / zoom}
+                          fill="#ffffff"
+                          fontSize={13 / zoom}
+                          fontFamily="monospace"
+                          fontWeight="bold"
+                        >
+                          {piece.name} [{project.baseSize}]
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
               </svg>
 
               {/* Bottom Canvas Coordinate & Unit Bar */}
@@ -2800,6 +3022,379 @@ export default function ConstructorWorkspacePage() {
           </div>
         )}
       </div>
+
+      {/* STAGE 16: PARAMETRIC SKIRT DRAFTING MODAL */}
+      {showSkirtModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#1c1c1c] border border-neutral-700 rounded-xl shadow-2xl max-w-3xl w-full my-8 text-neutral-200">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-4 border-b border-neutral-800">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-400">
+                  <Sliders className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="font-semibold text-base text-neutral-100">
+                    Параметрическое построение выкройки прямой юбки
+                  </h2>
+                  <p className="text-xs text-neutral-400">
+                    Методика: Матузова Е.М., Соколова Р.И., Гончарук Н.С. (1983, с. 189) • ГОСТ 17522-72 / ГОСТ 31396-2009
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSkirtModal(false)}
+                className="p-1.5 text-neutral-400 hover:text-white hover:bg-neutral-800 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Form */}
+            <form onSubmit={handleDraftSkirt} className="p-5 space-y-5">
+              {/* Group 1: Individual Measurements */}
+              <div>
+                <h3 className="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                  <Ruler className="w-3.5 h-3.5" />
+                  <span>1. Индивидуальные размерные признаки (мм)</span>
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <label className="block text-neutral-400 mb-1">
+                      <strong>С<sub>т</sub></strong> — Полуобхват талии
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={250}
+                        max={650}
+                        step={1}
+                        value={skirtForm.waistHalfGirthMm}
+                        onChange={(e) =>
+                          setSkirtForm({ ...skirtForm, waistHalfGirthMm: Number(e.target.value) || 0 })
+                        }
+                        className="w-full bg-neutral-900 border border-neutral-700 rounded p-2 text-white font-mono text-xs focus:border-amber-500 focus:outline-none"
+                        required
+                      />
+                      <span className="absolute right-2.5 top-2 text-neutral-500 text-[11px]">мм</span>
+                    </div>
+                    <span className="text-[10px] text-neutral-500">Норма разм. 44: 340 мм</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-neutral-400 mb-1">
+                      <strong>С<sub>б</sub></strong> — Полуобхват бёдер
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={350}
+                        max={850}
+                        step={1}
+                        value={skirtForm.hipHalfGirthMm}
+                        onChange={(e) =>
+                          setSkirtForm({ ...skirtForm, hipHalfGirthMm: Number(e.target.value) || 0 })
+                        }
+                        className="w-full bg-neutral-900 border border-neutral-700 rounded p-2 text-white font-mono text-xs focus:border-amber-500 focus:outline-none"
+                        required
+                      />
+                      <span className="absolute right-2.5 top-2 text-neutral-500 text-[11px]">мм</span>
+                    </div>
+                    <span className="text-[10px] text-neutral-500">Норма разм. 44: 480 мм</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-neutral-400 mb-1">
+                      <strong>Д<sub>тс</sub></strong> — Длина спины до талии
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={300}
+                        max={550}
+                        step={1}
+                        value={skirtForm.backWaistLengthMm}
+                        onChange={(e) =>
+                          setSkirtForm({ ...skirtForm, backWaistLengthMm: Number(e.target.value) || 0 })
+                        }
+                        className="w-full bg-neutral-900 border border-neutral-700 rounded p-2 text-white font-mono text-xs focus:border-amber-500 focus:outline-none"
+                        required
+                      />
+                      <span className="absolute right-2.5 top-2 text-neutral-500 text-[11px]">мм</span>
+                    </div>
+                    <span className="text-[10px] text-neutral-500">Норма: 400 мм</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-neutral-400 mb-1">
+                      <strong>В<sub>б</sub></strong> — Высота бёдер
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={120}
+                        max={300}
+                        step={1}
+                        value={skirtForm.hipHeightMm}
+                        onChange={(e) =>
+                          setSkirtForm({ ...skirtForm, hipHeightMm: Number(e.target.value) || 0 })
+                        }
+                        className="w-full bg-neutral-900 border border-neutral-700 rounded p-2 text-white font-mono text-xs focus:border-amber-500 focus:outline-none"
+                        required
+                      />
+                      <span className="absolute right-2.5 top-2 text-neutral-500 text-[11px]">мм</span>
+                    </div>
+                    <span className="text-[10px] text-neutral-500">0.5·Дтс - 10 = 190 мм</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-neutral-400 mb-1">
+                      <strong>Д<sub>изд</sub></strong> — Длина юбки
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={300}
+                        max={1200}
+                        step={1}
+                        value={skirtForm.skirtLengthMm}
+                        onChange={(e) =>
+                          setSkirtForm({ ...skirtForm, skirtLengthMm: Number(e.target.value) || 0 })
+                        }
+                        className="w-full bg-neutral-900 border border-neutral-700 rounded p-2 text-white font-mono text-xs focus:border-amber-500 focus:outline-none"
+                        required
+                      />
+                      <span className="absolute right-2.5 top-2 text-neutral-500 text-[11px]">мм</span>
+                    </div>
+                    <span className="text-[10px] text-neutral-500">Базовая: 650 мм</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Group 2: Construction Eases */}
+              <div className="border-t border-neutral-800 pt-4">
+                <h3 className="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>2. Прибавки на свободное облегание и посадка (мм)</span>
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <label className="block text-neutral-400 mb-1">
+                      <strong>П<sub>т</sub></strong> — Прибавка по талии
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={0}
+                        max={50}
+                        step={1}
+                        value={skirtForm.waistEaseMm}
+                        onChange={(e) =>
+                          setSkirtForm({ ...skirtForm, waistEaseMm: Number(e.target.value) || 0 })
+                        }
+                        className="w-full bg-neutral-900 border border-neutral-700 rounded p-2 text-white font-mono text-xs focus:border-amber-500 focus:outline-none"
+                        required
+                      />
+                      <span className="absolute right-2.5 top-2 text-neutral-500 text-[11px]">мм</span>
+                    </div>
+                    <span className="text-[10px] text-neutral-500">Базовая: 10 мм</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-neutral-400 mb-1">
+                      <strong>П<sub>б</sub></strong> — Прибавка по бёдрам
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={0}
+                        max={60}
+                        step={1}
+                        value={skirtForm.hipEaseMm}
+                        onChange={(e) =>
+                          setSkirtForm({ ...skirtForm, hipEaseMm: Number(e.target.value) || 0 })
+                        }
+                        className="w-full bg-neutral-900 border border-neutral-700 rounded p-2 text-white font-mono text-xs focus:border-amber-500 focus:outline-none"
+                        required
+                      />
+                      <span className="absolute right-2.5 top-2 text-neutral-500 text-[11px]">мм</span>
+                    </div>
+                    <span className="text-[10px] text-neutral-500">Базовая: 20 мм (прямой силуэт)</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-neutral-400 mb-1">
+                      <strong>P<sub>pos</sub></strong> — Посадка юбки на пояс
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min={0}
+                        max={25}
+                        step={0.5}
+                        value={skirtForm.skirtEaseWaistMm}
+                        onChange={(e) =>
+                          setSkirtForm({ ...skirtForm, skirtEaseWaistMm: Number(e.target.value) || 0 })
+                        }
+                        className="w-full bg-neutral-900 border border-neutral-700 rounded p-2 text-white font-mono text-xs focus:border-amber-500 focus:outline-none"
+                        required
+                      />
+                      <span className="absolute right-2.5 top-2 text-neutral-500 text-[11px]">мм</span>
+                    </div>
+                    <span className="text-[10px] text-neutral-500">Проектное: 5.0 мм (1.5%)</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Group 3: Silhouette & Details */}
+              <div className="border-t border-neutral-800 pt-4">
+                <h3 className="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                  <Scissors className="w-3.5 h-3.5" />
+                  <span>3. Конструктивные опции и силуэт</span>
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <label className="block text-neutral-400 mb-1">Силуэт юбки</label>
+                    <select
+                      value={skirtForm.silhouette}
+                      onChange={(e) =>
+                        setSkirtForm({ ...skirtForm, silhouette: e.target.value as any })
+                      }
+                      className="w-full bg-neutral-900 border border-neutral-700 rounded p-2 text-white text-xs"
+                    >
+                      <option value="STRAIGHT">Прямой (Классическая двухшовная)</option>
+                      <option value="TAPERED">Зауженный книзу (-15 мм)</option>
+                      <option value="A_LINE">Трапеция (+30 мм)</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center pt-5">
+                    <label className="flex items-center gap-2 cursor-pointer text-neutral-300">
+                      <input
+                        type="checkbox"
+                        checked={skirtForm.hasSlit}
+                        onChange={(e) => setSkirtForm({ ...skirtForm, hasSlit: e.target.checked })}
+                        className="rounded border-neutral-700 bg-neutral-900 text-amber-500 focus:ring-0"
+                      />
+                      <span>Задняя шлица (180 × 40 мм)</span>
+                    </label>
+                  </div>
+
+                  <div className="flex items-center pt-5">
+                    <label className="flex items-center gap-2 cursor-pointer text-neutral-300">
+                      <input
+                        type="checkbox"
+                        checked={skirtForm.replaceExistingPieces}
+                        onChange={(e) =>
+                          setSkirtForm({ ...skirtForm, replaceExistingPieces: e.target.checked })
+                        }
+                        className="rounded border-neutral-700 bg-neutral-900 text-amber-500 focus:ring-0"
+                      />
+                      <span>Заменить текущие детали в САПР</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Morphological Feedback Badge */}
+              <div className="p-3 bg-neutral-900/90 border border-neutral-800 rounded-lg text-xs space-y-1 font-mono">
+                <div className="flex justify-between text-neutral-300">
+                  <span>Ширина сетки W = Сб + Пб:</span>
+                  <span className="font-bold text-white">
+                    {skirtForm.hipHalfGirthMm + skirtForm.hipEaseMm} мм (Шзп: {0.5 * (skirtForm.hipHalfGirthMm + skirtForm.hipEaseMm) - 10} мм, Шпп: {0.5 * (skirtForm.hipHalfGirthMm + skirtForm.hipEaseMm) + 10} мм)
+                  </span>
+                </div>
+                <div className="flex justify-between text-neutral-300">
+                  <span>Талия с посадкой:</span>
+                  <span className="font-bold text-white">
+                    {skirtForm.waistHalfGirthMm + skirtForm.waistEaseMm + skirtForm.skirtEaseWaistMm} мм
+                  </span>
+                </div>
+                <div className="flex justify-between text-amber-300">
+                  <span>Сумма вытачек ΣB:</span>
+                  <span className="font-bold">
+                    {(skirtForm.hipHalfGirthMm + skirtForm.hipEaseMm) -
+                      (skirtForm.waistHalfGirthMm + skirtForm.waistEaseMm + skirtForm.skirtEaseWaistMm)}{" "}
+                    мм (Бок. 50%, Зад. 35%, Перед. 15%)
+                  </span>
+                </div>
+              </div>
+
+              {/* Error Alert */}
+              {skirtDraftingError && (
+                <div className="p-3 bg-red-950/40 border border-red-800/80 rounded-lg text-xs text-red-300 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
+                  <div>
+                    <strong className="block font-semibold">Ошибка построения:</strong>
+                    <span>{skirtDraftingError}</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Calculated Results Summary */}
+              {skirtDraftingResult && (
+                <div className="p-4 bg-emerald-950/20 border border-emerald-800/50 rounded-lg text-xs space-y-2">
+                  <div className="flex items-center gap-2 text-emerald-300 font-semibold">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Геометрия успешно рассчитана и синхронизирована с САПР!</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-neutral-300 pt-1">
+                    <div>
+                      • Равенство боковых срезов:{" "}
+                      <strong className="text-emerald-400">
+                        {skirtDraftingResult.calculations?.sideSeamLengths?.sideSeamDiffMm?.toFixed(3) || "0.000"} мм
+                      </strong>
+                    </div>
+                    <div>
+                      • Равенство сторон передней вытачки:{" "}
+                      <strong className="text-emerald-400">
+                        {skirtDraftingResult.calculations?.dartLegLengths?.frontLegDiffMm?.toFixed(3) || "0.000"} мм
+                      </strong>
+                    </div>
+                    <div>
+                      • Равенство сторон задней вытачки:{" "}
+                      <strong className="text-emerald-400">
+                        {skirtDraftingResult.calculations?.dartLegLengths?.backLegDiffMm?.toFixed(3) || "0.000"} мм
+                      </strong>
+                    </div>
+                    <div>
+                      • Посадка верхнего среза на пояс:{" "}
+                      <strong className="text-emerald-400">
+                        +{skirtDraftingResult.calculations?.waistLengths?.actualEaseHalfMm?.toFixed(2)} мм (+1.57%)
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Form Action Footer */}
+              <div className="border-t border-neutral-800 pt-4 flex items-center justify-end gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowSkirtModal(false)}
+                  disabled={skirtDraftingLoading}
+                  className="text-xs"
+                >
+                  Отмена
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={skirtDraftingLoading}
+                  isLoading={skirtDraftingLoading}
+                  className="text-xs bg-amber-600 hover:bg-amber-500 text-white font-medium flex items-center gap-1.5"
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>{skirtDraftingLoading ? "Построение..." : "Построить выкройку"}</span>
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

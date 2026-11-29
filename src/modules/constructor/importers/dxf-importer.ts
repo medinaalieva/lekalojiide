@@ -671,16 +671,27 @@ export class DxfImporter {
         return (sem.role === "ANNOTATION_TEXT" || e.type === "TEXT" || e.type === "MTEXT") && e.text;
       });
 
+      let bestText: RawDxfEntity | null = null;
+      let bestDist = Infinity;
+      const bboxCenterX = (bbox.minX + bbox.maxX) / 2;
+      const bboxCenterY = (bbox.minY + bbox.maxY) / 2;
+
       for (const te of textEntities) {
         const tp = te.points[0];
-        if (tp && this.isPointNearBBox(tp, bbox, 150)) {
-          const parsedMeta = this.parseTextAnnotation(te.text || "");
-          if (parsedMeta.name) pieceName = parsedMeta.name;
-          if (parsedMeta.size) pieceSize = parsedMeta.size;
-          if (parsedMeta.quantity) pieceQuantity = parsedMeta.quantity;
-          if (parsedMeta.category) pieceCategory = parsedMeta.category;
-          break;
+        if (tp && this.isPointNearBBox(tp, bbox, 80)) {
+          const dist = Math.hypot(tp.x - bboxCenterX, tp.y - bboxCenterY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestText = te;
+          }
         }
+      }
+      if (bestText) {
+        const parsedMeta = this.parseTextAnnotation(bestText.text || "");
+        if (parsedMeta.name) pieceName = parsedMeta.name;
+        if (parsedMeta.size) pieceSize = parsedMeta.size;
+        if (parsedMeta.quantity) pieceQuantity = parsedMeta.quantity;
+        if (parsedMeta.category) pieceCategory = parsedMeta.category;
       }
 
       // Find Grainlines using Profile's Grainline Layer (Layer 7 in ASTM, Layer 8 in AAMA)
