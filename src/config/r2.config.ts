@@ -80,6 +80,23 @@ export function validateR2Config(env: NodeJS.ProcessEnv = process.env): R2Valida
     missingFields.push("R2_SECRET_ACCESS_KEY");
   }
 
+  // Task 27: В production обязательны явные production-бакеты (запрет случайного использования -dev бакетов)
+  if (env.NODE_ENV === "production") {
+    if (!env.R2_PATTERN_BUCKET?.trim()) {
+      missingFields.push("R2_PATTERN_BUCKET");
+    } else if (config.patternBucket.endsWith("-dev")) {
+      missingFields.push("R2_PATTERN_BUCKET (dev-бакет запрещён в production)");
+    }
+    if (!env.R2_IMAGES_BUCKET?.trim()) {
+      missingFields.push("R2_IMAGES_BUCKET");
+    } else if (config.imagesBucket.endsWith("-dev")) {
+      missingFields.push("R2_IMAGES_BUCKET (dev-бакет запрещён в production)");
+    }
+    if (!config.publicImagesUrl) {
+      missingFields.push("R2_PUBLIC_IMAGES_URL");
+    }
+  }
+
   return {
     isValid: missingFields.length === 0,
     missingFields,
@@ -88,15 +105,30 @@ export function validateR2Config(env: NodeJS.ProcessEnv = process.env): R2Valida
 }
 
 /**
- * Разрешенные MIME-типы для изображений в бакете картинок
+ * Разрешенные MIME-типы для изображений в публичном бакете картинок
+ * (image/svg+xml исключён для защиты от Stored XSS на публичном CDN)
  */
 export const ALLOWED_IMAGE_MIME_TYPES = [
   "image/jpeg",
   "image/png",
   "image/webp",
   "image/avif",
-  "image/svg+xml",
 ];
+
+/**
+ * Разрешенные MIME-типы по расширениям для приватного и публичного бакетов
+ */
+export const ALLOWED_MIME_BY_EXTENSION: Record<string, string[]> = {
+  ".pdf": ["application/pdf"],
+  ".dxf": ["application/dxf", "application/octet-stream", "text/plain", "image/vnd.dxf"],
+  ".glb": ["model/gltf-binary", "application/octet-stream"],
+  ".gltf": ["model/gltf+json", "application/json"],
+  ".jpg": ["image/jpeg"],
+  ".jpeg": ["image/jpeg"],
+  ".png": ["image/png"],
+  ".webp": ["image/webp"],
+  ".avif": ["image/avif"],
+};
 
 /**
  * Запрещенные опасные расширения файлов (защита от загрузки исполняемого кода)
@@ -141,5 +173,22 @@ export const R2_CORS_POLICY_DEV = [
     AllowedHeaders: ["*"],
     ExposeHeaders: ["ETag", "Content-Length", "Content-Type"],
     MaxAgeSeconds: 3600,
+  },
+];
+
+/**
+ * Регламентная конфигурация CORS для бакетов Cloudflare R2 в Production среде
+ */
+export const R2_CORS_POLICY_PROD = [
+  {
+    AllowedOrigins: [
+      "https://lekalojiide.vercel.app",
+      "https://lekalozhiyde.kg",
+      "https://www.lekalozhiyde.kg",
+    ],
+    AllowedMethods: ["GET", "HEAD"],
+    AllowedHeaders: ["Content-Type", "Range"],
+    ExposeHeaders: ["ETag", "Content-Length", "Content-Type"],
+    MaxAgeSeconds: 86400,
   },
 ];

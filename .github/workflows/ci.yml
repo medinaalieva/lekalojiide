@@ -45,8 +45,11 @@ jobs:
       - name: Generate Prisma Client
         run: npx prisma generate
 
-      - name: Backend Type Check
-        run: npx tsc --noEmit
+      - name: Backend Type Check & Production Build
+        run: npx tsc --noEmit && npm run build
+
+      - name: Core Geometry, CAD, Grading & Payment Unit Tests
+        run: npx ts-node tests/payment.test.ts && npx ts-node tests/stage-22-trousers.test.ts && npx ts-node tests/stage-22-bodice-sleeve.test.ts
 
       - name: Install Frontend Dependencies
         working-directory: frontend

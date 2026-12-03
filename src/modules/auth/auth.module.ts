@@ -4,7 +4,7 @@ import { UsersAdminController } from "./users-admin.controller";
 import { StatsAdminController } from "./stats-admin.controller";
 import { AuthService } from "./auth.service";
 import { PasswordResetService } from "./password-reset.service";
-import { ConsoleMailService } from "./mail.service";
+import { createMailService } from "./mail.service";
 import { PrismaService } from "../../lib/prisma.service";
 
 /**
@@ -28,7 +28,7 @@ import { PrismaService } from "../../lib/prisma.service";
         return new PasswordResetService(
           prismaService.client,
           authService,
-          new ConsoleMailService()
+          createMailService()
         );
       },
       inject: [PrismaService, AuthService],

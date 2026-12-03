@@ -128,8 +128,13 @@ export class FreedomPayGateway implements IPaymentGateway {
     const signature = this.generateSignature("init_payment.php", requestData);
     requestData.pg_sig = signature;
 
-    // В тестовом режиме без внешних credentials отдаем детерминированный безопасный URL
+    // Stage 25: В боевом режиме без реальных credentials ЗАПРЕЩЕНО отдавать фиктивный sandbox URL
     if (!this.hasCredentials()) {
+      if (process.env.NODE_ENV === "production" && !this.isTestMode) {
+        throw new Error(
+          "FREEDOM_PAY_CREDENTIALS_MISSING: Боевые реквизиты FREEDOM_PAY_MERCHANT_ID / FREEDOM_PAY_SECRET_KEY не настроены. Имитация платежей в production запрещена."
+        );
+      }
       return {
         paymentUrl: `${this.apiUrl}/paybox/sandbox?order=${encodeURIComponent(params.orderNumber)}&amount=${params.amount}&key=${params.idempotencyKey}`,
         externalId: `FP-SANDBOX-${params.idempotencyKey.slice(0, 12)}`,

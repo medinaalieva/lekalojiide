@@ -26,6 +26,7 @@ import {
   validateR2Config,
   maskSecret,
   FORBIDDEN_FILE_EXTENSIONS,
+  ALLOWED_MIME_BY_EXTENSION,
 } from "../../config/r2.config";
 import { BadRequestError, InternalServerError, ForbiddenError } from "../../utils/errors";
 
@@ -130,8 +131,9 @@ export class R2StorageService implements IStorageService {
       );
     }
 
-    // Время жизни ссылки строго 600 секунд (10 минут) согласно регламенту
-    const expiresInSeconds = params.expiresInSeconds ?? 600;
+    // Время жизни ссылки строго ограничено [60..900] секунд (по умолчанию 600 с = 10 минут)
+    const rawExpires = params.expiresInSeconds ?? 600;
+    const expiresInSeconds = Math.max(60, Math.min(900, rawExpires));
 
     try {
       const safeFileName = encodeURIComponent(params.fileName).replace(/'/g, "%27");
@@ -208,6 +210,14 @@ export class R2StorageService implements IStorageService {
    * Включает проверку безопасности (запрет исполняемого кода, лимиты размеров, расчет SHA-256)
    */
   async uploadFile(params: UploadFileParams): Promise<UploadFileResult> {
+    // 0. Запрет публичного флага для приватного бакета выкроек
+    if (params.isPublic && params.bucket === this.config.patternBucket) {
+      throw new ForbiddenError(
+        "PUBLIC_ACCESS_FORBIDDEN_FOR_PATTERNS",
+        "Загрузка в приватный бакет лекал с флагом isPublic=true строго запрещена."
+      );
+    }
+
     // 1. Проверка на запрещенные расширения файлов (защита от RCE / malware)
     const fileExt = path.extname(params.key || params.fileName || "").toLowerCase();
     if (FORBIDDEN_FILE_EXTENSIONS.includes(fileExt)) {
@@ -215,6 +225,18 @@ export class R2StorageService implements IStorageService {
         "FILE_TYPE_NOT_ALLOWED",
         `Загрузка исполняемых файлов (${fileExt}) строго запрещена политикой безопасности хранилища`
       );
+    }
+
+    // 1b. Проверка соответствия Content-Type расширению файла
+    const allowedMimes = ALLOWED_MIME_BY_EXTENSION[fileExt];
+    if (allowedMimes && params.contentType) {
+      const normalizedMime = params.contentType.split(";")[0].trim().toLowerCase();
+      if (!allowedMimes.includes(normalizedMime)) {
+        throw new BadRequestError(
+          "INVALID_MIME_TYPE",
+          `MIME-тип "${normalizedMime}" не соответствует расширению "${fileExt}". Разрешены: ${allowedMimes.join(", ")}`
+        );
+      }
     }
 
     // 2. Проверка лимитов размеров файлов: PDF 30 МБ, GLB 50 МБ, изображения 10 МБ
@@ -237,46 +259,61 @@ export class R2StorageService implements IStorageService {
       );
     }
 
+    // 3. Stage 25: Проверка magic bytes (защита от подмены расширения файла)
+    R2StorageService.validateMagicBytes(fileExt, params.body);
+
     const client = this.getClient();
 
     const fileSizeBytes = params.body.length;
     const sha256Hash = crypto.createHash("sha256").update(params.body).digest("hex");
 
-    try {
-      const command = new PutObjectCommand({
-        Bucket: params.bucket,
-        Key: params.key,
-        Body: params.body,
-        ContentType: params.contentType,
-        ContentDisposition: params.fileName
-          ? `inline; filename="${params.fileName}"`
-          : undefined,
-        Metadata: {
-          "sha256-checksum": sha256Hash,
-        },
-      });
+    const maxAttempts = 3;
+    let lastErr: any = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const command = new PutObjectCommand({
+          Bucket: params.bucket,
+          Key: params.key,
+          Body: params.body,
+          ContentType: params.contentType,
+          ContentDisposition: params.fileName
+            ? `inline; filename="${params.fileName}"`
+            : undefined,
+          Metadata: {
+            "sha256-checksum": sha256Hash,
+          },
+        });
 
-      await client.send(command);
+        await client.send(command);
 
-      const publicUrl = params.isPublic
-        ? this.getPublicUrl(params.bucket, params.key)
-        : undefined;
+        const publicUrl = params.isPublic
+          ? this.getPublicUrl(params.bucket, params.key)
+          : undefined;
 
-      return {
-        bucket: params.bucket,
-        key: params.key,
-        publicUrl,
-        fileSizeBytes,
-        contentType: params.contentType,
-        sha256Hash,
-      };
-    } catch (err: any) {
-      this.logger.error(`Ошибка загрузки файла в Cloudflare R2 (${params.bucket}/${params.key}): ${err?.message}`);
-      throw new InternalServerError(
-        "R2_UPLOAD_ERROR",
-        `Ошибка сохранения файла в Cloudflare R2: ${err?.message || "Неизвестная ошибка"}`
-      );
+        return {
+          bucket: params.bucket,
+          key: params.key,
+          publicUrl,
+          fileSizeBytes,
+          contentType: params.contentType,
+          sha256Hash,
+        };
+      } catch (err: any) {
+        lastErr = err;
+        const statusCode = err?.$metadata?.httpStatusCode;
+        const isTransient = !statusCode || statusCode >= 500 || statusCode === 429;
+        if (!isTransient || attempt === maxAttempts) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 200 * Math.pow(2, attempt - 1)));
+      }
     }
+
+    this.logger.error(`Ошибка загрузки файла в Cloudflare R2 (${params.bucket}/${params.key}): ${lastErr?.message}`);
+    throw new InternalServerError(
+      "R2_UPLOAD_ERROR",
+      `Ошибка сохранения файла в Cloudflare R2: ${lastErr?.message || "Неизвестная ошибка"}`
+    );
   }
 
   /**
@@ -389,5 +426,41 @@ export class R2StorageService implements IStorageService {
 
     const endpoint = this.config.endpoint.replace(/\/+$/, "");
     return `${endpoint}/${bucket}/${key}`;
+  }
+
+  /**
+   * Stage 25: Magic-byte content signature validation against spoofed file extensions.
+   */
+  public static validateMagicBytes(fileExt: string, body: Buffer): void {
+    if (!body || body.length < 4) {
+      throw new BadRequestError("INVALID_FILE_CONTENT", "Файл пуст или повреждён.");
+    }
+    const ext = fileExt.toLowerCase();
+    if (ext === ".pdf") {
+      if (!body.subarray(0, 5).toString("latin1").startsWith("%PDF-")) {
+        throw new BadRequestError("INVALID_PDF_SIGNATURE", "Содержимое файла не соответствует формату PDF (%PDF-).");
+      }
+    } else if (ext === ".glb") {
+      if (body.readUInt32LE(0) !== 0x46546c67) {
+        throw new BadRequestError("INVALID_GLB_SIGNATURE", "Содержимое файла не соответствует формату glTF 2.0 (.glb).");
+      }
+    } else if (ext === ".png") {
+      if (body[0] !== 0x89 || body[1] !== 0x50 || body[2] !== 0x4e || body[3] !== 0x47) {
+        throw new BadRequestError("INVALID_IMAGE_SIGNATURE", "Содержимое файла не соответствует формату PNG.");
+      }
+    } else if (ext === ".jpg" || ext === ".jpeg") {
+      if (body[0] !== 0xff || body[1] !== 0xd8 || body[2] !== 0xff) {
+        throw new BadRequestError("INVALID_IMAGE_SIGNATURE", "Содержимое файла не соответствует формату JPEG.");
+      }
+    } else if (ext === ".webp") {
+      if (body.length < 12 || body.subarray(0, 4).toString("ascii") !== "RIFF" || body.subarray(8, 12).toString("ascii") !== "WEBP") {
+        throw new BadRequestError("INVALID_IMAGE_SIGNATURE", "Содержимое файла не соответствует формату WebP.");
+      }
+    } else if (ext === ".dxf") {
+      const head = body.subarray(0, Math.min(256, body.length)).toString("latin1").toUpperCase();
+      if (!head.includes("SECTION") && !head.includes("HEADER") && !head.includes("ENTITIES")) {
+        throw new BadRequestError("INVALID_DXF_SIGNATURE", "Содержимое файла не соответствует формату DXF.");
+      }
+    }
   }
 }

@@ -26,6 +26,20 @@ async function bootstrap(): Promise<NestFastifyApplication> {
   // Подключение плагина безопасных cookies Fastify
   await app.register(fastifyCookie as any);
 
+  // Stage 25: HTTP Security Headers (XSS, Clickjacking, MIME-sniffing, HSTS)
+  const fastifyInstance = app.getHttpAdapter().getInstance();
+  fastifyInstance.addHook("onSend", async (_request: any, reply: any, payload: any) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    reply.header("X-XSS-Protection", "0");
+    if (process.env.NODE_ENV === "production") {
+      reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
+    }
+    return payload;
+  });
+
   // Установка единого префикса /api/v1 для бизнес-эндпоинтов согласно API_SPECIFICATION.md
   // Исключаем health-пробы из префикса для удобства внешних оркестраторов
   app.setGlobalPrefix("api/v1", {

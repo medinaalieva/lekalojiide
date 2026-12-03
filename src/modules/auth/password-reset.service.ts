@@ -1,6 +1,7 @@
+import * as crypto from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { AuthService } from "./auth.service";
-import { IMailService, ConsoleMailService } from "./mail.service";
+import { IMailService, createMailService } from "./mail.service";
 import {
   ForgotPasswordDtoSchema,
   ResetPasswordDtoSchema,
@@ -44,7 +45,7 @@ export class PasswordResetService {
   ) {
     this.prisma = prismaClient || defaultPrisma;
     this.authService = authService || new AuthService(this.prisma);
-    this.mailService = mailService || new ConsoleMailService();
+    this.mailService = mailService || createMailService();
     // 3 попытки за 15 минут для предотвращения спама и перебора
     this.rateLimiter =
       rateLimiter ||
@@ -102,7 +103,7 @@ export class PasswordResetService {
     // TTL 15 минут
     const TTL_MS = 15 * 60 * 1000;
     const expiresAt = new Date(Date.now() + TTL_MS);
-    const tokenId = `prt_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const tokenId = crypto.randomUUID();
 
     const tokenRecord: PasswordResetTokenRecord = {
       id: tokenId,
@@ -116,12 +117,12 @@ export class PasswordResetService {
     // Сохраняем хэш токена
     this.tokenStore.set(tokenHash, tokenRecord);
 
-    // Попытка асинхронной записи в таблицу БД, если таблица существует
+    // Попытка записи в таблицу БД (используем криптографический UUID)
     try {
       await (this.prisma as any).$executeRawUnsafe(
         `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, is_used, created_at)
          VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6)`,
-        tokenId.length === 36 ? tokenId : "00000000-0000-0000-0000-" + tokenId.replace(/[^a-f0-9]/gi, "").padEnd(12, "0").substring(0, 12),
+        tokenId,
         user.id,
         tokenHash,
         expiresAt,
@@ -132,14 +133,15 @@ export class PasswordResetService {
       // Игнорируем ошибку, если таблица еще не создана миграцией
     }
 
-    // Формирование защищённой ссылки для сброса
-    const baseUrl =
-      process.env.APP_URL ||
+    // Формирование защищённой frontend-ссылки для сброса (FRONTEND_URL > NEXT_PUBLIC_SITE_URL)
+    const baseUrl = (
+      process.env.FRONTEND_URL ||
       process.env.NEXT_PUBLIC_SITE_URL ||
-      "http://localhost:3000";
-    const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
+      "http://localhost:3001"
+    ).replace(/\/+$/, "");
+    const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
 
-    // Отправка через ConsoleMailService (в dev-логах видна ссылка, в prod маскируется)
+    // Отправка письма (в production через ResendMailService, в dev/test через ConsoleMailService)
     await this.mailService.sendPasswordResetEmail(user.email, resetUrl);
 
     return {

@@ -15,7 +15,16 @@ export interface ReadinessResponse {
   database: {
     status: "connected" | "disconnected";
     provider: string;
+    latencyMs?: number;
     error?: string;
+  };
+  infrastructure?: {
+    storageDriver: string;
+    r2Configured: boolean;
+    paymentProvider: string;
+    paymentTestMode: boolean;
+    mailProvider: string;
+    mailConfigured: boolean;
   };
 }
 
@@ -41,6 +50,22 @@ export class HealthService {
    */
   async checkReadiness(): Promise<ReadinessResponse> {
     const timestamp = new Date().toISOString();
+    const startMs = Date.now();
+    const infrastructure = {
+      storageDriver: (process.env.STORAGE_DRIVER || "mock").toLowerCase(),
+      r2Configured: Boolean(
+        process.env.R2_ENDPOINT && process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY
+      ),
+      paymentProvider: (
+        process.env.PAYMENT_GATEWAY_PROVIDER ||
+        process.env.PAYMENT_GATEWAY ||
+        "MOCK"
+      ).toUpperCase(),
+      paymentTestMode: process.env.FREEDOM_PAY_TEST_MODE !== "false",
+      mailProvider: process.env.RESEND_API_KEY ? "RESEND" : "CONSOLE",
+      mailConfigured: Boolean(process.env.RESEND_API_KEY),
+    };
+
     try {
       // Реальная сетевая проверка доступности СУБД с таймаутом в 3 секунды
       await Promise.race([
@@ -56,7 +81,9 @@ export class HealthService {
         database: {
           status: "connected",
           provider: "postgresql",
+          latencyMs: Date.now() - startMs,
         },
+        infrastructure,
       };
     } catch (err) {
       return {
@@ -65,8 +92,10 @@ export class HealthService {
         database: {
           status: "disconnected",
           provider: "postgresql",
+          latencyMs: Date.now() - startMs,
           error: err instanceof Error ? err.message : "Database connection failed",
         },
+        infrastructure,
       };
     }
   }
