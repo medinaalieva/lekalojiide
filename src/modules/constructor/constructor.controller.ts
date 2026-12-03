@@ -24,6 +24,7 @@ import {
   UpdatePieceSchema,
   CreateSeamSchema,
   RunSimulationSchema,
+  CreateParametricAvatarSchema,
   ExportProjectSchema,
   SetGradingRulesSchema,
   GenerateGradedRevisionSchema,
@@ -35,7 +36,16 @@ import {
   RestorePieceRevisionSchema,
   RestoreArchivedPieceSchema,
   DraftWomensSkirtSchema,
+  AutoGradeProjectSchema,
+  ExportMultiSizeSchema,
+  DraftUniversalGarmentSchema,
+  SaveBomSchema,
+  RecordPhysicalVerificationSchema,
+  PublishToStoreSchema,
+  SubmitPhysicalValidationSchema,
 } from "./constructor.dto";
+import { TechPackService } from "./tech-pack/tech-pack.service";
+import { PhysicalValidationService } from "./validation/physical-validation.service";
 
 @Controller("constructor")
 export class ConstructorController {
@@ -72,10 +82,29 @@ export class ConstructorController {
     return { success: true, data };
   }
 
+  @Get("simulation/materials")
+  async getSimulationMaterials(@Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = this.constructorService.listSimulationMaterials();
+    return { success: true, data };
+  }
+
   @Get("avatars")
   async getAvatars(@Req() req: FastifyRequest) {
     this.checkAccess(req);
     const data = await this.constructorService.listAvatars();
+    return { success: true, data };
+  }
+
+  @Post("avatars")
+  @HttpCode(HttpStatus.CREATED)
+  async createAvatar(@Body() body: unknown, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const parse = CreateParametricAvatarSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.issues[0]?.message || "Неверные параметры аватара");
+    }
+    const data = await this.constructorService.createParametricAvatar(parse.data);
     return { success: true, data };
   }
 
@@ -468,6 +497,224 @@ export class ConstructorController {
       throw new BadRequestException("Неверный ID детали для восстановления из архива");
     }
     const data = await this.constructorService.restoreArchivedPiece(id, parse.data.pieceId, user.sub);
+    return { success: true, data };
+  }
+
+  // STAGE 21: Constructive Auto-Grading & Multi-Size Export Endpoints
+  @Post("projects/:id/grading/auto-grade")
+  async autoGradeProject(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = AutoGradeProjectSchema.safeParse(body || {});
+    if (!parse.success) {
+      throw new BadRequestException({
+        message: "Неверные параметры автоматической градации",
+        details: parse.error.format(),
+      });
+    }
+    const data = await this.constructorService.autoGradeProject(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/grading/revisions")
+  async listProjectGradedRevisions(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.constructorService.listProjectGradedRevisions(id);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/export/multi-size")
+  async exportMultiSizeProject(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    this.checkAccess(req);
+    const parse = ExportMultiSizeSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException({
+        message: "Неверные параметры мультиразмерного экспорта",
+        details: parse.error.format(),
+      });
+    }
+    const data = await this.constructorService.exportMultiSizeProject(id, parse.data);
+    return { success: true, data };
+  }
+
+  // STAGE 22: Universal Parametric Garment Generator Endpoints
+  @Get("generators")
+  listGarmentGenerators(@Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = this.constructorService.listGarmentGenerators();
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/draft/garment")
+  async draftUniversalGarment(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = DraftUniversalGarmentSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException({
+        message: "Неверные параметры построения изделия",
+        details: parse.error.format(),
+      });
+    }
+    const data = await this.constructorService.draftUniversalGarment(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  // === STAGE 24: Tech Pack, BOM, Physical Verification & Constructor -> Store Bridge ===
+  private get techPackService(): TechPackService {
+    return new TechPackService();
+  }
+
+  private get physicalValidationService(): PhysicalValidationService {
+    return new PhysicalValidationService();
+  }
+
+  @Get("projects/:id/physical-validations")
+  async listPhysicalValidations(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.physicalValidationService.listValidations(id);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/physical-validations")
+  @HttpCode(HttpStatus.CREATED)
+  async submitPhysicalValidation(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = SubmitPhysicalValidationSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException({
+        message: parse.error.issues[0]?.message || "Неверные данные протокола физических испытаний",
+        details: parse.error.format(),
+      });
+    }
+    const data = await this.physicalValidationService.submitValidation(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/tech-pack")
+  async getTechPack(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.techPackService.assembleTechPack(id);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/tech-pack/pdf")
+  async generateTechPackPdf(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const result = await this.techPackService.generateTechPackPdf(id);
+    return {
+      success: true,
+      data: {
+        fileName: result.fileName,
+        sizeBytes: result.sizeBytes,
+        sha256: result.sha256,
+        pdfBase64: result.pdfBase64,
+        doc: result.doc,
+      },
+    };
+  }
+
+  @Put("projects/:id/tech-pack/bom")
+  async saveProjectBom(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = SaveBomSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException({
+        message: "Неверные данные спецификации материалов (BOM)",
+        details: parse.error.format(),
+      });
+    }
+    const items = await this.techPackService.saveBom(
+      id,
+      parse.data.items.map((it, i) => ({
+        id: it.id || `bom-${i + 1}`,
+        type: it.type,
+        name: it.name,
+        articleCode: it.articleCode ?? null,
+        unit: it.unit,
+        consumption: it.consumption ?? null,
+        supplier: it.supplier ?? null,
+        unitCost: it.unitCost ?? null,
+        currency: it.currency,
+        notes: it.notes ?? null,
+      })),
+      user.sub
+    );
+    return { success: true, data: items };
+  }
+
+  @Get("projects/:id/tech-pack/size-spec/csv")
+  async getSizeSpecCsv(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.techPackService.exportSizeSpecCsv(id);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/verification/physical")
+  async recordPhysicalVerification(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = RecordPhysicalVerificationSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException({
+        message: parse.error.issues[0]?.message || "Неверные данные протокола физического отшива",
+        details: parse.error.format(),
+      });
+    }
+    const data = await this.techPackService.recordPhysicalVerification(id, parse.data, user.sub);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/verification/approve-production")
+  async approveForProduction(@Param("id") id: string, @Req() req: FastifyRequest) {
+    const user = this.checkAccess(req);
+    const data = await this.techPackService.approveForProduction(id, user.sub);
+    return { success: true, data };
+  }
+
+  @Get("projects/:id/publish/prepare")
+  async preparePublishToStore(@Param("id") id: string, @Req() req: FastifyRequest) {
+    this.checkAccess(req);
+    const data = await this.techPackService.preparePublishCheck(id);
+    return { success: true, data };
+  }
+
+  @Post("projects/:id/publish")
+  async publishToStore(
+    @Param("id") id: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest
+  ) {
+    const user = this.checkAccess(req);
+    const parse = PublishToStoreSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException({
+        message: parse.error.issues[0]?.message || "Неверные параметры публикации товара",
+        details: parse.error.format(),
+      });
+    }
+    const data = await this.techPackService.publishToStore(id, parse.data, user.sub);
     return { success: true, data };
   }
 }

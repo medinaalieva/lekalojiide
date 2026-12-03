@@ -33,29 +33,41 @@ export const CreatePieceSchema = z.object({
   geometryJson: z.object({
     points: z.array(z.object({
       id: z.string().optional(),
-      x: z.number(),
-      y: z.number(),
+      x: z.number().finite(),
+      y: z.number().finite(),
       type: z.enum(["CORNER", "SMOOTH", "CONTROL"]).optional(),
+      cpIn: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
+      cpOut: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
     })),
     seamAllowanceMm: z.number().min(0).max(100).default(10),
     grainline: z.object({
-      x1: z.number(),
-      y1: z.number(),
-      x2: z.number(),
-      y2: z.number(),
-    }).optional(),
+      x1: z.number().finite(),
+      y1: z.number().finite(),
+      x2: z.number().finite(),
+      y2: z.number().finite(),
+    }).optional().nullable(),
     notches: z.array(z.object({
       id: z.string().optional(),
-      x: z.number(),
-      y: z.number(),
+      x: z.number().finite(),
+      y: z.number().finite(),
       type: z.string().optional(),
       name: z.string().optional(),
+      angleRad: z.number().finite().optional(),
     })).optional(),
     internalLines: z.array(z.any()).optional(),
-  }),
+    seamPoints: z.array(z.object({
+      id: z.string().optional(),
+      x: z.number().finite(),
+      y: z.number().finite(),
+      type: z.enum(["CORNER", "SMOOTH", "CONTROL"]).optional(),
+    })).optional(),
+    metadata: z.any().optional(),
+  }).passthrough(),
 });
 
-export const UpdatePieceSchema = CreatePieceSchema.partial();
+export const UpdatePieceSchema = CreatePieceSchema.partial().extend({
+  changeReason: z.string().max(255).optional(),
+});
 
 export const CreateSeamSchema = z.object({
   name: z.string().min(1, "Название шва обязательно").max(150),
@@ -73,11 +85,61 @@ export const CreateSeamSchema = z.object({
 
 export const RunSimulationSchema = z.object({
   avatarId: z.string().uuid().optional().nullable(),
+  measurementProfileId: z.string().uuid().optional().nullable(),
   fabricMaterialId: z.string().uuid().optional().nullable(),
-  gravity: z.number().default(9800),
-  substeps: z.number().int().min(1).max(20).default(5),
+  materialCode: z.enum(["COTTON", "KNIT", "DENIM", "SILK", "WOOL", "COAT_WOOL"]).optional(),
+  customMaterial: z
+    .object({
+      densityGsm: z.number().min(30).max(900).optional(),
+      thicknessMm: z.number().min(0.08).max(6).optional(),
+      stretchStiffness: z.number().min(0.05).max(1).optional(),
+      bendStiffness: z.number().min(0.02).max(1).optional(),
+      shearStiffness: z.number().min(0.05).max(1).optional(),
+      elasticity: z.number().min(0.01).max(0.65).optional(),
+      frictionCoeff: z.number().min(0.05).max(0.95).optional(),
+      damping: z.number().min(0.005).max(0.25).optional(),
+      colorHex: z.string().max(16).optional(),
+    })
+    .optional(),
+  customMeasurementsMm: z
+    .object({
+      heightMm: z.number().min(1450).max(1950).optional(),
+      chestHalfGirthMm: z.number().min(360).max(680).optional(),
+      waistHalfGirthMm: z.number().min(260).max(620).optional(),
+      hipHalfGirthMm: z.number().min(390).max(720).optional(),
+      neckHalfGirthMm: z.number().min(145).max(240).optional(),
+      shoulderWidthMm: z.number().min(320).max(520).optional(),
+      backWaistLengthMm: z.number().min(340).max(500).optional(),
+      hipHeightMm: z.number().min(150).max(250).optional(),
+      thighGirthMm: z.number().min(420).max(780).optional(),
+      kneeGirthMm: z.number().min(290).max(500).optional(),
+      upperArmGirthMm: z.number().min(210).max(440).optional(),
+      sleeveLengthMm: z.number().min(480).max(700).optional(),
+    })
+    .optional(),
+  quality: z.enum(["LOW", "MEDIUM", "HIGH"]).default("MEDIUM"),
+  shadingMode: z.enum(["solid", "strain"]).default("solid"),
+  frames: z.number().int().min(10).max(120).default(42),
+  gravity: z.number().default(9810),
+  substeps: z.number().int().min(1).max(12).default(4),
   collisionDamping: z.number().min(0).max(1).default(0.2),
-  enginePreference: z.enum(["DEMO_HEURISTIC", "BLENDER_HEADLESS", "CLO3D_LOCAL_BRIDGE"]).default("DEMO_HEURISTIC"),
+  enableSelfCollision: z.boolean().default(true),
+  enableSeamStitching: z.boolean().default(true),
+  includeAvatarInGlb: z.boolean().default(true),
+  enginePreference: z
+    .enum(["XPBD_CLOTH_SOLVER", "DEMO_HEURISTIC", "BLENDER_HEADLESS", "CLO3D_LOCAL_BRIDGE"])
+    .default("XPBD_CLOTH_SOLVER"),
+});
+
+export const CreateParametricAvatarSchema = z.object({
+  name: z.string().min(1).max(120),
+  gender: z.enum(["FEMALE", "MALE", "UNISEX"]).default("FEMALE"),
+  sizeCode: z.string().min(1).max(20).default("44"),
+  measurementProfileId: z.string().uuid().optional().nullable(),
+  heightMm: z.number().min(1450).max(1950).default(1680),
+  chestMm: z.number().min(720).max(1360).default(880),
+  waistMm: z.number().min(520).max(1240).default(700),
+  hipsMm: z.number().min(780).max(1440).default(960),
 });
 
 export const ExportProjectSchema = z.object({
@@ -189,11 +251,12 @@ export const ImportRawAssetSchema = z.object({
 });
 
 export const DraftWomensSkirtSchema = z.object({
-  waistHalfGirthMm: z.number().min(250).max(650).default(340), // Ст (норма 340 мм для размера 44)
-  hipHalfGirthMm: z.number().min(350).max(850).default(480),   // Сб (норма 480 мм для размера 44)
-  backWaistLengthMm: z.number().min(300).max(550).optional().default(400), // Дтс (400 мм)
-  hipHeightMm: z.number().min(120).max(300).optional().default(190),       // Вб (190 мм)
-  skirtLengthMm: z.number().min(300).max(1200).optional().default(650),    // Дизд (650 мм)
+  measurementProfileId: z.string().uuid().optional(),          // STAGE 19: Optional link to unified MeasurementProfile
+  waistHalfGirthMm: z.number().min(250).max(650).optional(),   // Ст (норма 340 мм для размера 44)
+  hipHalfGirthMm: z.number().min(350).max(850).optional(),     // Сб (норма 480 мм для размера 44)
+  backWaistLengthMm: z.number().min(300).max(550).optional(),  // Дтс (400 мм)
+  hipHeightMm: z.number().min(120).max(300).optional(),        // Вб (190 мм)
+  skirtLengthMm: z.number().min(300).max(1200).optional(),     // Дизд (650 мм)
   waistEaseMm: z.number().min(0).max(50).optional().default(10),           // Пт (10 мм)
   hipEaseMm: z.number().min(0).max(60).optional().default(20),             // Пб (20 мм)
   skirtEaseWaistMm: z.number().min(0).max(25).optional().default(5),       // Ppos (5.0 мм)
@@ -212,4 +275,131 @@ export const DraftWomensSkirtSchema = z.object({
 
 export type DraftWomensSkirtDto = z.infer<typeof DraftWomensSkirtSchema>;
 export type DraftWomensSkirtInput = z.input<typeof DraftWomensSkirtSchema>;
+
+// STAGE 21: Auto-Grading & Multi-Size Export Schemas
+export const AutoGradeProjectSchema = z.object({
+  sizeCodes: z.array(z.string().min(1).max(20)).min(1).max(20).optional(),
+  sizeGridName: z.enum(["WOMENS_RU_40_54", "WOMENS_RU_42_50", "EU_34_48", "LETTER_XS_XXL"]).optional(),
+  baseSize: z.string().min(1).max(20).optional(),
+  heightCode: z.string().min(1).max(30).optional(),
+  persistRules: z.boolean().optional().default(true),
+});
+
+export const ExportMultiSizeSchema = z.object({
+  format: z.enum(["PDF_A4", "DXF"]),
+  sizeCodes: z.array(z.string().min(1).max(20)).min(1).max(20).optional(),
+  heightCode: z.string().min(1).max(30).optional(),
+});
+
+// STAGE 22: Universal Multi-Garment Parametric Drafting Schema
+export const DraftUniversalGarmentSchema = z.object({
+  category: z.enum(["SKIRT", "TROUSERS", "BODICE", "SLEEVE", "DRESS", "JACKET", "COAT"]),
+  style: z.string().min(1).max(50).optional(),
+  measurementProfileId: z.string().uuid().optional(),
+  measurements: z.record(z.string(), z.number().finite().positive()).optional(),
+  options: z.record(z.string(), z.any()).optional(),
+  replaceExistingPieces: z.boolean().optional().default(true),
+});
+
+// STAGE 24: Tech Pack, BOM, Physical Verification & Constructor -> Store Bridge Schemas
+export const BomItemSchema = z.object({
+  id: z.string().max(100).optional(),
+  type: z.enum([
+    "MAIN_FABRIC",
+    "LINING",
+    "INTERFACING",
+    "THREAD",
+    "ZIPPER",
+    "BUTTON",
+    "SNAP",
+    "HOOK",
+    "OTHER",
+  ]),
+  name: z.string().min(1).max(200),
+  articleCode: z.string().max(100).nullable().optional(),
+  unit: z.string().min(1).max(30).default("шт"),
+  consumption: z.number().nonnegative().nullable().optional(),
+  supplier: z.string().max(150).nullable().optional(),
+  unitCost: z.number().nonnegative().nullable().optional(),
+  currency: z.string().max(10).default("KGS"),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+export const SaveBomSchema = z.object({
+  items: z.array(BomItemSchema).max(100),
+});
+
+export const RecordPhysicalVerificationSchema = z.object({
+  specialistName: z.string().min(2, "ФИО специалиста обязательно").max(150),
+  protocolNumber: z.string().min(1, "Номер протокола обязателен").max(100),
+  testNotes: z.string().min(5, "Опишите результаты физического испытания").max(2000),
+  verifiedAt: z.string().optional(),
+  proofDocumentUrl: z.string().max(500).nullable().optional(),
+  proofSha256: z.string().max(64).nullable().optional(),
+});
+
+export const PublishToStoreSchema = z.object({
+  categoryId: z.string().uuid("Выберите корректную категорию магазина"),
+  title: z.string().min(2, "Название товара обязательно").max(255),
+  description: z.string().min(5, "Описание товара обязательно").max(5000),
+  shortDescription: z.string().max(500).optional(),
+  articleCode: z.string().max(100).optional(),
+  basePrice: z.number().positive("Цена должна быть положительной"),
+  difficultyLevel: z.enum(["BEGINNER", "INTERMEDIATE", "ADVANCED"]).default("INTERMEDIATE"),
+  sizeCodes: z.array(z.string().min(1).max(20)).min(1).max(20).optional(),
+  heightCode: z.string().max(30).optional(),
+  publishAsActive: z.boolean().default(false),
+  coverImageUrl: z.string().max(1000).nullable().optional(),
+  confirmPublish: z.boolean(),
+});
+
+// TASK 30 & 31: Physical Validation Workflow Schema (strict 7-generator enum)
+export const SubmitPhysicalValidationSchema = z.object({
+  generatorType: z.enum(["SKIRT", "TROUSERS", "BODICE", "SLEEVE", "DRESS", "JACKET", "COAT"]),
+  size: z.string().min(1).max(20),
+  patternVersion: z.string().min(1).max(30),
+  testDate: z.string().optional(),
+  tester: z.string().min(1).max(150),
+  fabric: z.string().min(1).max(200),
+  measurements: z
+    .array(
+      z.object({
+        key: z.string().min(1).max(80),
+        label: z.string().min(1).max(150),
+        expectedMm: z.number().finite(),
+        actualMm: z.number().finite(),
+        toleranceMm: z.number().finite().positive(),
+      })
+    )
+    .max(40),
+  tolerances: z
+    .object({
+      scaleSquareMm: z.number().positive().optional(),
+      girthMm: z.number().positive().optional(),
+      lengthMm: z.number().positive().optional(),
+      balanceMm: z.number().positive().optional(),
+    })
+    .optional(),
+  requestedStatus: z.enum([
+    "ALGORITHMIC_VERIFIED",
+    "PHYSICAL_TEST_PENDING",
+    "PHYSICAL_TEST_FAILED",
+    "PHYSICALLY_VERIFIED",
+  ]),
+  comments: z.string().max(2000),
+  evidencePhotos: z
+    .array(
+      z.object({
+        role: z.enum(["SCALE_SQUARE", "FRONT", "SIDE", "BACK", "DETAIL", "OTHER"]),
+        url: z.string().min(1).max(1000),
+        caption: z.string().max(255).nullable().optional(),
+      })
+    )
+    .max(20),
+  pdfPatternReference: z.object({
+    fileName: z.string().min(1).max(255),
+    sha256: z.string().min(1).max(64),
+    url: z.string().max(1000).nullable().optional(),
+  }),
+});
 

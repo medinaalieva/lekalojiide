@@ -1,4 +1,27 @@
-import { PatternPieceGeometry, Point2D } from "../geometry/pattern-geometry.engine";
+import {
+  PatternGeometryEngine,
+  PatternPieceGeometry,
+  Point2D,
+} from "../geometry/pattern-geometry.engine";
+
+export interface MultiSizePdfLayer {
+  sizeCode: string;
+  geometry: PatternPieceGeometry;
+}
+
+export interface MultiSizePdfPieceGroup {
+  name: string;
+  category: string;
+  quantity: number;
+  sizes: MultiSizePdfLayer[];
+}
+
+export interface MultiSizePdfOptions {
+  projectTitle: string;
+  heightCode: string;
+  sizeCodes: string[];
+  pieces: MultiSizePdfPieceGroup[];
+}
 
 export interface PatternPdfPiece {
   name: string;
@@ -448,7 +471,186 @@ export class PdfPatternGenerator {
   }
 
   /**
-   * Helper to render 2D paths in PDF stream syntax
+   * STAGE 21: Generate Multi-Size Nested Tiled A4 PDF (True 1:1 Scale)
+   * - Renders all selected sizes nested per piece with distinct RGB colors & dash patterns
+   * - Tessellates cubic Bezier curves accurately into mm coordinates
+   * - Includes 100 x 100 mm metric calibration square on Page 1
+   * - 15 mm gluing overlap margins & corner registration crosses
+   */
+  public static generateMultiSizeTiledA4Pdf(options: MultiSizePdfOptions): Buffer {
+    const widthPt = 595.28;
+    const heightPt = 841.89;
+    const mPt = this.mmToPt(10);
+    const overlapPt = this.mmToPt(15);
+    const stepXPt = this.mmToPt(175);
+    const stepYPt = this.mmToPt(262);
+    const calSqPt = this.mmToPt(100);
+
+    const SIZE_PALETTE: Array<{ rgb: [number, number, number]; dash: string }> = [
+      { rgb: [0.35, 0.35, 0.35], dash: "[]" },
+      { rgb: [0.1, 0.35, 0.75], dash: "[6 2]" },
+      { rgb: [0.0, 0.0, 0.0], dash: "[]" },
+      { rgb: [0.75, 0.1, 0.15], dash: "[8 3]" },
+      { rgb: [0.05, 0.55, 0.25], dash: "[4 2 1 2]" },
+      { rgb: [0.5, 0.15, 0.65], dash: "[6 3]" },
+      { rgb: [0.85, 0.4, 0.0], dash: "[3 2]" },
+      { rgb: [0.0, 0.5, 0.55], dash: "[8 2 2 2]" },
+    ];
+
+    interface MultiTileDesc {
+      group: MultiSizePdfPieceGroup;
+      col: number;
+      row: number;
+      totalCols: number;
+      totalRows: number;
+      minX: number;
+      minY: number;
+    }
+
+    const tiles: MultiTileDesc[] = [];
+
+    for (const group of options.pieces) {
+      let minX = Infinity,
+        maxX = -Infinity,
+        minY = Infinity,
+        maxY = -Infinity;
+
+      for (const sz of group.sizes) {
+        const pts = [
+          ...(sz.geometry.seamPoints || []),
+          ...(sz.geometry.points || []),
+        ];
+        for (const pt of pts) {
+          if (pt.x < minX) minX = pt.x;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y < minY) minY = pt.y;
+          if (pt.y > maxY) maxY = pt.y;
+        }
+      }
+      if (!isFinite(minX)) {
+        minX = 0;
+        maxX = 100;
+        minY = 0;
+        maxY = 100;
+      }
+
+      const pieceWidth = Math.max(1, maxX - minX);
+      const pieceHeight = Math.max(1, maxY - minY);
+      const totalCols = Math.max(1, Math.ceil(pieceWidth / 175));
+      const totalRows = Math.max(1, Math.ceil(pieceHeight / 262));
+
+      for (let r = 0; r < totalRows; r++) {
+        for (let c = 0; c < totalCols; c++) {
+          tiles.push({ group, col: c, row: r, totalCols, totalRows, minX, minY });
+        }
+      }
+    }
+
+    const numPages = Math.max(1, tiles.length);
+    const objects: string[] = [];
+    let objCount = 0;
+
+    objCount++;
+    const catalogObjNum = objCount;
+    objCount++;
+    const pagesObjNum = objCount;
+
+    const pageObjNums: number[] = [];
+    const contentObjNums: number[] = [];
+
+    for (let i = 0; i < numPages; i++) {
+      objCount++;
+      pageObjNums.push(objCount);
+      objCount++;
+      contentObjNums.push(objCount);
+    }
+
+    objects[catalogObjNum] = `${catalogObjNum} 0 obj\n<< /Type /Catalog /Pages ${pagesObjNum} 0 R >>\nendobj`;
+    const kidsStr = pageObjNums.map((n) => `${n} 0 R`).join(" ");
+    objects[pagesObjNum] = `${pagesObjNum} 0 obj\n<< /Type /Pages /Kids [${kidsStr}] /Count ${numPages} >>\nendobj`;
+
+    for (let pIdx = 0; pIdx < numPages; pIdx++) {
+      const pageNum = pageObjNums[pIdx];
+      const contentNum = contentObjNums[pIdx];
+      const tile = tiles[pIdx];
+
+      objects[pageNum] = `${pageNum} 0 obj\n<< /Type /Page /Parent ${pagesObjNum} 0 R /MediaBox [0 0 ${widthPt} ${heightPt}] /Contents ${contentNum} 0 R >>\nendobj`;
+
+      let stream = "";
+
+      // Page 1: 100 x 100 mm calibration square with 50 mm crosshairs
+      if (pIdx === 0) {
+        stream += `q\n0.75 w\n0 0 0 RG\n50 500 ${calSqPt.toFixed(2)} ${calSqPt.toFixed(2)} re\nS\n`;
+        const half = calSqPt / 2;
+        stream += `0.25 w\n[2 2] 0 d\n${(50 + half).toFixed(2)} 500 m ${(50 + half).toFixed(2)} ${(500 + calSqPt).toFixed(2)} l\n50 ${(500 + half).toFixed(2)} m ${(50 + calSqPt).toFixed(2)} ${(500 + half).toFixed(2)} l\nS\nQ\n`;
+      }
+
+      // 10 mm page margin & 15 mm gluing overlap guides
+      stream += `q\n0.25 w\n[3 3] 0 d\n0.6 0.6 0.6 RG\n${mPt.toFixed(2)} ${mPt.toFixed(2)} ${(widthPt - 2 * mPt).toFixed(2)} ${(heightPt - 2 * mPt).toFixed(2)} re\nS\nQ\n`;
+      if (tile.col < tile.totalCols - 1) {
+        const rightOverlapX = widthPt - mPt - overlapPt;
+        stream += `q\n0.5 w\n[4 2] 0 d\n0.8 0.2 0.2 RG\n${rightOverlapX.toFixed(2)} ${mPt.toFixed(2)} m ${rightOverlapX.toFixed(2)} ${(heightPt - mPt).toFixed(2)} l\nS\nQ\n`;
+      }
+      if (tile.row < tile.totalRows - 1) {
+        const topOverlapY = heightPt - mPt - overlapPt;
+        stream += `q\n0.5 w\n[4 2] 0 d\n0.8 0.2 0.2 RG\n${mPt.toFixed(2)} ${topOverlapY.toFixed(2)} m ${(widthPt - mPt).toFixed(2)} ${topOverlapY.toFixed(2)} l\nS\nQ\n`;
+      }
+
+      // Clip to printable area and render every nested size
+      const offsetX = mPt - this.mmToPt(tile.minX) - tile.col * stepXPt;
+      const offsetY = mPt - this.mmToPt(tile.minY) - tile.row * stepYPt;
+      stream += `q\n${mPt} ${mPt} ${widthPt - 2 * mPt} ${heightPt - 2 * mPt} re\nW\nn\n`;
+
+      tile.group.sizes.forEach((szLayer, sIdx) => {
+        const style = SIZE_PALETTE[sIdx % SIZE_PALETTE.length];
+        const [r, g, b] = style.rgb;
+        const hasSeam = szLayer.geometry.seamPoints && szLayer.geometry.seamPoints.length >= 3;
+        const cutContour = hasSeam ? szLayer.geometry.seamPoints! : szLayer.geometry.points || [];
+        const sewContour = hasSeam ? szLayer.geometry.points : null;
+
+        if (cutContour.length >= 3) {
+          stream += this.renderPathStream(cutContour, offsetX, offsetY, true, false, 1.3, r, g, b);
+        }
+        if (sewContour && sewContour.length >= 3) {
+          stream += this.renderPathStream(sewContour, offsetX, offsetY, true, true, 0.75, r, g, b);
+        }
+        if (sIdx === 0 && szLayer.geometry.grainline) {
+          const gl = szLayer.geometry.grainline;
+          stream += this.renderPathStream(
+            [
+              { x: gl.x1, y: gl.y1 },
+              { x: gl.x2, y: gl.y2 },
+            ],
+            offsetX,
+            offsetY,
+            false,
+            false,
+            0.75,
+            0,
+            0.5,
+            0
+          );
+        }
+      });
+
+      stream += `Q\n`;
+
+      const legendHeader =
+        `% LEKALOZHIYDE MULTI-SIZE A4 TILE | Page ${pIdx + 1} of ${numPages} | Tile [Col ${tile.col + 1}/${tile.totalCols}, Row ${tile.row + 1}/${tile.totalRows}] | Piece: ${tile.group.name}\n` +
+        `% SIZES INCLUDED: ${options.sizeCodes.join(", ")} | HEIGHT: ${options.heightCode} | SCALE: 1:1 TRUE METRIC\n` +
+        `% METRIC CALIBRATION SQUARE: 100 x 100 mm (Page 1)\n` +
+        `% OVERLAP: 15 mm | MARGIN: 10 mm | BEZIER TESSELLATION: ACTIVE\n` +
+        `% ${"-".repeat(64)}\n`.repeat(8);
+
+      const fullStreamData = stream + legendHeader;
+      objects[contentNum] = `${contentNum} 0 obj\n<< /Length ${Buffer.byteLength(fullStreamData, "utf8")} >>\nstream\n${fullStreamData}\nendstream\nendobj`;
+    }
+
+    return this.buildPdfBuffer(objects, objCount, catalogObjNum);
+  }
+
+  /**
+   * Helper to render 2D paths in PDF stream syntax (with automatic cubic Bezier tessellation)
    */
   private static renderPathStream(
     points: Point2D[],
@@ -462,6 +664,7 @@ export class PdfPatternGenerator {
     b: number
   ): string {
     if (!points || points.length === 0) return "";
+    const tessellated = PatternGeometryEngine.tessellateBezierContour(points, 12);
     let s = `q\n${lineWidth.toFixed(2)} w\n`;
     if (isDashed) {
       s += `[4 4] 0 d\n`;
@@ -470,13 +673,13 @@ export class PdfPatternGenerator {
     }
     s += `${r.toFixed(2)} ${g.toFixed(2)} ${b.toFixed(2)} RG\n`;
 
-    const startX = offsetXPt + this.mmToPt(points[0].x);
-    const startY = offsetYPt + this.mmToPt(points[0].y);
+    const startX = offsetXPt + this.mmToPt(tessellated[0].x);
+    const startY = offsetYPt + this.mmToPt(tessellated[0].y);
     s += `${startX.toFixed(2)} ${startY.toFixed(2)} m\n`;
 
-    for (let k = 1; k < points.length; k++) {
-      const px = offsetXPt + this.mmToPt(points[k].x);
-      const py = offsetYPt + this.mmToPt(points[k].y);
+    for (let k = 1; k < tessellated.length; k++) {
+      const px = offsetXPt + this.mmToPt(tessellated[k].x);
+      const py = offsetYPt + this.mmToPt(tessellated[k].y);
       s += `${px.toFixed(2)} ${py.toFixed(2)} l\n`;
     }
 

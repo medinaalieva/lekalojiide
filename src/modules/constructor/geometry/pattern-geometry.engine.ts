@@ -11,6 +11,8 @@ export interface Point2D {
   x: number; // mm
   y: number; // mm
   type?: "CORNER" | "SMOOTH" | "CONTROL";
+  cpIn?: { x: number; y: number };
+  cpOut?: { x: number; y: number };
 }
 
 export interface Segment2D {
@@ -420,6 +422,55 @@ export class PatternGeometryEngine {
   }
 
   /**
+   * STAGE 21: Tessellate cubic Bezier segments (cpOut / cpIn) into high-precision
+   * millimeter polylines for 1:1 PDF & DXF export. Straight segments are preserved verbatim.
+   */
+  public static tessellateBezierContour(
+    points: Point2D[],
+    segmentsPerCurve = 12
+  ): Point2D[] {
+    if (!points || points.length < 2) return points || [];
+    const hasAnyBezier = points.some((p) => p.cpIn || p.cpOut);
+    if (!hasAnyBezier) return points;
+
+    const out: Point2D[] = [];
+    const n = points.length;
+
+    for (let i = 0; i < n; i++) {
+      const p1 = points[i];
+      const p2 = points[(i + 1) % n];
+
+      out.push({ id: p1.id, x: p1.x, y: p1.y, type: p1.type });
+
+      if (p1.cpOut || p2.cpIn) {
+        const c1 = p1.cpOut || p1;
+        const c2 = p2.cpIn || p2;
+        for (let s = 1; s < segmentsPerCurve; s++) {
+          const t = s / segmentsPerCurve;
+          const mt = 1 - t;
+          const x =
+            mt * mt * mt * p1.x +
+            3 * mt * mt * t * c1.x +
+            3 * mt * t * t * c2.x +
+            t * t * t * p2.x;
+          const y =
+            mt * mt * mt * p1.y +
+            3 * mt * mt * t * c1.y +
+            3 * mt * t * t * c2.y +
+            t * t * t * p2.y;
+          out.push({
+            x: Number(x.toFixed(3)),
+            y: Number(y.toFixed(3)),
+            type: "SMOOTH",
+          });
+        }
+      }
+    }
+
+    return out;
+  }
+
+  /**
    * Apply Parametric Grading to points based on size/height delta
    * Supports both stable pointId (primary) and pointIndex (fallback)
    */
@@ -513,14 +564,27 @@ export class PatternGeometryEngine {
       }
     }
 
-    // 3. Shift outer contour points
+    // 3. Shift outer contour points (including cubic Bezier handles cpIn / cpOut)
     const gradedPoints: Point2D[] = basePts.map((p, idx) => {
       const delta = rulesMap.get(idx) || { dx: 0, dy: 0 };
-      return {
+      const shifted: Point2D = {
         ...p,
         x: Number((p.x + delta.dx).toFixed(3)),
         y: Number((p.y + delta.dy).toFixed(3)),
       };
+      if (p.cpIn) {
+        shifted.cpIn = {
+          x: Number((p.cpIn.x + delta.dx).toFixed(3)),
+          y: Number((p.cpIn.y + delta.dy).toFixed(3)),
+        };
+      }
+      if (p.cpOut) {
+        shifted.cpOut = {
+          x: Number((p.cpOut.x + delta.dx).toFixed(3)),
+          y: Number((p.cpOut.y + delta.dy).toFixed(3)),
+        };
+      }
+      return shifted;
     });
 
     // 4. Calculate bounding boxes and metrics

@@ -5,10 +5,19 @@ import { PrismaService } from "../../lib/prisma.service";
 import { prisma as defaultPrisma } from "../../lib/prisma";
 import { PatternGeometryEngine } from "./geometry/pattern-geometry.engine";
 import { ParametricDraftingEngine } from "./geometry/parametric-drafting.engine";
+import { AutoGradingEngine, STANDARD_SIZE_GRIDS } from "./geometry/auto-grading.engine";
+import { GarmentGeneratorRegistry } from "./geometry/generators/generator.registry";
+import { GarmentGeneratorCategory } from "./geometry/generators/garment-generator.interface";
+import { GOST_FEMALE_PRESETS } from "../measurements/measurement-categories.config";
 import { DraftWomensSkirtDto, DraftWomensSkirtInput, DraftWomensSkirtSchema } from "./constructor.dto";
+import { validateMeasurementsForCategory } from "../measurements/measurement-categories.config";
 import { DxfExporter } from "./exporters/dxf-exporter";
 import { PdfPatternGenerator } from "./exporters/pdf-pattern-generator";
 import { GlbGarmentExporter } from "./exporters/glb-garment-exporter";
+import { ParametricAvatarEngine, AvatarMeasurementsMm } from "./simulation/parametric-avatar.engine";
+import { ClothMeshBuilder, SimulationQuality } from "./simulation/cloth-mesh.builder";
+import { XpbdClothSolver } from "./simulation/xpbd-cloth.solver";
+import { resolveFabricMaterial, listFabricMaterialPresets } from "./simulation/fabric-materials.config";
 import { DxfImporter } from "./importers/dxf-importer";
 import { SvgImporter } from "./importers/svg-importer";
 import { PdfVectorAuditor } from "./importers/pdf-vector-auditor";
@@ -219,9 +228,43 @@ export class ConstructorService {
       throw new NotFoundException(`Проект с ID ${projectId} не найден`);
     }
 
-    const sanitized = DraftWomensSkirtSchema.parse(dto);
+    const parsed = DraftWomensSkirtSchema.parse(dto);
 
-    // Run Parametric Drafting Engine
+    // STAGE 19: Resolve optional MeasurementProfile (backward-compatible)
+    let linkedProfileId: string | null = null;
+    let profileMeasurements: Record<string, number> = {};
+
+    if (parsed.measurementProfileId) {
+      const profile = await this.prisma.measurementProfile.findUnique({
+        where: { id: parsed.measurementProfileId },
+      });
+      if (!profile || profile.isArchived) {
+        throw new NotFoundException(
+          `Профиль мерок с ID ${parsed.measurementProfileId} не найден или архивирован`
+        );
+      }
+
+      profileMeasurements = (profile.measurementsJson || {}) as Record<string, number>;
+      const catCheck = validateMeasurementsForCategory(profileMeasurements, "SKIRT");
+      if (!catCheck.valid) {
+        throw new BadRequestException({
+          message: `Профиль мерок «${profile.name}» не соответствует требованиям категории «Юбки»`,
+          validation: catCheck,
+        });
+      }
+      linkedProfileId = profile.id;
+    }
+
+    const sanitized = {
+      ...parsed,
+      waistHalfGirthMm: parsed.waistHalfGirthMm ?? profileMeasurements.waistHalfGirthMm ?? 340,
+      hipHalfGirthMm: parsed.hipHalfGirthMm ?? profileMeasurements.hipHalfGirthMm ?? 480,
+      backWaistLengthMm: parsed.backWaistLengthMm ?? profileMeasurements.backWaistLengthMm ?? 400,
+      hipHeightMm: parsed.hipHeightMm ?? profileMeasurements.hipHeightMm ?? 190,
+      skirtLengthMm: parsed.skirtLengthMm ?? profileMeasurements.skirtLengthMm ?? 650,
+    };
+
+    // Run Parametric Drafting Engine (unchanged verified geometry)
     const report = ParametricDraftingEngine.draftWomensStraightSkirt(sanitized);
 
     if (!report.success) {
@@ -306,6 +349,7 @@ export class ConstructorService {
         data: {
           category: "ЮБКИ",
           constructionType: "Классическая прямая двухшовная юбка со шлицей",
+          ...(linkedProfileId ? { measurementProfileId: linkedProfileId } : {}),
         },
       });
 
@@ -314,6 +358,7 @@ export class ConstructorService {
 
     await this.logAudit(projectId, userId, "PARAMETRIC_DRAFT_SKIRT", {
       model: report.model,
+      measurementProfileId: linkedProfileId,
       measurements: report.measurements,
       calculations: report.calculations,
       pieceCount: savedPieces.length,
@@ -321,6 +366,7 @@ export class ConstructorService {
 
     return {
       ...report,
+      measurementProfileId: linkedProfileId,
       savedPieces: savedPieces.map((p) => ({
         id: p.id,
         name: p.name,
@@ -390,10 +436,28 @@ export class ConstructorService {
 
       if (dto.geometryJson?.points) {
         const pts = dto.geometryJson.points;
+
+        // STAGE 20: Strict geometric safety gate before saving edited geometry
+        if (!Array.isArray(pts) || pts.length < 3) {
+          throw new BadRequestException({
+            code: "GEOMETRY_INVALID_CONTOUR",
+            message: "Контур детали должен содержать минимум 3 контрольные точки",
+          });
+        }
+        if (PatternGeometryEngine.hasSelfIntersections(pts)) {
+          throw new BadRequestException({
+            code: "GEOMETRY_SELF_INTERSECTION",
+            message:
+              "Контур детали содержит самопересечение. Сохранение недопустимой геометрии заблокировано.",
+          });
+        }
+
         area = PatternGeometryEngine.computeAreaMm2(pts);
         perim = PatternGeometryEngine.computePerimeterMm(pts);
         const seamAllowanceMm =
-          dto.geometryJson.seamAllowanceMm ?? (piece.geometryJson as any)?.seamAllowanceMm ?? 10;
+          dto.geometryJson.seamAllowanceMm !== undefined
+            ? dto.geometryJson.seamAllowanceMm
+            : ((piece.geometryJson as any)?.seamAllowanceMm ?? 10);
         const seamPts = PatternGeometryEngine.computeSeamAllowance(pts, seamAllowanceMm);
 
         const priorHistory = Array.isArray((piece.geometryJson as any)?.revisionHistory)
@@ -1135,7 +1199,8 @@ export class ConstructorService {
   }
 
   /**
-   * Run 3D Cloth Simulation (Job Initiation)
+   * Run 3D Cloth Simulation (Stage 23: Real XPBD Cloth Physics + Parametric Avatar,
+   * with legacy DEMO_HEURISTIC fallback only when explicitly requested).
    */
   async runSimulation(projectId: string, dto: any) {
     const project = await this.getProject(projectId);
@@ -1143,71 +1208,250 @@ export class ConstructorService {
       throw new BadRequestException("В проекте нет деталей лекал для симуляции");
     }
 
-    const engineType = dto.enginePreference || "DEMO_HEURISTIC";
+    const engineType = dto.enginePreference || "XPBD_CLOTH_SOLVER";
 
+    // Legacy DEMO_HEURISTIC path preserved strictly for explicit backward-compatibility callers
+    if (engineType === "DEMO_HEURISTIC") {
+      const simRun = await this.prisma.simulationRun.create({
+        data: {
+          projectId,
+          status: "RUNNING",
+          progress: 10,
+          engineType,
+          isRealPhysics: false,
+          settingsJson: {
+            ...dto,
+            disclaimer: "DEMO: Эвристическое пространственное позиционирование полотен. Численный физический solver ткани не подключён.",
+          },
+        },
+      });
+
+      const vertices: any[] = [];
+      const indices: number[] = [];
+      let vertOffset = 0;
+
+      for (let pIdx = 0; pIdx < project.pieces.length; pIdx++) {
+        const piece = project.pieces[pIdx];
+        const pts = (piece.geometryJson as any)?.points || [];
+        if (pts.length < 3) continue;
+        const isBack = piece.pieceCategory === "BACK";
+        const zOffset = isBack ? -0.15 : 0.15;
+        const normalZ = isBack ? -1.0 : 1.0;
+
+        for (let i = 0; i < pts.length; i++) {
+          vertices.push({
+            x: (pts[i].x - 150) / 1000.0,
+            y: pts[i].y / 1000.0,
+            z: zOffset,
+            nx: 0,
+            ny: 0,
+            nz: normalZ,
+            u: pts[i].x / 500.0,
+            v: pts[i].y / 1000.0,
+          });
+        }
+        for (let i = 1; i < pts.length - 1; i++) {
+          if (isBack) indices.push(vertOffset, vertOffset + i + 1, vertOffset + i);
+          else indices.push(vertOffset, vertOffset + i, vertOffset + i + 1);
+        }
+        vertOffset += pts.length;
+      }
+
+      const glbBuffer = GlbGarmentExporter.generateGlb({
+        title: project.title,
+        category: project.category,
+        colorHex: project.pieces[0]?.colorHex || "#B77D78",
+        vertices,
+        indices,
+      });
+
+      const meshSha256 = crypto.createHash("sha256").update(glbBuffer).digest("hex");
+      const resultGlbKey = `simulations/${project.slug}/${simRun.id}.glb`;
+      const resultGlbUrl = `/models/simulations/${simRun.id}.glb`;
+
+      const completed = await this.prisma.simulationRun.update({
+        where: { id: simRun.id },
+        data: {
+          status: "COMPLETED",
+          progress: 100,
+          engineType,
+          isRealPhysics: false,
+          meshSha256,
+          resultGlbKey,
+          resultGlbUrl,
+          strainMaxPercent: 4.8,
+          fitStatus: "PHYSICAL_SIMULATION_NOT_IMPLEMENTED",
+          completedAt: new Date(),
+        },
+      });
+
+      return {
+        ...completed,
+        fitStatus: "PHYSICAL_SIMULATION_NOT_IMPLEMENTED",
+        statusNote: "PHYSICAL_SIMULATION_NOT_IMPLEMENTED: Выполнен legacy 3D preview без физического solver.",
+      };
+    }
+
+    // === STAGE 23: REAL XPBD CLOTH PHYSICS SIMULATION ===
+    // 1. Resolve avatar measurements (MeasurementProfile > AvatarProfile > customMeasurementsMm > defaults)
+    let measurementsMm: Partial<AvatarMeasurementsMm> = { ...(dto.customMeasurementsMm || {}) };
+    let resolvedSource = "DEFAULT_GOST_44";
+    let resolvedAvatarName = "Параметрический аватар (44)";
+
+    if (dto.measurementProfileId) {
+      const profile = await this.prisma.measurementProfile.findUnique({
+        where: { id: dto.measurementProfileId },
+      });
+      if (profile) {
+        const vals = (profile.measurementsJson || {}) as Record<string, any>;
+        const toMm = (key: string, half = false): number | undefined => {
+          const v = Number(vals[key]);
+          if (!Number.isFinite(v) || v <= 0) return undefined;
+          const mm = String(profile.unit).toUpperCase() === "CM" ? v * 10 : v;
+          return half ? mm / 2 : mm;
+        };
+        measurementsMm = {
+          heightMm: toMm("height") ?? measurementsMm.heightMm ?? 1680,
+          chestHalfGirthMm: toMm("chestHalfGirth") ?? toMm("chestGirth", true) ?? measurementsMm.chestHalfGirthMm ?? 440,
+          waistHalfGirthMm: toMm("waistHalfGirth") ?? toMm("waistGirth", true) ?? measurementsMm.waistHalfGirthMm ?? 350,
+          hipHalfGirthMm: toMm("hipHalfGirth") ?? toMm("hipGirth", true) ?? measurementsMm.hipHalfGirthMm ?? 480,
+          neckHalfGirthMm: toMm("neckHalfGirth") ?? measurementsMm.neckHalfGirthMm,
+          shoulderWidthMm: toMm("shoulderWidth") ?? measurementsMm.shoulderWidthMm,
+          backWaistLengthMm: toMm("backWaistLength") ?? measurementsMm.backWaistLengthMm,
+          hipHeightMm: toMm("hipHeight") ?? measurementsMm.hipHeightMm,
+          thighGirthMm: toMm("thighGirth") ?? measurementsMm.thighGirthMm,
+          kneeGirthMm: toMm("kneeGirth") ?? measurementsMm.kneeGirthMm,
+          upperArmGirthMm: toMm("upperArmGirth") ?? measurementsMm.upperArmGirthMm,
+          sleeveLengthMm: toMm("sleeveLength") ?? measurementsMm.sleeveLengthMm,
+        };
+        resolvedSource = `MEASUREMENT_PROFILE:${profile.id}`;
+        resolvedAvatarName = `${profile.name} (${profile.bodyType})`;
+      }
+    } else if (dto.avatarId) {
+      const av = await this.prisma.avatarProfile.findUnique({ where: { id: dto.avatarId } });
+      if (av) {
+        measurementsMm = {
+          heightMm: av.heightMm,
+          chestHalfGirthMm: av.bustMm / 2,
+          waistHalfGirthMm: av.waistMm / 2,
+          hipHalfGirthMm: av.hipsMm / 2,
+          shoulderWidthMm: av.shoulderWidthMm,
+          backWaistLengthMm: av.backLengthMm,
+          sleeveLengthMm: av.sleeveLengthMm,
+          ...measurementsMm,
+        };
+        resolvedSource = `AVATAR_PROFILE:${av.id}`;
+        resolvedAvatarName = av.name;
+      }
+    }
+
+    // 2. Resolve fabric physical material
+    let materialCode = dto.materialCode || "COTTON";
+    let customOverrides = dto.customMaterial || undefined;
+    if (dto.fabricMaterialId && !dto.materialCode) {
+      const dbMat = await this.prisma.fabricMaterial.findUnique({ where: { id: dto.fabricMaterialId } });
+      if (dbMat) {
+        customOverrides = {
+          densityGsm: dbMat.gsm,
+          thicknessMm: dbMat.thicknessMm,
+          stretchStiffness: Math.min(1, Math.max(0.05, 1 - (dbMat.warpStretch + dbMat.weftStretch) / 200)),
+          bendStiffness: Math.min(1, Math.max(0.02, dbMat.bendingRigidity / 100)),
+          shearStiffness: Math.min(1, Math.max(0.05, dbMat.shearStiffness / 100)),
+          frictionCoeff: Math.min(0.95, Math.max(0.05, dbMat.friction)),
+          colorHex: dbMat.colorHex,
+          ...(customOverrides || {}),
+        };
+      }
+    }
+    const material = resolveFabricMaterial(materialCode, customOverrides);
+
+    // 3. Create RUNNING simulation record
     const simRun = await this.prisma.simulationRun.create({
       data: {
         projectId,
         status: "RUNNING",
-        progress: 10,
-        engineType,
-        isRealPhysics: false, // Explicitly marked as demo heuristic
+        progress: 15,
+        engineType: "XPBD_CLOTH_SOLVER",
+        isRealPhysics: true,
         settingsJson: {
           ...dto,
-          disclaimer: "DEMO: Эвристическое пространственное позиционирование полотен. Численный физический solver ткани не подключён.",
+          material,
+          resolvedSource,
         },
       },
     });
 
-    // Prepare 3D garment mesh from pieces
-    const vertices: any[] = [];
-    const indices: number[] = [];
-    let vertOffset = 0;
+    // 4. Build Parametric Avatar + 2D->3D Cloth Mesh + Run XPBD Solver
+    const avatar = ParametricAvatarEngine.build(measurementsMm);
+    const quality: SimulationQuality = dto.quality || "MEDIUM";
 
-    for (let pIdx = 0; pIdx < project.pieces.length; pIdx++) {
-      const piece = project.pieces[pIdx];
-      const pts = (piece.geometryJson as any)?.points || [];
-      if (pts.length < 3) continue;
+    const clothMesh = ClothMeshBuilder.build(
+      project.pieces.map((p: any) => ({
+        id: p.id,
+        name: p.name,
+        pieceCategory: p.pieceCategory,
+        quantity: p.quantity,
+        isMirrored: p.isMirrored,
+        geometryJson: p.geometryJson as any,
+      })),
+      avatar,
+      project.category,
+      quality
+    );
 
-      // Position in 3D: Front vs Back
-      const isBack = piece.pieceCategory === "BACK";
-      const zOffset = isBack ? -0.15 : 0.15;
-      const normalZ = isBack ? -1.0 : 1.0;
-
-      for (let i = 0; i < pts.length; i++) {
-        vertices.push({
-          x: (pts[i].x - 150) / 1000.0,
-          y: pts[i].y / 1000.0,
-          z: zOffset,
-          nx: 0,
-          ny: 0,
-          nz: normalZ,
-          u: pts[i].x / 500.0,
-          v: pts[i].y / 1000.0,
-        });
-      }
-
-      // Simple fan triangulation for preview
-      for (let i = 1; i < pts.length - 1; i++) {
-        if (isBack) {
-          indices.push(vertOffset, vertOffset + i + 1, vertOffset + i);
-        } else {
-          indices.push(vertOffset, vertOffset + i, vertOffset + i + 1);
-        }
-      }
-      vertOffset += pts.length;
-    }
-
-    // Generate GLB buffer
-    const glbBuffer = GlbGarmentExporter.generateGlb({
-      title: project.title,
-      category: project.category,
-      colorHex: project.pieces[0]?.colorHex || "#B77D78",
-      vertices,
-      indices,
+    const gravityMps2 = dto.gravity ? -Math.abs(dto.gravity) / 1000.0 : -9.81;
+    const simOutput = XpbdClothSolver.simulate(clothMesh, avatar, material, {
+      frames: dto.frames ?? 42,
+      substeps: dto.substeps ?? 4,
+      gravityMps2,
+      enableSelfCollision: dto.enableSelfCollision !== false,
+      enableSeamStitching: dto.enableSeamStitching !== false,
     });
 
-    const meshSha256 = crypto.createHash("sha256").update(glbBuffer).digest("hex");
+    // 5. Export Khronos glTF 2.0 .glb scenes (solid fabric + strain heatmap)
+    const includeAvatar = dto.includeAvatarInGlb !== false;
+    const avatarSceneMesh = {
+      name: "ParametricAvatar",
+      vertices: avatar.vertices,
+      indices: avatar.indices,
+      colorHex: "#C9BFB6",
+      roughnessFactor: 0.78,
+      metallicFactor: 0.02,
+      doubleSided: false,
+    };
+
+    const solidGarmentMesh = {
+      name: project.title || "SimulatedGarment",
+      vertices: simOutput.vertices,
+      indices: simOutput.indices,
+      colorHex: material.colorHex,
+      roughnessFactor: material.roughness,
+      metallicFactor: 0.03,
+      doubleSided: true,
+    };
+
+    const strainGarmentMesh = {
+      name: `${project.title || "SimulatedGarment"}_StrainHeatmap`,
+      vertices: simOutput.vertices,
+      indices: simOutput.indices,
+      vertexColors: simOutput.strainHeatmapColors,
+      roughnessFactor: 0.65,
+      metallicFactor: 0.02,
+      doubleSided: true,
+    };
+
+    const solidGlbBuffer = GlbGarmentExporter.generateSceneGlb(
+      includeAvatar ? [avatarSceneMesh, solidGarmentMesh] : [solidGarmentMesh],
+      "LEKALOZHIYDE-XPBD-Cloth-Engine-v2.3"
+    );
+
+    const strainGlbBuffer = GlbGarmentExporter.generateSceneGlb(
+      includeAvatar ? [avatarSceneMesh, strainGarmentMesh] : [strainGarmentMesh],
+      "LEKALOZHIYDE-XPBD-Cloth-Engine-v2.3-StrainHeatmap"
+    );
+
+    const primaryBuffer = dto.shadingMode === "strain" ? strainGlbBuffer : solidGlbBuffer;
+    const meshSha256 = crypto.createHash("sha256").update(primaryBuffer).digest("hex");
     const resultGlbKey = `simulations/${project.slug}/${simRun.id}.glb`;
     const resultGlbUrl = `/models/simulations/${simRun.id}.glb`;
 
@@ -1216,21 +1460,68 @@ export class ConstructorService {
       data: {
         status: "COMPLETED",
         progress: 100,
-        engineType,
-        isRealPhysics: false,
+        engineType: "XPBD_CLOTH_SOLVER",
+        isRealPhysics: true,
         meshSha256,
         resultGlbKey,
         resultGlbUrl,
-        strainMaxPercent: 4.8,
-        fitStatus: "PHYSICAL_SIMULATION_NOT_IMPLEMENTED",
+        strainMaxPercent: simOutput.diagnostics.maxStrainPercent,
+        fitStatus: simOutput.diagnostics.fitStatus,
         completedAt: new Date(),
+        settingsJson: {
+          engine: "XPBD_CLOTH_SOLVER",
+          license: "MIT / In-House TypeScript (Macklin et al. 2016 XPBD)",
+          quality,
+          shadingMode: dto.shadingMode || "solid",
+          material: { ...material },
+          avatarMeasurementsMm: { ...avatar.measurementsMm },
+          resolvedSource,
+          diagnostics: simOutput.diagnostics,
+          meshSummary: {
+            clothVertices: clothMesh.vertexCount,
+            clothTriangles: clothMesh.triangleCount,
+            avatarVertices: avatar.vertices.length,
+            avatarTriangles: avatar.indices.length / 3,
+            stretchConstraints: clothMesh.stretchConstraints.length,
+            shearConstraints: clothMesh.shearConstraints.length,
+            bendConstraints: clothMesh.bendConstraints.length,
+            seamConstraints: clothMesh.seamConstraints.length,
+            pieces: clothMesh.pieceSummaries,
+          },
+          verificationNote:
+            "Цифровая 3D-симуляция XPBD моделирует реальную физику ткани (гравитация, растяжение, изгиб, сдвиг, швы, коллизии), но НЕ заменяет физический отшив и статус PHYSICALLY_VERIFIED.",
+        } as any,
       },
     });
 
     return {
       ...completed,
-      fitStatus: "PHYSICAL_SIMULATION_NOT_IMPLEMENTED",
-      statusNote: "PHYSICAL_SIMULATION_NOT_IMPLEMENTED: Численный физический solver ткани (Blender Cloth / FEM) не подключён в среде. Выполнен 3D preview на основе геометрического позиционирования.",
+      isRealPhysics: true,
+      engineType: "XPBD_CLOTH_SOLVER",
+      glbBase64: solidGlbBuffer.toString("base64"),
+      strainGlbBase64: strainGlbBuffer.toString("base64"),
+      glbSizeBytes: primaryBuffer.length,
+      material,
+      avatarSummary: {
+        name: resolvedAvatarName,
+        source: resolvedSource,
+        measurementsMm: avatar.measurementsMm,
+        landmarks: avatar.landmarks,
+        vertexCount: avatar.vertices.length,
+        triangleCount: avatar.indices.length / 3,
+      },
+      meshSummary: {
+        vertexCount: clothMesh.vertexCount,
+        triangleCount: clothMesh.triangleCount,
+        stretchConstraints: clothMesh.stretchConstraints.length,
+        shearConstraints: clothMesh.shearConstraints.length,
+        bendConstraints: clothMesh.bendConstraints.length,
+        seamConstraints: clothMesh.seamConstraints.length,
+        pieces: clothMesh.pieceSummaries,
+      },
+      diagnostics: simOutput.diagnostics,
+      statusNote:
+        "XPBD_CLOTH_SOLVER: Выполнена физическая симуляция ткани (гравитация, растяжение, сдвиг, изгиб, сшивание швов, коллизии с параметрическим аватаром и самопересечения).",
     };
   }
 
@@ -3372,9 +3663,498 @@ export class ConstructorService {
     });
   }
 
+  /**
+   * STAGE 21: Constructive Auto-Grading across a full size grid (default 40–54)
+   * Persists GradingRule entries (status: ALGORITHMIC_VERIFIED) and per-size GradedPieceRevision snapshots.
+   * Does NOT claim physical print/fitting approval.
+   */
+  async autoGradeProject(
+    projectId: string,
+    dto: {
+      sizeCodes?: string[];
+      sizeGridName?: string;
+      baseSize?: string;
+      heightCode?: string;
+      persistRules?: boolean;
+    },
+    userId?: string
+  ) {
+    const project = await this.getProject(projectId);
+    if (!project.pieces || project.pieces.length === 0) {
+      throw new BadRequestException("В проекте отсутствуют детали лекал для автоматической градации");
+    }
+
+    const baseSize = dto.baseSize || project.baseSize || "44";
+    const heightCode = dto.heightCode || project.baseHeight || "164-170";
+    const sizeGrid =
+      dto.sizeCodes && dto.sizeCodes.length > 0
+        ? dto.sizeCodes
+        : dto.sizeGridName && STANDARD_SIZE_GRIDS[dto.sizeGridName]
+        ? STANDARD_SIZE_GRIDS[dto.sizeGridName]
+        : STANDARD_SIZE_GRIDS.WOMENS_RU_40_54;
+
+    const report = AutoGradingEngine.gradeProjectPieces({
+      pieces: project.pieces.map((p) => ({
+        id: p.id,
+        name: p.name,
+        pieceCategory: p.pieceCategory,
+        geometryJson: p.geometryJson as any,
+      })),
+      baseSize,
+      baseHeight: heightCode,
+      sizeGrid,
+    });
+
+    // Persist rules & per-size revisions atomically
+    await this.prisma.$transaction(async (tx) => {
+      if (dto.baseSize && dto.baseSize !== project.baseSize) {
+        await tx.garmentProject.update({
+          where: { id: projectId },
+          data: { baseSize },
+        });
+      }
+
+      if (dto.persistRules !== false && report.generatedRules.length > 0) {
+        await tx.gradingRule.deleteMany({
+          where: { projectId, status: { in: ["DEMO", "ALGORITHMIC_VERIFIED"] } },
+        });
+        await tx.gradingRule.createMany({
+          data: report.generatedRules.map((r) => ({
+            projectId,
+            pieceId: r.pieceId,
+            pointIndex: r.pointIndex,
+            pointId: r.pointId,
+            targetSize: sizeGrid[sizeGrid.length - 1],
+            heightGroup: heightCode,
+            deltaXPerSize: r.deltaXPerSize,
+            deltaYPerSize: r.deltaYPerSize,
+            deltaXPerHeight: r.deltaXPerHeight,
+            deltaYPerHeight: r.deltaYPerHeight,
+            status: "ALGORITHMIC_VERIFIED",
+            description: r.description,
+          })),
+        });
+      }
+
+      // Upsert GradedPieceRevision for each (piece, sizeCode, heightCode)
+      for (const sz of sizeGrid) {
+        const items = report.gradedBySize[sz] || [];
+        for (const item of items) {
+          const existing = await tx.gradedPieceRevision.findFirst({
+            where: {
+              projectId,
+              pieceId: item.pieceId,
+              sizeCode: sz,
+              heightCode,
+            },
+          });
+          const revData = {
+            geometryJson: item.geometry as any,
+            areaMm2: item.audit.areaMm2,
+            perimeterMm: item.audit.perimeterMm,
+            isSelfIntersect: item.audit.isSelfIntersect,
+            isClosedLoop: item.audit.isClosedLoop,
+            validationStatus:
+              item.audit.isSelfIntersect || !item.audit.isClosedLoop ? "INVALID" : "VALID",
+            status: "ALGORITHMIC_VERIFIED",
+            checksumSha256: item.checksumSha256,
+          };
+
+          if (existing) {
+            await tx.gradedPieceRevision.update({
+              where: { id: existing.id },
+              data: revData,
+            });
+          } else {
+            await tx.gradedPieceRevision.create({
+              data: {
+                projectId,
+                pieceId: item.pieceId,
+                sizeCode: sz,
+                heightCode,
+                ...revData,
+              },
+            });
+          }
+        }
+      }
+    });
+
+    await this.logAudit(projectId, userId, "AUTO_GRADE_PROJECT", {
+      baseSize,
+      heightCode,
+      sizeGrid,
+      isMonotonic: report.sequenceAudit.isMonotonic,
+      rulesCount: report.generatedRules.length,
+    });
+
+    return report;
+  }
+
+  /**
+   * STAGE 21: Retrieve saved GradedPieceRevisions grouped by sizeCode for multi-size CAD overlay
+   */
+  async listProjectGradedRevisions(projectId: string) {
+    await this.getProject(projectId);
+    const revs = await this.prisma.gradedPieceRevision.findMany({
+      where: {
+        projectId,
+        status: { not: "SUPERSEDED" },
+      },
+      orderBy: [{ sizeCode: "asc" }, { createdAt: "desc" }],
+    });
+
+    const bySize: Record<string, any[]> = {};
+    for (const r of revs) {
+      if (!bySize[r.sizeCode]) bySize[r.sizeCode] = [];
+      bySize[r.sizeCode].push({
+        id: r.id,
+        pieceId: r.pieceId,
+        sizeCode: r.sizeCode,
+        heightCode: r.heightCode,
+        areaMm2: r.areaMm2,
+        perimeterMm: r.perimeterMm,
+        isSelfIntersect: r.isSelfIntersect,
+        isClosedLoop: r.isClosedLoop,
+        status: r.status,
+        validationStatus: r.validationStatus,
+        geometryJson: r.geometryJson,
+      });
+    }
+
+    return {
+      sizes: Object.keys(bySize),
+      bySize,
+    };
+  }
+
+  /**
+   * STAGE 21: Multi-Size (or Single-Size) Nested Export to 1:1 PDF A4 or Multi-Layer ASTM DXF
+   */
+  async exportMultiSizeProject(
+    projectId: string,
+    dto: { format: "PDF_A4" | "DXF"; sizeCodes?: string[]; heightCode?: string }
+  ) {
+    const project = await this.getProject(projectId);
+    if (!project.pieces || project.pieces.length === 0) {
+      throw new BadRequestException("В проекте отсутствуют детали для экспорта");
+    }
+
+    const heightCode = dto.heightCode || project.baseHeight || "164-170";
+    const sizeCodes =
+      dto.sizeCodes && dto.sizeCodes.length > 0
+        ? dto.sizeCodes
+        : STANDARD_SIZE_GRIDS.WOMENS_RU_40_54;
+
+    // Generate or compute exact graded geometries for requested sizes
+    const report = AutoGradingEngine.gradeProjectPieces({
+      pieces: project.pieces.map((p) => ({
+        id: p.id,
+        name: p.name,
+        pieceCategory: p.pieceCategory,
+        geometryJson: p.geometryJson as any,
+      })),
+      baseSize: project.baseSize || "44",
+      baseHeight: heightCode,
+      sizeGrid: sizeCodes,
+    });
+
+    const pieceGroups = project.pieces.map((p) => ({
+      name: p.name,
+      category: p.pieceCategory,
+      quantity: p.quantity,
+      sizes: sizeCodes.map((sz) => {
+        const match = report.gradedBySize[sz].find((item) => item.pieceId === p.id)!;
+        return {
+          sizeCode: sz,
+          geometry: match.geometry,
+        };
+      }),
+    }));
+
+    const rangeTag =
+      sizeCodes.length === 1
+        ? sizeCodes[0]
+        : `${sizeCodes[0]}-${sizeCodes[sizeCodes.length - 1]}`;
+
+    if (dto.format === "DXF") {
+      const content = DxfExporter.generateMultiSizeAstmDxf(pieceGroups);
+      return {
+        format: "DXF",
+        sizeCodes,
+        fileName: `${project.slug}_sizes_${rangeTag}_ASTM.dxf`,
+        contentType: "application/dxf",
+        content,
+        sizeBytes: Buffer.byteLength(content, "utf8"),
+      };
+    }
+
+    const pdfBuf = PdfPatternGenerator.generateMultiSizeTiledA4Pdf({
+      projectTitle: `${project.title} (Размеры ${rangeTag})`,
+      heightCode,
+      sizeCodes,
+      pieces: pieceGroups,
+    });
+
+    return {
+      format: "PDF_A4",
+      sizeCodes,
+      fileName: `${project.slug}_sizes_${rangeTag}_A4.pdf`,
+      contentType: "application/pdf",
+      base64: pdfBuf.toString("base64"),
+      sizeBytes: pdfBuf.length,
+    };
+  }
+
+  /**
+   * STAGE 22: List all registered universal parametric garment generators
+   */
+  listGarmentGenerators() {
+    return GarmentGeneratorRegistry.listMetadata();
+  }
+
+  /**
+   * STAGE 22: Universal Parametric Garment Drafting across all 7 categories
+   * Uses MeasurementProfile (Stage 19) or explicit mm measurements, validates per category,
+   * drafts pieces, persists atomically with ALGORITHMIC_VERIFIED baseline revisions.
+   */
+  async draftUniversalGarment(
+    projectId: string,
+    dto: {
+      category: GarmentGeneratorCategory;
+      style?: string;
+      measurementProfileId?: string;
+      measurements?: Record<string, number>;
+      options?: Record<string, any>;
+      replaceExistingPieces?: boolean;
+    },
+    userId?: string
+  ) {
+    const project = await this.prisma.garmentProject.findUnique({ where: { id: projectId } });
+    if (!project) {
+      throw new NotFoundException(`Проект с ID ${projectId} не найден`);
+    }
+
+    const generator = GarmentGeneratorRegistry.get(dto.category);
+    const defaultSize44 = GOST_FEMALE_PRESETS.find((p) => p.sizeCode === "44")!.measurementsMm;
+
+    let linkedProfileId: string | null = null;
+    let profileMeasurements: Record<string, number> = {};
+
+    if (dto.measurementProfileId) {
+      const profile = await this.prisma.measurementProfile.findUnique({
+        where: { id: dto.measurementProfileId },
+      });
+      if (!profile || profile.isArchived) {
+        throw new NotFoundException(
+          `Профиль мерок с ID ${dto.measurementProfileId} не найден или архивирован`
+        );
+      }
+      profileMeasurements = (profile.measurementsJson || {}) as Record<string, number>;
+      const catCheck = validateMeasurementsForCategory(profileMeasurements, dto.category);
+      if (!catCheck.valid) {
+        throw new BadRequestException({
+          message: `Профиль мерок «${profile.name}» не соответствует требованиям категории «${generator.label}»`,
+          validation: catCheck,
+        });
+      }
+      linkedProfileId = profile.id;
+    }
+
+    const mergedMeasurements: Record<string, number> = {
+      ...defaultSize44,
+      ...profileMeasurements,
+      ...(dto.measurements || {}),
+    };
+
+    const catCheckFinal = validateMeasurementsForCategory(mergedMeasurements, dto.category);
+    if (!catCheckFinal.valid) {
+      throw new BadRequestException({
+        message: `Входные мерки не соответствуют правилам категории «${generator.label}»`,
+        validation: catCheckFinal,
+      });
+    }
+
+    const mergedOptions = {
+      ...generator.defaultOptions,
+      ...(dto.options || {}),
+      ...(dto.style ? { style: dto.style } : {}),
+    };
+
+    const report = generator.draft(mergedMeasurements, mergedOptions);
+    if (!report.success) {
+      throw new BadRequestException({
+        message: `Геометрическая валидация построения «${generator.label}» не пройдена`,
+        validation: report.validation,
+        warnings: report.warnings,
+      });
+    }
+
+    const CATEGORY_COLORS: Record<string, string> = {
+      FRONT: "#B77D78",
+      BACK: "#9E6B66",
+      SKIRT_FRONT: "#B77D78",
+      SKIRT_BACK: "#9E6B66",
+      TROUSER_FRONT: "#6B8EAD",
+      TROUSER_BACK: "#537898",
+      SLEEVE: "#7C9A82",
+      COLLAR: "#C99E5C",
+      WAISTBAND: "#A88B73",
+      FACING: "#8E7AA8",
+      POCKET: "#6F9E9C",
+      LINING_FRONT: "#5B6E8C",
+      LINING_BACK: "#4F617D",
+      LINING_SLEEVE: "#5A7D6C",
+    };
+
+    const savedPieces = await this.prisma.$transaction(async (tx) => {
+      if (dto.replaceExistingPieces !== false) {
+        const existingPieces = await tx.patternPiece.findMany({
+          where: { projectId },
+          select: { id: true },
+        });
+        const pieceIds = existingPieces.map((p) => p.id);
+        if (pieceIds.length > 0) {
+          await tx.gradedPieceRevision.deleteMany({ where: { pieceId: { in: pieceIds } } });
+          await tx.seamConnection.deleteMany({
+            where: {
+              OR: [{ pieceAId: { in: pieceIds } }, { pieceBId: { in: pieceIds } }],
+            },
+          });
+          await tx.patternPiece.deleteMany({ where: { id: { in: pieceIds } } });
+        }
+      }
+
+      const piecesOut = [];
+      let order = 1;
+      for (const piece of report.pieces) {
+        const created = await tx.patternPiece.create({
+          data: {
+            projectId,
+            name: piece.name,
+            pieceCategory: piece.pieceCategory,
+            quantity: piece.quantity,
+            isSymmetric: piece.isSymmetric,
+            materialName: piece.materialName,
+            colorHex: CATEGORY_COLORS[piece.pieceCategory] || "#B77D78",
+            displayOrder: order++,
+            geometryJson: piece.geometryJson as any,
+            areaMm2: piece.areaMm2,
+            perimeterMm: piece.perimeterMm,
+          },
+        });
+
+        const revHash = PatternGeometryEngine.computeRevisionHash(piece.geometryJson);
+        await tx.gradedPieceRevision.create({
+          data: {
+            projectId,
+            pieceId: created.id,
+            sizeCode: project.baseSize || "44",
+            heightCode: project.baseHeight || "164-170",
+            geometryJson: piece.geometryJson as any,
+            areaMm2: piece.areaMm2,
+            perimeterMm: piece.perimeterMm,
+            isSelfIntersect: false,
+            isClosedLoop: true,
+            validationStatus: "VALID",
+            status: "ALGORITHMIC_VERIFIED",
+            checksumSha256: revHash,
+          },
+        });
+
+        piecesOut.push(created);
+      }
+
+      await tx.garmentProject.update({
+        where: { id: projectId },
+        data: {
+          category: generator.label.toUpperCase(),
+          constructionType: report.model,
+          ...(linkedProfileId ? { measurementProfileId: linkedProfileId } : {}),
+        },
+      });
+
+      return piecesOut;
+    });
+
+    await this.logAudit(projectId, userId, "PARAMETRIC_DRAFT_UNIVERSAL", {
+      category: dto.category,
+      style: report.style,
+      model: report.model,
+      measurementProfileId: linkedProfileId,
+      pieceCount: savedPieces.length,
+    });
+
+    return {
+      ...report,
+      measurementProfileId: linkedProfileId,
+      savedPieces: savedPieces.map((p) => ({
+        id: p.id,
+        name: p.name,
+        pieceCategory: p.pieceCategory,
+        quantity: p.quantity,
+        isSymmetric: p.isSymmetric,
+        areaMm2: p.areaMm2,
+        perimeterMm: p.perimeterMm,
+      })),
+    };
+  }
+
   async listAvatars() {
     return this.prisma.avatarProfile.findMany({
       orderBy: { isDefault: "desc" },
+    });
+  }
+
+  listSimulationMaterials() {
+    return listFabricMaterialPresets();
+  }
+
+  async createParametricAvatar(dto: {
+    name: string;
+    gender?: string;
+    sizeCode?: string;
+    measurementProfileId?: string | null;
+    heightMm?: number;
+    chestMm?: number;
+    waistMm?: number;
+    hipsMm?: number;
+  }) {
+    let heightMm = dto.heightMm ?? 1680;
+    let chestMm = dto.chestMm ?? 880;
+    let waistMm = dto.waistMm ?? 700;
+    let hipsMm = dto.hipsMm ?? 960;
+
+    if (dto.measurementProfileId) {
+      const profile = await this.prisma.measurementProfile.findUnique({
+        where: { id: dto.measurementProfileId },
+      });
+      if (profile) {
+        const vals = (profile.measurementsJson || {}) as Record<string, any>;
+        const mult = String(profile.unit).toUpperCase() === "CM" ? 10 : 1;
+        if (Number(vals.height) > 0) heightMm = Math.round(Number(vals.height) * mult);
+        if (Number(vals.chestHalfGirth) > 0) chestMm = Math.round(Number(vals.chestHalfGirth) * mult * 2);
+        else if (Number(vals.chestGirth) > 0) chestMm = Math.round(Number(vals.chestGirth) * mult);
+        if (Number(vals.waistHalfGirth) > 0) waistMm = Math.round(Number(vals.waistHalfGirth) * mult * 2);
+        else if (Number(vals.waistGirth) > 0) waistMm = Math.round(Number(vals.waistGirth) * mult);
+        if (Number(vals.hipHalfGirth) > 0) hipsMm = Math.round(Number(vals.hipHalfGirth) * mult * 2);
+        else if (Number(vals.hipGirth) > 0) hipsMm = Math.round(Number(vals.hipGirth) * mult);
+      }
+    }
+
+    return this.prisma.avatarProfile.create({
+      data: {
+        name: dto.name,
+        gender: dto.gender || "FEMALE",
+        heightMm,
+        bustMm: chestMm,
+        waistMm,
+        hipsMm,
+        shoulderWidthMm: Math.round(chestMm * 0.44),
+        backLengthMm: Math.round(heightMm * 0.244),
+        sleeveLengthMm: Math.round(heightMm * 0.348),
+        isDefault: false,
+      },
     });
   }
 

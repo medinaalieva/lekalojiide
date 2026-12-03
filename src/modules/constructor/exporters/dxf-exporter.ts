@@ -1,4 +1,8 @@
-import { PatternPieceGeometry, Point2D } from "../geometry/pattern-geometry.engine";
+import {
+  PatternGeometryEngine,
+  PatternPieceGeometry,
+  Point2D,
+} from "../geometry/pattern-geometry.engine";
 import { CadStandardProfileId } from "../importers/cad-profiles";
 
 export interface DxfPieceExportData {
@@ -298,13 +302,136 @@ export class DxfExporter {
     lines.push("6", "CONTINUOUS");
   }
 
+  /**
+   * STAGE 21: Generate Multi-Size ASTM D6673-10 DXF with dedicated layers per size
+   * - Layer SIZE_<size>_CUT: Physical cut contour for <size>
+   * - Layer SIZE_<size>_SEW: Finished sewing line guide for <size>
+   * - Layer 4: Notches, Layer 7: Grainline, Layer 15: Piece & Size Labels
+   */
+  public static generateMultiSizeAstmDxf(
+    pieceGroups: Array<{
+      name: string;
+      category: string;
+      quantity: number;
+      sizes: Array<{ sizeCode: string; geometry: PatternPieceGeometry }>;
+    }>
+  ): string {
+    const lines: string[] = [];
+    const allSizes = Array.from(
+      new Set(pieceGroups.flatMap((g) => g.sizes.map((s) => s.sizeCode)))
+    );
+
+    lines.push("0", "SECTION");
+    lines.push("2", "HEADER");
+    lines.push("9", "$ACADVER");
+    lines.push("1", "AC1009");
+    lines.push("9", "$INSUNITS");
+    lines.push("70", "4"); // Millimeters
+    lines.push("0", "ENDSEC");
+
+    lines.push("0", "SECTION");
+    lines.push("2", "TABLES");
+    lines.push("0", "TABLE");
+    lines.push("2", "LAYER");
+    lines.push("70", String(5 + allSizes.length * 2));
+
+    this.addLayer(lines, "4", 5);
+    this.addLayer(lines, "7", 3);
+    this.addLayer(lines, "8", 4);
+    this.addLayer(lines, "11", 6);
+    this.addLayer(lines, "15", 7);
+
+    allSizes.forEach((sz, idx) => {
+      const colorCode = (idx % 7) + 1;
+      this.addLayer(lines, `SIZE_${sz}_CUT`, colorCode);
+      this.addLayer(lines, `SIZE_${sz}_SEW`, colorCode);
+    });
+
+    lines.push("0", "ENDTAB");
+    lines.push("0", "ENDSEC");
+
+    lines.push("0", "SECTION");
+    lines.push("2", "ENTITIES");
+
+    let offsetX = 0;
+    for (const group of pieceGroups) {
+      let minX = Infinity,
+        maxX = -Infinity;
+      for (const sz of group.sizes) {
+        const pts = [...(sz.geometry.seamPoints || []), ...(sz.geometry.points || [])];
+        for (const p of pts) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+        }
+      }
+      if (!isFinite(minX)) continue;
+      const pieceWidth = Math.max(50, maxX - minX);
+      const localShiftX = offsetX - minX;
+
+      for (let sIdx = 0; sIdx < group.sizes.length; sIdx++) {
+        const sz = group.sizes[sIdx];
+        const pts = sz.geometry.points || [];
+        if (pts.length < 3) continue;
+        const cutPts = sz.geometry.seamPoints || pts;
+
+        this.addPolyline(lines, cutPts, localShiftX, `SIZE_${sz.sizeCode}_CUT`);
+        this.addPolyline(lines, pts, localShiftX, `SIZE_${sz.sizeCode}_SEW`);
+
+        if (sz.geometry.notches) {
+          for (const notch of sz.geometry.notches) {
+            lines.push("0", "POINT");
+            lines.push("8", "4");
+            lines.push("10", (notch.x + localShiftX).toFixed(2));
+            lines.push("20", notch.y.toFixed(2));
+            lines.push("30", "0.0");
+          }
+        }
+
+        if (sIdx === 0 && sz.geometry.grainline) {
+          const gl = sz.geometry.grainline;
+          lines.push("0", "LINE");
+          lines.push("8", "7");
+          lines.push("10", (gl.x1 + localShiftX).toFixed(2));
+          lines.push("20", gl.y1.toFixed(2));
+          lines.push("30", "0.0");
+          lines.push("11", (gl.x2 + localShiftX).toFixed(2));
+          lines.push("21", gl.y2.toFixed(2));
+          lines.push("31", "0.0");
+        }
+      }
+
+      const refPts = group.sizes[0]?.geometry.points || [];
+      const cx =
+        refPts.length > 0
+          ? refPts.reduce((s, p) => s + p.x, 0) / refPts.length + localShiftX
+          : localShiftX + 50;
+      const cy =
+        refPts.length > 0 ? refPts.reduce((s, p) => s + p.y, 0) / refPts.length : -100;
+
+      lines.push("0", "TEXT");
+      lines.push("8", "15");
+      lines.push("10", cx.toFixed(2));
+      lines.push("20", cy.toFixed(2));
+      lines.push("30", "0.0");
+      lines.push("40", "15.0");
+      lines.push("1", `${group.name} | SIZES: ${allSizes.join(",")} | x${group.quantity}`);
+
+      offsetX += pieceWidth + 150.0;
+    }
+
+    lines.push("0", "ENDSEC");
+    lines.push("0", "EOF");
+    return lines.join("\n");
+  }
+
   private static addPolyline(lines: string[], points: Point2D[], offsetX: number, layer: string) {
+    const tessellated = PatternGeometryEngine.tessellateBezierContour(points, 12);
     lines.push("0", "POLYLINE");
     lines.push("8", layer);
     lines.push("66", "1"); // Vertices follow
     lines.push("70", "1"); // Closed polyline
 
-    for (const p of points) {
+    for (const p of tessellated) {
       lines.push("0", "VERTEX");
       lines.push("8", layer);
       lines.push("10", (p.x + offsetX).toFixed(2));
