@@ -40,8 +40,9 @@ model User {
   entitlements    PurchaseEntitlement[]
   downloadLogs    DownloadLog[]
   auditLogs       AuditLog[]
-  refundsCreated  Refund[]              @relation("RefundCreatedByUser")
-  garmentProjects GarmentProject[]
+  refundsCreated      Refund[]              @relation("RefundCreatedByUser")
+  garmentProjects     GarmentProject[]
+  measurementProfiles MeasurementProfile[]
 
   @@map("users")
 }
@@ -638,8 +639,11 @@ model GarmentProject {
   productId        String?           @map("product_id") @db.Uuid
   product          Product?          @relation(fields: [productId], references: [id], onDelete: SetNull)
 
-  authorId         String?           @map("author_id") @db.Uuid
-  author           User?             @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  authorId             String?             @map("author_id") @db.Uuid
+  author               User?               @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  measurementProfileId String?             @map("measurement_profile_id") @db.Uuid
+  measurementProfile   MeasurementProfile? @relation(fields: [measurementProfileId], references: [id], onDelete: SetNull)
 
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
@@ -881,4 +885,68 @@ model ConstructorAuditLog {
   createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
 
   @@map("constructor_audit_logs")
+}
+
+// ==========================================
+// 11. ЕДИНЫЙ ПРОФИЛЬ ИНДИВИДУАЛЬНЫХ МЕРОК (STAGE 19)
+// ==========================================
+
+enum MeasurementUnit {
+  MM
+  CM
+}
+
+enum BodyType {
+  STANDARD
+  HOURGLASS
+  PEAR
+  APPLE
+  RECTANGLE
+  INVERTED_TRIANGLE
+  ATHLETIC
+  CUSTOM
+}
+
+model MeasurementProfile {
+  id               String                      @id @default(uuid()) @db.Uuid
+  userId           String                      @map("user_id") @db.Uuid
+  user             User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name             String                      @db.VarChar(150)
+  gender           String                      @default("FEMALE") @db.VarChar(20)
+  unit             MeasurementUnit             @default(MM)
+  measuredAt       DateTime                    @default(now()) @map("measured_at") @db.Timestamptz
+  bodyType         BodyType                    @default(STANDARD) @map("body_type")
+  bodyFeatures     Json?                       @map("body_features")
+  measurementsJson Json                        @map("measurements_json")
+  comments         String?                     @db.Text
+  version          Int                         @default(1)
+  isDefault        Boolean                     @default(false) @map("is_default")
+  isArchived       Boolean                     @default(false) @map("is_archived")
+  createdAt        DateTime                    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  history          MeasurementProfileHistory[]
+  garmentProjects  GarmentProject[]
+
+  @@index([userId, isArchived])
+  @@map("measurement_profiles")
+}
+
+model MeasurementProfileHistory {
+  id               String             @id @default(uuid()) @db.Uuid
+  profileId        String             @map("profile_id") @db.Uuid
+  profile          MeasurementProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  version          Int
+  unit             MeasurementUnit
+  measuredAt       DateTime           @map("measured_at") @db.Timestamptz
+  bodyType         BodyType           @map("body_type")
+  bodyFeatures     Json?              @map("body_features")
+  measurementsJson Json               @map("measurements_json")
+  comments         String?            @db.Text
+  changedByUserId  String?            @map("changed_by_user_id") @db.Uuid
+  changeReason     String?            @map("change_reason") @db.VarChar(255)
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([profileId, version])
+  @@map("measurement_profile_history")
 }
