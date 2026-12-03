@@ -253,11 +253,15 @@ export function HomeView() {
     return list.slice(0, 8);
   }, [products, activeTab]);
 
-  // Featured flagship item
-  const currentHeroImage =
+  // Featured flagship item (guard against deprecated unreachable supabase.co URLs)
+  const rawHeroImage =
     homepageConfig?.heroFeatured?.product?.coverImage ||
     homepageConfig?.heroFeatured?.imageUrl ||
     "/images/products/palto-oversayz-cholpon-cover.jpg";
+  const currentHeroImage =
+    rawHeroImage.includes("storage.supabase.co")
+      ? "/images/products/palto-oversayz-cholpon-cover.jpg"
+      : rawHeroImage;
   const currentHeroTitle =
     homepageConfig?.heroFeatured?.product?.title ||
     homepageConfig?.heroFeatured?.title ||

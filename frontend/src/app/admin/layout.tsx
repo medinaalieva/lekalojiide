@@ -24,6 +24,7 @@ import { Button } from "../../components/ui/Button";
 const ADMIN_NAV_ITEMS = [
   { href: "/admin", label: "Обзор", icon: LayoutDashboard },
   { href: "/admin/constructor", label: "2D/3D-Конструктор", icon: Scissors },
+  { href: "/admin/measurements", label: "Профили мерок", icon: Ruler },
   { href: "/admin/homepage", label: "Главная страница", icon: Sparkles },
   { href: "/admin/products", label: "Выкройки", icon: Package },
   { href: "/admin/categories", label: "Категории", icon: FolderTree },

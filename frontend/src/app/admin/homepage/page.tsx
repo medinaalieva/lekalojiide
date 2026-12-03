@@ -304,7 +304,7 @@ export default function AdminHomepageManagementPage() {
   const previewImage =
     heroImageUrl ||
     selectedProduct?.coverImage ||
-    "https://susoqzykfmwivajdkvtb.storage.supabase.co/storage/v1/object/public/product-images/products/1cfe5f94-564b-40dc-81ed-f953f5b2239b/1794847456360-bec05e1f-ru8PR-XHAiuIkXL3bVXX2oM_o-VanPASlCx6yM0FfWCP-Qp5x55eVRXgVWp9KqdSPFAg3POjmFb40Z2Ipu4epBkBnu4SeeHi58AJxjASU2zUQRUMjnWkduOmVnzCv11CKnPjKfW5d7dmq2mA5M4nesPNzUIIgrvC0Je_fc1DeOvlTpbxl-Wn6DHufavuRicm.jpg";
+    "/images/products/palto-oversayz-cholpon-cover.jpg";
 
   if (isLoading) {
     return (
