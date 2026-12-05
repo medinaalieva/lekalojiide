@@ -12,7 +12,7 @@ interface CartContextType {
   itemsCount: number;
   totalAmountKgs: number;
   isLoading: boolean;
-  addItem: (productVariantId: string, itemData?: Partial<CartItem>) => Promise<void>;
+  addItem: (productVariantId: string | null, itemData?: Partial<CartItem>) => Promise<void>;
   removeItem: (itemId: string) => Promise<void>;
   updateItemVariant: (itemId: string, newVariantId: string) => Promise<void>;
   clearCart: () => Promise<void>;
@@ -60,31 +60,39 @@ function buildGuestCart(items: CartItem[]): Cart {
 }
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const { user, token } = useAuth();
+  const { user, token, isLoading: authLoading } = useAuth();
   const [cart, setCart] = useState<Cart | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   // Load server cart
   const fetchServerCart = useCallback(async () => {
-    if (!token) return;
+    if (!token || !user) return;
 
     try {
       setIsLoading(true);
-      const res = await api.get<{ success: boolean; data: Cart }>("/api/v1/cart");
+      const res = await api.get<{ success: boolean; data: Cart }>("/api/v1/cart", { token });
       if (res.success && res.data) {
         setCart(res.data);
       }
-    } catch (err) {
+    } catch (err: any) {
+      // Expected 401 (expired/unauthenticated session): fall back quietly to guest cart
+      if (err?.status === 401) {
+        setCart(buildGuestCart(getGuestCartFromStorage()));
+        return;
+      }
+      // Keep real 5xx, 403, and network errors visible
       console.error("Failed to load user cart:", err);
     } finally {
       setIsLoading(false);
     }
-  }, [token]);
+  }, [token, user]);
 
   // Handle auth transition and guest cart merge
   useEffect(() => {
-    if (token) {
-      // User is logged in: check if there are guest items to merge
+    if (authLoading) return;
+
+    if (token && user) {
+      // User is authenticated with a validated session: check if there are guest items to merge
       const guestItems = getGuestCartFromStorage();
       if (guestItems.length > 0) {
         setIsLoading(true);
@@ -92,7 +100,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         (async () => {
           for (const item of guestItems) {
             try {
-              await api.post("/api/v1/cart/items", { variantId: item.variantId });
+              if (item.isFullBundle && item.productId) {
+                await api.post("/api/v1/cart/items", {
+                  productId: item.productId,
+                  isFullBundle: true,
+                });
+              } else if (item.variantId) {
+                await api.post("/api/v1/cart/items", { variantId: item.variantId });
+              }
             } catch (err: any) {
               // Ignore conflict (409) if item already exists on server
               if (err?.status !== 409 && err?.code !== "VARIANT_ALREADY_IN_CART") {
@@ -108,19 +123,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         fetchServerCart();
       }
     } else {
-      // Guest mode: load from localStorage
+      // Guest mode: load from localStorage without calling protected /api/v1/cart
       const guestItems = getGuestCartFromStorage();
       setCart(buildGuestCart(guestItems));
     }
-  }, [token, fetchServerCart]);
+  }, [authLoading, token, user, fetchServerCart]);
 
-  const addItem = async (productVariantId: string, itemData?: Partial<CartItem>) => {
+  const addItem = async (productVariantId: string | null, itemData?: Partial<CartItem>) => {
+    const isFullBundle = Boolean(itemData?.isFullBundle);
+
     if (!token) {
       // Guest: Add to localStorage
       const currentItems = getGuestCartFromStorage();
-      const existing = currentItems.find(
-        (it) => it.variantId === productVariantId || it.id === productVariantId
-      );
+      const existing = isFullBundle
+        ? currentItems.find((it) => it.isFullBundle && it.productId === itemData?.productId)
+        : currentItems.find(
+            (it) => !it.isFullBundle && (it.variantId === productVariantId || it.id === productVariantId)
+          );
       if (existing) {
         const err: any = new Error("VARIANT_ALREADY_IN_CART");
         err.code = "VARIANT_ALREADY_IN_CART";
@@ -130,7 +149,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
       const newItem: CartItem = {
         id: "guest_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
-        variantId: productVariantId,
+        variantId: isFullBundle ? null : productVariantId,
         productId: itemData?.productId,
         title: itemData?.title || "Выкройка",
         slug: itemData?.slug,
@@ -143,7 +162,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         priceKgs: itemData?.price ?? itemData?.priceKgs ?? 0,
         originalPrice: itemData?.originalPrice,
         isDiscountActive: itemData?.isDiscountActive,
-        isBundle: itemData?.isBundle,
+        isBundle: itemData?.isBundle || isFullBundle,
+        isFullBundle,
+        bundleVariantsCount: itemData?.bundleVariantsCount,
+        bundleLabel: itemData?.bundleLabel,
         currency: "KGS",
         isAvailable: true,
         createdAt: new Date().toISOString(),
@@ -158,9 +180,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     // Authenticated user: Add to Backend
     setIsLoading(true);
     try {
+      const payload = isFullBundle
+        ? { productId: itemData?.productId, isFullBundle: true }
+        : { variantId: productVariantId };
       const res = await api.post<{ success: boolean; data: Cart }>(
         "/api/v1/cart/items",
-        { variantId: productVariantId }
+        payload
       );
       if (res.success && res.data) {
         setCart(res.data);

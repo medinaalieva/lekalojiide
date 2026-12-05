@@ -36,9 +36,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.success && res.data) {
         const u = res.data.user || res.data;
         if (u && (u.id || u.email)) {
+          setToken(authToken);
           setUser(u);
+          return;
         }
       }
+      // Valid HTTP 200 but empty user payload — treat as unauthenticated
+      localStorage.removeItem("lekalo_token");
+      setToken(null);
+      setUser(null);
     } catch (err: any) {
       // If access token is expired (401), attempt to rotate via HttpOnly refresh cookie
       if (err?.status === 401) {
@@ -70,22 +76,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               }
             }
           }
-        } catch {
-          // Refresh also failed or refresh token expired
+        } catch (refreshErr: any) {
+          // Real server (5xx) or network errors must remain visible
+          if (!refreshErr?.status || refreshErr.status >= 500) {
+            console.error("Auth refresh failed:", refreshErr);
+          }
         }
+
+        // Expected guest / expired-session transition: clear stale token quietly
+        localStorage.removeItem("lekalo_token");
+        setToken(null);
+        setUser(null);
+        return;
       }
 
-      console.warn("Session expired or invalid:", err?.message || err);
-      localStorage.removeItem("lekalo_token");
-      setToken(null);
-      setUser(null);
+      // Preserve visibility of real server (5xx), forbidden (403), or network errors
+      console.error("Failed to verify user session:", err);
+      if (err?.status && err.status >= 400 && err.status < 500) {
+        localStorage.removeItem("lekalo_token");
+        setToken(null);
+        setUser(null);
+      }
     }
   }, []);
 
   useEffect(() => {
     const savedToken = localStorage.getItem("lekalo_token");
     if (savedToken) {
-      setToken(savedToken);
+      // Validate savedToken before exposing it to dependent contexts (e.g. CartProvider)
       fetchCurrentUser(savedToken).finally(() => setIsLoading(false));
     } else {
       setIsLoading(false);

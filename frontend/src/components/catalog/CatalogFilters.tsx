@@ -150,39 +150,39 @@ export function CatalogFilters({
           <button
             type="button"
             onClick={onToggleNewOnly}
-            className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xs border transition-all ${
+            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-all ${
               isNewOnly
                 ? "bg-brand-chocolate text-white border-brand-chocolate shadow-2xs font-semibold"
-                : "bg-white text-brand-chocolate border-brand-beige hover:border-brand-taupe"
+                : "bg-white text-brand-chocolate border-[#EAE4DC] hover:border-brand-taupe"
             }`}
           >
-            <Sparkles className="w-3 h-3 text-brand-beige" />
+            <Sparkles className={`w-3 h-3 ${isNewOnly ? "text-brand-beige" : "text-brand-rose"}`} />
             <span>Новинки</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleBestsellerOnly}
-            className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xs border transition-all ${
+            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-all ${
               isBestsellerOnly
                 ? "bg-brand-rose text-white border-brand-rose shadow-2xs font-semibold"
-                : "bg-white text-brand-chocolate border-brand-beige hover:border-brand-taupe"
+                : "bg-white text-brand-chocolate border-[#EAE4DC] hover:border-brand-taupe"
             }`}
           >
-            <Flame className="w-3 h-3 text-white" />
+            <Flame className={`w-3 h-3 ${isBestsellerOnly ? "text-white" : "text-brand-rose"}`} />
             <span>Хиты продаж</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleDiscountOnly}
-            className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xs border transition-all ${
+            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-all ${
               hasDiscountOnly
                 ? "bg-brand-rose text-white border-brand-rose shadow-2xs font-semibold"
-                : "bg-white text-brand-chocolate border-brand-beige hover:border-brand-taupe"
+                : "bg-white text-brand-chocolate border-[#EAE4DC] hover:border-brand-taupe"
             }`}
           >
-            <Tag className="w-3 h-3 text-white" />
+            <Tag className={`w-3 h-3 ${hasDiscountOnly ? "text-white" : "text-brand-rose"}`} />
             <span>Со скидкой</span>
           </button>
         </div>
@@ -420,7 +420,7 @@ export function CatalogFilters({
   return (
     <>
       {/* DESKTOP SIDEBAR (hidden on mobile < lg) */}
-      <aside className="hidden lg:block w-full bg-white p-5 border border-brand-beige rounded-xs sticky top-28 shadow-2xs">
+      <aside className="hidden lg:block w-full bg-white p-5 border border-[#EAE4DC] rounded-lg sticky top-24 shadow-2xs">
         <div className="flex items-center justify-between border-b border-brand-beige/60 pb-3.5 mb-5">
           <div className="flex items-center space-x-2">
             <Filter className="w-4 h-4 text-brand-chocolate stroke-[1.6]" />

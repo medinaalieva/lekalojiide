@@ -1,59 +1,67 @@
 import React from "react";
 import Link from "next/link";
-import { ShieldCheck, Download, Scissors, BookOpen } from "lucide-react";
+import { ShieldCheck, Download, Ruler, Layers } from "lucide-react";
 import { Logo } from "../ui/Logo";
 
 export function Footer() {
   return (
-    <footer className="bg-[#FAF8F5] text-brand-graphite mt-auto border-t border-[#EFECE6]">
-      {/* 1. Value props banner - Clean, light & minimal */}
-      <div className="border-b border-[#EFECE6] bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+    <footer className="bg-[#FAF8F5] text-brand-graphite mt-auto border-t border-[#EAE4DC]">
+      {/* 1. Platform Value Props Strip */}
+      <div className="border-b border-[#EAE4DC] bg-white">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-9 sm:py-11">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
             <div className="flex items-start space-x-3.5">
-              <Download className="w-5 h-5 text-brand-rose shrink-0 mt-0.5 stroke-[1.5]" />
-              <div>
-                <h4 className="font-sans font-medium text-xs tracking-wider uppercase text-brand-chocolate">
-                  Мгновенный доступ
-                </h4>
-                <p className="text-xs text-brand-graphite/80 mt-1 leading-relaxed">
-                  PDF-файлы для печати A4 и плоттера доступны в личном кабинете сразу после оплаты.
-                </p>
+              <div className="w-9 h-9 rounded-full bg-[#FAF8F5] border border-[#EAE4DC] flex items-center justify-center shrink-0">
+                <Ruler className="w-4 h-4 text-brand-rose stroke-[1.6]" />
               </div>
-            </div>
-
-            <div className="flex items-start space-x-3.5">
-              <Scissors className="w-5 h-5 text-brand-rose shrink-0 mt-0.5 stroke-[1.5]" />
               <div>
-                <h4 className="font-sans font-medium text-xs tracking-wider uppercase text-brand-chocolate">
+                <h4 className="font-sans font-semibold text-xs tracking-wider uppercase text-brand-chocolate">
                   Точная посадка
                 </h4>
-                <p className="text-xs text-brand-graphite/80 mt-1 leading-relaxed">
-                  Профессиональные лекала с припусками на швы и точной градацией размеров 40–60.
+                <p className="text-xs text-brand-graphite/75 mt-1 leading-relaxed">
+                  Лекала с припусками, градацией 40–60 и поддержкой индивидуальных мерок.
                 </p>
               </div>
             </div>
 
             <div className="flex items-start space-x-3.5">
-              <ShieldCheck className="w-5 h-5 text-brand-rose shrink-0 mt-0.5 stroke-[1.5]" />
+              <div className="w-9 h-9 rounded-full bg-[#FAF8F5] border border-[#EAE4DC] flex items-center justify-center shrink-0">
+                <Layers className="w-4 h-4 text-brand-rose stroke-[1.6]" />
+              </div>
               <div>
-                <h4 className="font-sans font-medium text-xs tracking-wider uppercase text-brand-chocolate">
+                <h4 className="font-sans font-semibold text-xs tracking-wider uppercase text-brand-chocolate">
+                  2D-чертежи и 3D-примерка
+                </h4>
+                <p className="text-xs text-brand-graphite/75 mt-1 leading-relaxed">
+                  Профессиональная конструкторская база, проверка объёмов и аккуратная геометрия деталей.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-start space-x-3.5">
+              <div className="w-9 h-9 rounded-full bg-[#FAF8F5] border border-[#EAE4DC] flex items-center justify-center shrink-0">
+                <Download className="w-4 h-4 text-brand-rose stroke-[1.6]" />
+              </div>
+              <div>
+                <h4 className="font-sans font-semibold text-xs tracking-wider uppercase text-brand-chocolate">
+                  PDF A4, плоттер и DXF
+                </h4>
+                <p className="text-xs text-brand-graphite/75 mt-1 leading-relaxed">
+                  Мгновенный доступ в личной библиотеке сразу после оплаты с инструкцией по сборке.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-start space-x-3.5">
+              <div className="w-9 h-9 rounded-full bg-[#FAF8F5] border border-[#EAE4DC] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4 text-brand-rose stroke-[1.6]" />
+              </div>
+              <div>
+                <h4 className="font-sans font-semibold text-xs tracking-wider uppercase text-brand-chocolate">
                   Оплата в сомах (KGS)
                 </h4>
-                <p className="text-xs text-brand-graphite/80 mt-1 leading-relaxed">
-                  Безопасный приём платежей через платёжные шлюзы Кыргызстана и банковские карты.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start space-x-3.5">
-              <BookOpen className="w-5 h-5 text-brand-rose shrink-0 mt-0.5 stroke-[1.5]" />
-              <div>
-                <h4 className="font-sans font-medium text-xs tracking-wider uppercase text-brand-chocolate">
-                  Пошаговый гид
-                </h4>
-                <p className="text-xs text-brand-graphite/80 mt-1 leading-relaxed">
-                  К каждому изделию прилагается подробная инструкция по пошиву и сборке листов.
+                <p className="text-xs text-brand-graphite/75 mt-1 leading-relaxed">
+                  Безопасная оплата и бессрочное хранение всех купленных выкроек в личном кабинете.
                 </p>
               </div>
             </div>
@@ -61,14 +69,14 @@ export function Footer() {
         </div>
       </div>
 
-      {/* 2. Main footer links */}
+      {/* 2. Main Footer Links */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-8 lg:gap-12">
           {/* Brand info */}
           <div className="space-y-4">
             <Logo variant="horizontal" size="md" withSlogan />
             <p className="text-xs text-brand-graphite/75 leading-relaxed max-w-xs pt-1">
-              Онлайн-магазин современных выкроек одежды для самостоятельного пошива. Понятные выкройки, аккуратные материалы и безупречный цифровой опыт.
+              Современная платформа цифровых выкроек и онлайн-конструирования одежды. Готовые PDF-модели, точная посадка и удобная личная библиотека.
             </p>
           </div>
 
@@ -133,6 +141,11 @@ export function Footer() {
                 </Link>
               </li>
               <li>
+                <Link href="/#how-it-works" className="hover:text-brand-chocolate transition-colors">
+                  Как работает платформа
+                </Link>
+              </li>
+              <li>
                 <Link href="/delivery" className="hover:text-brand-chocolate transition-colors">
                   Инструкция по печати A4/Плоттер
                 </Link>
@@ -176,10 +189,10 @@ export function Footer() {
           </div>
         </div>
 
-        {/* Bottom copyright line and legal links */}
-        <div className="mt-12 pt-6 border-t border-[#EAE5DC] flex flex-col md:flex-row items-center justify-between text-xs text-brand-graphite/60 gap-4">
-          <p>© {new Date().getFullYear()} LEKALOZHIYDE. Все права защищены.</p>
-          <div className="flex flex-wrap gap-4 text-xs text-brand-graphite/70">
+        {/* Bottom copyright line */}
+        <div className="mt-12 pt-6 border-t border-[#E6DFD6] flex flex-col md:flex-row items-center justify-between text-xs text-brand-graphite/65 gap-4">
+          <p>© {new Date().getFullYear()} LEKALO ZHIIDE. Все права защищены.</p>
+          <div className="flex flex-wrap justify-center gap-4 text-xs text-brand-graphite/75">
             <Link href="/terms" className="hover:text-brand-chocolate transition-colors">
               Оферта
             </Link>
@@ -196,7 +209,10 @@ export function Footer() {
               Контакты
             </Link>
           </div>
-          <p className="italic font-serif text-brand-chocolate/80" style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}>
+          <p
+            className="italic font-serif text-brand-chocolate/80"
+            style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}
+          >
             Твоя идея. Твоя форма.
           </p>
         </div>

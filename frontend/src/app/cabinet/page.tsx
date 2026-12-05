@@ -7,6 +7,7 @@ import { useAuth } from "../../lib/auth-context";
 import { Order } from "../../types";
 import { api } from "../../lib/api";
 import { Button } from "../../components/ui/Button";
+import { CabinetNav } from "../../components/cabinet/CabinetNav";
 import {
   User,
   Package,
@@ -29,7 +30,7 @@ export default function CabinetPage() {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      router.push("/login");
+      router.push("/login?redirect=/cabinet");
     }
   }, [user, authLoading, router]);
 
@@ -91,10 +92,11 @@ export default function CabinetPage() {
   };
 
   return (
-    <div className="bg-atelier-surface min-h-screen py-10">
+    <div className="bg-[#FAF8F5] min-h-screen py-10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <CabinetNav />
         {user.role === "ADMIN" && (
-          <div className="mb-6 p-4 bg-brand-chocolate text-white rounded-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
+          <div className="mb-6 p-4 bg-brand-chocolate text-white rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
             <div className="flex items-center space-x-3 text-xs">
               <ShieldCheck className="w-5 h-5 text-brand-rose shrink-0" />
               <span>

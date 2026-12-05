@@ -353,29 +353,13 @@ function CatalogContent() {
         };
       }>(`/api/v1/catalog/products?${params.toString()}`);
 
-      if (res.success && res.data && res.data.length > 0) {
+      if (res.success && Array.isArray(res.data)) {
         setProducts(res.data);
-        if (res.pagination) {
-          setTotalPages(res.pagination.totalPages || 1);
-          setTotalCount(res.pagination.totalItems || res.data.length);
-        }
+        setTotalPages(res.pagination?.totalPages || 1);
+        setTotalCount(res.pagination?.totalItems ?? res.data.length);
       } else {
-        // Apply client filtering on verified fallback items
-        let filtered = [...FALLBACK_PRODUCTS];
-        if (selectedCategorySlug) {
-          filtered = filtered.filter((p) => {
-            const cat = (p.category as any)?.slug || "";
-            return cat.includes(selectedCategorySlug) || selectedCategorySlug.includes(cat);
-          });
-        }
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase();
-          filtered = filtered.filter((p) => p.title.toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q));
-        }
-        if (isNewOnly) filtered = filtered.filter((p) => p.isNew);
-        if (isBestsellerOnly) filtered = filtered.filter((p) => p.isBestseller);
-        setProducts(filtered);
-        setTotalCount(filtered.length);
+        setProducts([]);
+        setTotalCount(0);
         setTotalPages(1);
       }
     } catch (err: any) {
@@ -483,35 +467,67 @@ function CatalogContent() {
     <div className="bg-white min-h-screen py-8 lg:py-12">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
-        <div className="border-b border-[#EFECE6] pb-5 mb-6">
+        <div className="border-b border-[#EAE4DC] pb-5 mb-5">
           <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
             <h1
               className="font-serif text-2xl sm:text-3xl font-normal text-brand-chocolate tracking-tight"
               style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}
             >
-              {activeCategory ? activeCategory.title || activeCategory.name : "Каталог цифровых выкроек"}
+              {activeCategory ? activeCategory.title || activeCategory.name : "Каталог выкроек"}
             </h1>
             <span className="text-xs text-[#8C7E75]">
-              Найдено: <strong className="font-medium text-brand-chocolate">{totalCount}</strong>
+              Найдено моделей: <strong className="font-semibold text-brand-chocolate">{totalCount}</strong>
             </span>
           </div>
           <p className="text-xs sm:text-sm text-brand-graphite/75 mt-1.5 max-w-2xl">
-            Выкройки с припусками на швы 1 см, инструкцией по пошиву и форматами A4 и плоттер.
+            Готовые цифровые выкройки с припусками 1 см, инструкцией по пошиву и форматами A4, плоттер и DXF.
           </p>
+
+          {/* Quick Category Pills Bar (1-click browsing) */}
+          <div className="mt-4 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+            <button
+              type="button"
+              onClick={() => handleSelectCategorySlug("")}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all border ${
+                !selectedCategorySlug
+                  ? "bg-brand-chocolate text-white border-brand-chocolate"
+                  : "bg-[#FAF8F5] text-brand-graphite border-[#EAE4DC] hover:border-brand-chocolate/50"
+              }`}
+            >
+              Все модели
+            </button>
+            {categories.map((cat) => {
+              const isSelected = selectedCategorySlug === cat.slug;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => handleSelectCategorySlug(isSelected ? "" : cat.slug)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all border ${
+                    isSelected
+                      ? "bg-brand-chocolate text-white border-brand-chocolate"
+                      : "bg-[#FAF8F5] text-brand-graphite border-[#EAE4DC] hover:border-brand-chocolate/50"
+                  }`}
+                >
+                  {cat.title || cat.name}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Search & Mobile Filter Controls */}
-        <div className="bg-[#FAF8F5] border border-[#EFECE6] rounded-xs p-3 mb-6">
+        <div className="bg-[#FAF8F5] border border-[#EAE4DC] rounded-lg p-3 mb-6">
           <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
             {/* Search Input */}
             <div className="relative flex-1">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#8C7E75] stroke-[1.5]" />
+              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8C7E75] stroke-[1.6]" />
               <input
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Поиск по названию (Пальто, Рубашка, Жакет)..."
-                className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm border border-[#E0DBD1] rounded-xs bg-white text-brand-chocolate placeholder-[#A58E80] focus:outline-none focus:border-brand-chocolate transition-colors"
+                placeholder="Поиск по названию выкройки..."
+                className="w-full min-h-[44px] pl-10 pr-8 py-2.5 text-sm border border-[#DFD8CE] rounded-md bg-white text-brand-chocolate placeholder-[#A58E80] focus:outline-none focus:border-brand-chocolate focus:ring-2 focus:ring-brand-chocolate/10 transition-all"
               />
               {searchInput && (
                 <button
@@ -533,7 +549,7 @@ function CatalogContent() {
               <button
                 type="button"
                 onClick={() => setIsMobileDrawerOpen(true)}
-                className="lg:hidden flex-1 sm:flex-initial inline-flex items-center justify-center space-x-2 px-3.5 py-2 border border-[#E0DBD1] bg-white rounded-xs text-xs font-medium text-brand-chocolate hover:bg-[#F5EFE6] transition-colors"
+                className="lg:hidden flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center space-x-2 px-3.5 py-2.5 border border-[#DFD8CE] bg-white rounded-md text-xs font-medium text-brand-chocolate hover:bg-[#F5EFE6] transition-colors"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>Фильтры</span>
@@ -553,7 +569,7 @@ function CatalogContent() {
                     setSort(e.target.value);
                     setPage(1);
                   }}
-                  className="w-full text-xs border border-[#E0DBD1] rounded-xs px-2.5 py-2 bg-white text-brand-chocolate focus:outline-none focus:border-brand-chocolate cursor-pointer"
+                  className="w-full min-h-[44px] text-xs sm:text-sm border border-[#DFD8CE] rounded-md px-3 py-2.5 bg-white text-brand-chocolate focus:outline-none focus:border-brand-chocolate cursor-pointer"
                 >
                   <option value="newest">Сначала новые</option>
                   <option value="price_asc">Сначала дешевле</option>

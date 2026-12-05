@@ -153,12 +153,36 @@ interface CompletenessRow {
   sizes: CompletenessCell[];
 }
 
+interface FormatSummary {
+  total: number;
+  ready: number;
+  uploaded: number;
+  missing: number;
+}
+
+interface InstructionReadinessStatus {
+  isAvailable: boolean;
+  reason?: string;
+  message?: string;
+  instructionId?: string;
+  version?: number;
+  fileName?: string;
+  fileSizeBytes?: number;
+  createdAt?: string | null;
+}
+
 interface ProductReadiness {
   status: "NO_FILES" | "PARTIALLY_PREPARED" | "READY_FOR_PUBLICATION" | "PUBLISHED" | string;
   totalVariants: number;
   preparedVariants: number;
+  uploadedVariants?: number;
   missingVariants: number;
   completionPercent: number;
+  a4Summary?: FormatSummary;
+  plotterSummary?: FormatSummary;
+  instructionStatus?: InstructionReadinessStatus;
+  blockingReasons?: Array<{ code: string; message: string }>;
+  isReadyForSale?: boolean;
   matrix: CompletenessRow[];
 }
 
@@ -1230,59 +1254,102 @@ export default function ProductFilesPage({
       return;
     }
 
+    const MAX_BATCH_TOTAL_BYTES = 150 * 1024 * 1024; // 150 МБ суммарно на партию
+    const MAX_CHUNK_RAW_BYTES = 35 * 1024 * 1024; // 35 МБ raw (~47 МБ Base64 JSON) < 55 МБ Fastify bodyLimit
+    const totalBatchBytes = validItems.reduce((sum, item) => sum + item.file.size, 0);
+    if (totalBatchBytes > MAX_BATCH_TOTAL_BYTES) {
+      alert(
+        `Суммарный размер партии (${Math.round(totalBatchBytes / (1024 * 1024))} МБ) превышает лимит 150 МБ.`
+      );
+      return;
+    }
+
     setIsBulkUploading(true);
     setBulkReport(null);
 
     try {
-      const uploadPayloadItems = await Promise.all(
-        validItems.map(async (item) => {
-          const base64 = await readFileAsBase64(item.file);
-          return {
-            fileName: item.expectedFileName || item.fileName,
-            fileBase64: base64,
-            variantId: item.matchedVariant?.id,
-            allowOverwrite: item.allowOverwrite,
-            changelog: bulkChangelog.trim() || undefined,
+      // Разбиваем партию на последовательные чанки <= 35 МБ raw (<= ~47 МБ Base64 JSON),
+      // чтобы безопасно поддерживать партии до 150 МБ при ограниченном Fastify bodyLimit (55 МБ)
+      const chunks: typeof validItems[] = [];
+      let currentChunk: typeof validItems = [];
+      let currentChunkBytes = 0;
+
+      for (const item of validItems) {
+        if (currentChunk.length > 0 && currentChunkBytes + item.file.size > MAX_CHUNK_RAW_BYTES) {
+          chunks.push(currentChunk);
+          currentChunk = [];
+          currentChunkBytes = 0;
+        }
+        currentChunk.push(item);
+        currentChunkBytes += item.file.size;
+      }
+      if (currentChunk.length > 0) {
+        chunks.push(currentChunk);
+      }
+
+      let aggTotal = 0;
+      let aggSuccessful = 0;
+      let aggFailed = 0;
+      const aggResults: Array<{
+        fileName: string;
+        variantId?: string;
+        sku?: string;
+        status: "SUCCESS" | "REJECTED";
+        versionNumber?: number;
+        errorCode?: string;
+        errorMessage?: string;
+      }> = [];
+
+      for (const chunk of chunks) {
+        const uploadPayloadItems = await Promise.all(
+          chunk.map(async (item) => {
+            const base64 = await readFileAsBase64(item.file);
+            return {
+              fileName: item.expectedFileName || item.fileName,
+              fileBase64: base64,
+              variantId: item.matchedVariant?.id,
+              allowOverwrite: item.allowOverwrite,
+              changelog: bulkChangelog.trim() || undefined,
+            };
+          })
+        );
+
+        const res = await api.post<{
+          success: boolean;
+          data: {
+            total: number;
+            successful: number;
+            failed: number;
+            results: typeof aggResults;
           };
-        })
-      );
+        }>("/api/v1/admin/storage/upload-patterns-bulk", {
+          productId: product.id,
+          items: uploadPayloadItems,
+        });
 
-      const res = await api.post<{
-        success: boolean;
-        data: {
-          total: number;
-          successful: number;
-          failed: number;
-          results: Array<{
-            fileName: string;
-            variantId?: string;
-            sku?: string;
-            status: "SUCCESS" | "REJECTED";
-            versionNumber?: number;
-            errorCode?: string;
-            errorMessage?: string;
-          }>;
-        };
-      }>("/api/v1/admin/storage/upload-patterns-bulk", {
-        productId: product.id,
-        items: uploadPayloadItems,
-      });
+        if (res.success && res.data) {
+          aggTotal += res.data.total;
+          aggSuccessful += res.data.successful;
+          aggFailed += res.data.failed;
+          aggResults.push(...res.data.results);
+        }
+      }
 
-      if (res.success && res.data) {
+      if (aggTotal > 0) {
         setBulkReport({
-          total: res.data.total,
-          successful: res.data.successful,
-          failed: res.data.failed,
+          total: aggTotal,
+          successful: aggSuccessful,
+          failed: aggFailed,
         });
 
         const serverResultsMap = new Map<string, any>();
-        for (const r of res.data.results) {
+        for (const r of aggResults) {
           serverResultsMap.set(r.fileName, r);
         }
 
         setBulkFiles((prev) =>
           prev.map((item) => {
-            const serverRes = serverResultsMap.get(item.fileName);
+            const serverRes = serverResultsMap.get(item.expectedFileName || item.fileName) || serverResultsMap.get(item.fileName);
             if (serverRes) {
               return {
                 ...item,
@@ -1366,9 +1433,9 @@ export default function ProductFilesPage({
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12">
       {/* Шапка карточки товара */}
-      <div className="bg-white border border-atelier-border rounded-sm p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center space-x-3 text-xs mb-2">
+      <div className="bg-white border border-atelier-border rounded-sm p-4 sm:p-6 shadow-sm flex flex-col gap-4 overflow-hidden">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs mb-1">
             <Link
               href="/admin/products"
               className="text-atelier-muted hover:text-brand-950 flex items-center"
@@ -1386,18 +1453,18 @@ export default function ProductFilesPage({
             </Link>
           </div>
 
-          <div className="flex items-center space-x-3">
-            <h1 className="font-serif text-2xl font-bold text-brand-950">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <h1 className="font-serif text-xl sm:text-2xl font-bold text-brand-950 break-words">
               {product.title}
             </h1>
-            <Badge variant={product.isActive ? "success" : "neutral"}>
+            <Badge variant={product.isActive ? "success" : "neutral"} className="shrink-0">
               {product.isActive ? "Опубликована" : "В черновиках"}
             </Badge>
           </div>
 
-          <p className="text-xs text-atelier-muted">
+          <p className="text-xs text-atelier-muted leading-relaxed break-words">
             Категория: <span className="text-brand-950 font-medium">{product.category?.title}</span> •
-            Slug: <code className="bg-atelier-surface px-1.5 py-0.5 rounded text-[11px] font-mono">{product.slug}</code> •
+            Slug: <code className="bg-atelier-surface px-1.5 py-0.5 rounded text-[11px] font-mono break-all">{product.slug}</code> •
             Базовая цена: <span className="font-semibold text-brand-950">{Number(product.basePrice).toLocaleString("ru-RU")} KGS</span>
             {product.bundlePrice && (
               <> • Комплект ALL: <span className="font-semibold text-brand-950">{Number(product.bundlePrice).toLocaleString("ru-RU")} KGS</span></>
@@ -1406,60 +1473,60 @@ export default function ProductFilesPage({
         </div>
 
         {/* Переключатель вкладок */}
-        <div className="flex border border-atelier-border rounded-sm p-1 bg-atelier-surface shrink-0">
+        <div className="flex flex-wrap gap-1 border border-atelier-border rounded-sm p-1 bg-atelier-surface w-full">
           <button
             onClick={() => setActiveTab("patterns")}
-            className={`min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 ${
+            className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 whitespace-nowrap ${
               activeTab === "patterns"
                 ? "bg-white text-brand-950 shadow-sm"
                 : "text-atelier-muted hover:text-brand-950"
             }`}
           >
-            <FileText className="w-4 h-4 text-brand-700" />
-            <span>PDF-выкройки ({variantsWithFile.length}/{totalVariants})</span>
+            <FileText className="w-4 h-4 text-brand-700 shrink-0" />
+            <span>PDF-выкройки ({product.readiness?.preparedVariants ?? variantsWithFile.length}/{totalVariants})</span>
           </button>
           <button
             onClick={() => setActiveTab("images")}
-            className={`min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 ${
+            className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 whitespace-nowrap ${
               activeTab === "images"
                 ? "bg-white text-brand-950 shadow-sm"
                 : "text-atelier-muted hover:text-brand-950"
             }`}
           >
-            <ImageIcon className="w-4 h-4 text-brand-700" />
+            <ImageIcon className="w-4 h-4 text-brand-700 shrink-0" />
             <span>Фотографии ({product.images?.length || 0})</span>
           </button>
           <button
             onClick={() => setActiveTab("instructions")}
-            className={`min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 ${
+            className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 whitespace-nowrap ${
               activeTab === "instructions"
                 ? "bg-white text-brand-950 shadow-sm"
                 : "text-atelier-muted hover:text-brand-950"
             }`}
           >
-            <BookOpen className="w-4 h-4 text-brand-700" />
+            <BookOpen className="w-4 h-4 text-brand-700 shrink-0" />
             <span>Инструкции ({product.instructions?.length || 0})</span>
           </button>
           <button
             onClick={() => setActiveTab("drawings")}
-            className={`min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 ${
+            className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 whitespace-nowrap ${
               activeTab === "drawings"
                 ? "bg-white text-brand-950 shadow-sm"
                 : "text-atelier-muted hover:text-brand-950"
             }`}
           >
-            <Compass className="w-4 h-4 text-brand-700" />
+            <Compass className="w-4 h-4 text-brand-700 shrink-0" />
             <span>Чертежи ({technicalDrawingsList.length})</span>
           </button>
           <button
             onClick={() => setActiveTab("3d")}
-            className={`min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 ${
+            className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-2 text-xs font-semibold rounded-sm transition-all flex items-center space-x-1.5 whitespace-nowrap ${
               activeTab === "3d"
                 ? "bg-white text-brand-950 shadow-sm"
                 : "text-atelier-muted hover:text-brand-950"
             }`}
           >
-            <Box className="w-4 h-4 text-[#B77D78]" />
+            <Box className="w-4 h-4 text-[#B77D78] shrink-0" />
             <span>3D-модели ({models3dList.length})</span>
           </button>
         </div>
@@ -1529,42 +1596,111 @@ export default function ProductFilesPage({
               </div>
             </div>
 
-            {/* Метрики готовности */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="bg-atelier-surface p-3.5 rounded-sm border border-atelier-border/60">
-                <div className="text-[11px] text-atelier-muted">Всего вариантов в сетке</div>
-                <div className="text-xl font-serif font-bold text-brand-950 mt-1">{totalVariants}</div>
-                <div className="text-[10px] text-atelier-muted mt-0.5">Размеры 40–54 × Роста 158–176</div>
+            {/* Метрики готовности (TASK 51: строгая серверная сводка 16 вариантов + 8 A4 + 8 Плоттер + Инструкция) */}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-brand-950">
+                  Прогресс готовности:{" "}
+                  <span className="font-mono text-brand-700">
+                    {product.readiness?.preparedVariants ?? 0}/{product.readiness?.totalVariants ?? totalVariants} вариантов проверены
+                  </span>
+                  {typeof product.readiness?.uploadedVariants === "number" &&
+                    product.readiness.uploadedVariants > (product.readiness?.preparedVariants ?? 0) && (
+                      <span className="ml-2 text-blue-700">
+                        (загружено {product.readiness.uploadedVariants}, ожидают физической проверки 1:1)
+                      </span>
+                    )}
+                </span>
+                <span className="text-[11px] font-mono text-atelier-muted">
+                  {product.readiness?.completionPercent ?? bundleCompletionPercent}%
+                </span>
               </div>
 
-              <div className="bg-emerald-50/50 p-3.5 rounded-sm border border-emerald-200">
-                <div className="text-[11px] text-emerald-800 font-medium">Загружено и проверено</div>
-                <div className="text-xl font-serif font-bold text-emerald-950 mt-1">{variantsWithFile.length}</div>
-                <div className="text-[10px] text-emerald-700 mt-0.5">Валидные PDF ISO 32000-1</div>
+              <div className="w-full bg-atelier-border h-2 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-500 ${
+                    (product.readiness?.completionPercent ?? bundleCompletionPercent) === 100 &&
+                    product.readiness?.instructionStatus?.isAvailable
+                      ? "bg-emerald-600"
+                      : (product.readiness?.completionPercent ?? bundleCompletionPercent) > 0
+                      ? "bg-amber-500"
+                      : "bg-neutral-300"
+                  }`}
+                  style={{ width: `${product.readiness?.completionPercent ?? bundleCompletionPercent}%` }}
+                />
               </div>
 
-              <div className="bg-amber-50/50 p-3.5 rounded-sm border border-amber-200">
-                <div className="text-[11px] text-amber-800 font-medium">Ожидается от конструктора</div>
-                <div className="text-xl font-serif font-bold text-amber-950 mt-1">{variantsMissingFile.length}</div>
-                <div className="text-[10px] text-amber-700 mt-0.5">В статусе «В подготовке»</div>
-              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="bg-atelier-surface p-3.5 rounded-sm border border-atelier-border/60">
+                  <div className="text-[11px] text-atelier-muted">Всего вариантов (сетка)</div>
+                  <div className="text-xl font-serif font-bold text-brand-950 mt-1">
+                    {product.readiness?.preparedVariants ?? 0} / {product.readiness?.totalVariants ?? totalVariants}
+                  </div>
+                  <div className="text-[10px] text-atelier-muted mt-0.5">
+                    Загружено: {product.readiness?.uploadedVariants ?? variantsWithFile.length} • Проверено: {product.readiness?.preparedVariants ?? 0}
+                  </div>
+                </div>
 
-              <div className="bg-atelier-surface p-3.5 rounded-sm border border-atelier-border/60">
-                <div className="text-[11px] text-atelier-muted">Процент готовности</div>
-                <div className="text-xl font-serif font-bold text-brand-950 mt-1">{bundleCompletionPercent}%</div>
-                <div className="w-full bg-atelier-border h-1.5 rounded-full mt-2 overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-500 ${
-                      bundleCompletionPercent === 100
-                        ? "bg-emerald-600"
-                        : bundleCompletionPercent > 0
-                        ? "bg-amber-500"
-                        : "bg-neutral-300"
-                    }`}
-                    style={{ width: `${bundleCompletionPercent}%` }}
-                  />
+                <div className="bg-atelier-surface p-3.5 rounded-sm border border-atelier-border/60">
+                  <div className="text-[11px] text-atelier-muted">Формат A4 (принтер)</div>
+                  <div className="text-xl font-serif font-bold text-brand-950 mt-1">
+                    {product.readiness?.a4Summary?.ready ?? 0} / {product.readiness?.a4Summary?.total ?? 8}
+                  </div>
+                  <div className="text-[10px] text-atelier-muted mt-0.5">
+                    Загружено: {product.readiness?.a4Summary?.uploaded ?? 0} • Ожидается: {product.readiness?.a4Summary?.missing ?? 8}
+                  </div>
+                </div>
+
+                <div className="bg-atelier-surface p-3.5 rounded-sm border border-atelier-border/60">
+                  <div className="text-[11px] text-atelier-muted">Формат PLOTTER_900</div>
+                  <div className="text-xl font-serif font-bold text-brand-950 mt-1">
+                    {product.readiness?.plotterSummary?.ready ?? 0} / {product.readiness?.plotterSummary?.total ?? 8}
+                  </div>
+                  <div className="text-[10px] text-atelier-muted mt-0.5">
+                    Загружено: {product.readiness?.plotterSummary?.uploaded ?? 0} • Ожидается: {product.readiness?.plotterSummary?.missing ?? 8}
+                  </div>
+                </div>
+
+                <div
+                  className={`p-3.5 rounded-sm border ${
+                    product.readiness?.instructionStatus?.isAvailable
+                      ? "bg-emerald-50/60 border-emerald-200"
+                      : "bg-rose-50/70 border-rose-200"
+                  }`}
+                >
+                  <div className="text-[11px] font-medium text-brand-950">Инструкция по пошиву (PDF)</div>
+                  <div className="text-base font-serif font-bold mt-1 flex items-center gap-1.5">
+                    {product.readiness?.instructionStatus?.isAvailable ? (
+                      <span className="text-emerald-900">Готова (v{product.readiness.instructionStatus.version})</span>
+                    ) : (
+                      <span className="text-rose-900">Отсутствует (0/1)</span>
+                    )}
+                  </div>
+                  <div className="text-[10px] mt-0.5 text-atelier-muted">
+                    {product.readiness?.instructionStatus?.isAvailable
+                      ? product.readiness.instructionStatus.fileName
+                      : "Обязательна для Purchase Guard"}
+                  </div>
                 </div>
               </div>
+
+              {/* Причины блокировки Purchase Guard (backend-driven) */}
+              {product.readiness?.blockingReasons && product.readiness.blockingReasons.length > 0 && (
+                <div className="bg-rose-50/70 border border-rose-200 rounded-sm p-3.5 space-y-1.5">
+                  <div className="text-xs font-bold text-rose-950 flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>Причины блокировки Purchase Guard (серверная проверка):</span>
+                  </div>
+                  <ul className="list-disc list-inside text-xs text-rose-900 space-y-0.5">
+                    {product.readiness.blockingReasons.map((br, idx) => (
+                      <li key={`${br.code}-${idx}`}>
+                        <span className="font-mono text-[10px] bg-rose-100 px-1 py-0.5 rounded mr-1.5">{br.code}</span>
+                        <span>{br.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1907,26 +2043,34 @@ export default function ProductFilesPage({
                             </td>
 
                             <td className="py-2.5 px-3">
-                              <span className="font-mono px-2 py-0.5 rounded text-[11px] bg-white border border-atelier-border font-medium">
+                              <span className="font-mono px-2 py-0.5 rounded text-[11px] bg-white border border-atelier-border font-medium whitespace-nowrap inline-block">
                                 {v.format?.code === "A4" ? "A4 (принтер)" : "Плоттер 900 мм"}
                               </span>
                             </td>
 
                             <td className="py-2.5 px-3">
                               {!hasFile ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded border border-amber-300">
-                                  <AlertCircle className="w-3 h-3 text-amber-600" />
-                                  Ожидается
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded border border-amber-300 whitespace-nowrap">
+                                  <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
+                                  Нет файла
+                                </span>
+                              ) : (v as any).readinessState === "VALIDATION_ERROR" ? (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-rose-800 bg-rose-100/80 px-2 py-0.5 rounded border border-rose-300 whitespace-nowrap"
+                                  title={(v as any).readinessMessage || "Ошибка проверки файла"}
+                                >
+                                  <AlertCircle className="w-3 h-3 text-rose-600 shrink-0" />
+                                  Ошибка проверки
                                 </span>
                               ) : isVerified ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded border border-emerald-300">
-                                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                  Верифицирован
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded border border-emerald-300 whitespace-nowrap">
+                                  <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                  {product.readiness?.instructionStatus?.isAvailable ? "Готов к продаже" : "Проверен"}
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-blue-800 bg-blue-100/80 px-2 py-0.5 rounded border border-blue-300">
-                                  <AlertTriangle className="w-3 h-3 text-blue-600" />
-                                  Загружен (Проверка)
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-blue-800 bg-blue-100/80 px-2 py-0.5 rounded border border-blue-300 whitespace-nowrap">
+                                  <AlertTriangle className="w-3 h-3 text-blue-600 shrink-0" />
+                                  Ожидает физической проверки
                                 </span>
                               )}
                             </td>

@@ -77,7 +77,7 @@ export default function AdminLayout({
               </Button>
             </Link>
             {!user && (
-              <Link href="/login?redirect=/admin" className="w-full sm:w-auto">
+              <Link href={`/login?redirect=${encodeURIComponent(pathname || "/admin")}`} className="w-full sm:w-auto">
                 <Button className="w-full text-xs">
                   <Lock className="w-4 h-4 mr-2" /> Войти как администратор
                 </Button>
@@ -125,7 +125,7 @@ export default function AdminLayout({
         {/* Admin Navigation Tabs */}
         <div className="bg-brand-900/60 border-t border-brand-900/80">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <nav className="flex space-x-1 sm:space-x-4 overflow-x-auto py-1 scrollbar-none">
+            <nav className="flex flex-wrap gap-1 sm:gap-1.5 py-1.5">
               {ADMIN_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive =
@@ -137,13 +137,13 @@ export default function AdminLayout({
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`inline-flex items-center min-h-[44px] sm:min-h-0 space-x-2 px-3 py-2 text-xs uppercase tracking-wider rounded-sm transition-colors whitespace-nowrap ${
+                    className={`inline-flex items-center min-h-[38px] sm:min-h-0 space-x-1.5 px-2.5 py-1.5 text-[11px] uppercase tracking-wider rounded-sm transition-colors whitespace-nowrap ${
                       isActive
                         ? "bg-white text-brand-950 font-semibold shadow-sm"
                         : "text-brand-200 hover:text-white hover:bg-brand-800/60"
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
                     <span>{item.label}</span>
                   </Link>
                 );

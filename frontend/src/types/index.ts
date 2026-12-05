@@ -174,6 +174,13 @@ export interface Product {
   fabricRequirements?: string | null;
   measurementsInfo?: string;
   variants?: ProductVariant[];
+  bundleAvailability?: {
+    isAvailable: boolean;
+    totalVariantsCount: number;
+    availableVariantsCount: number;
+    reason?: string;
+    message?: string;
+  };
   instructions?: ProductInstruction[];
   technicalDrawings?: ProductTechnicalDrawing[];
   models3d?: ProductModel3D[];
@@ -191,7 +198,7 @@ export interface CatalogFilters {
 
 export interface CartItem {
   id: string;
-  variantId: string;
+  variantId?: string | null;
   productId?: string;
   title?: string;
   slug?: string;
@@ -205,6 +212,9 @@ export interface CartItem {
   originalPrice?: number;
   isDiscountActive?: boolean;
   isBundle?: boolean;
+  isFullBundle?: boolean;
+  bundleVariantsCount?: number;
+  bundleLabel?: string;
   currency?: string;
   isAvailable?: boolean;
   createdAt?: string;

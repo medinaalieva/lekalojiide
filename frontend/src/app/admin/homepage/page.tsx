@@ -74,6 +74,18 @@ interface HomepageConfigData {
   };
 }
 
+interface HeroValidationState {
+  isValid: boolean;
+  productExists: boolean;
+  productIsPublished: boolean;
+  linkedProductTitle: string | null;
+  linkedProductSlug: string | null;
+  imageSpecified: boolean;
+  imageAccessible: boolean;
+  imageStatusCode: number | null;
+  warnings: string[];
+}
+
 export default function AdminHomepageManagementPage() {
   const [activeTab, setActiveTab] = useState<"hero" | "sections" | "banner">("hero");
   const [isLoading, setIsLoading] = useState(true);
@@ -82,6 +94,7 @@ export default function AdminHomepageManagementPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const [products, setProducts] = useState<AdminProductOption[]>([]);
+  const [heroValidation, setHeroValidation] = useState<HeroValidationState | null>(null);
   const [productSearch, setProductSearch] = useState("");
 
   // Hero state
@@ -126,12 +139,17 @@ export default function AdminHomepageManagementPage() {
     try {
       const res = await api.get<{
         success: boolean;
-        data: { config: HomepageConfigData; products: AdminProductOption[] };
+        data: {
+          config: HomepageConfigData;
+          products: AdminProductOption[];
+          heroValidation?: HeroValidationState;
+        };
       }>("/api/v1/admin/homepage");
 
       if (res && res.success && res.data) {
-        const { config, products: prodList } = res.data;
+        const { config, products: prodList, heroValidation: serverHeroVal } = res.data;
         setProducts(prodList || []);
+        setHeroValidation(serverHeroVal || null);
 
         if (config?.heroFeatured) {
           const h = config.heroFeatured;
@@ -413,7 +431,74 @@ export default function AdminHomepageManagementPage() {
       {/* TAB 1: HERO FEATURED                                                */}
       {/* =================================================================== */}
       {activeTab === "hero" && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="space-y-6">
+          {/* Server-Side Hero Featured Health Check Banner (Read-only warning, never auto-modifies config) */}
+          {heroValidation && (
+            <div
+              className={`p-4 sm:p-5 rounded-sm border ${
+                heroValidation.isValid
+                  ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
+                  : "bg-amber-50 border-amber-300 text-amber-950"
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-current/10">
+                <div className="flex items-center space-x-2">
+                  {heroValidation.isValid ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+                  )}
+                  <h3 className="text-xs sm:text-sm font-bold">
+                    {heroValidation.isValid
+                      ? "Конфигурация Hero Featured валидна"
+                      : "Обнаружены проблемы в опубликованной конфигурации Hero Featured"}
+                  </h3>
+                </div>
+                <span className="text-[11px] opacity-80">
+                  Проверка выполняется автоматически без изменения настроек
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 text-xs">
+                <div className="bg-white/80 rounded px-3 py-2 border border-current/10">
+                  <span className="text-[10px] uppercase tracking-wider opacity-70 block">Товар в БД</span>
+                  <strong className={heroValidation.productExists ? "text-emerald-700" : "text-red-700"}>
+                    {heroValidation.productExists ? "Существует" : "Не найден (404)"}
+                  </strong>
+                </div>
+                <div className="bg-white/80 rounded px-3 py-2 border border-current/10">
+                  <span className="text-[10px] uppercase tracking-wider opacity-70 block">Публикация</span>
+                  <strong className={heroValidation.productIsPublished ? "text-emerald-700" : "text-red-700"}>
+                    {heroValidation.productIsPublished ? "Опубликован" : "Не опубликован"}
+                  </strong>
+                </div>
+                <div className="bg-white/80 rounded px-3 py-2 border border-current/10">
+                  <span className="text-[10px] uppercase tracking-wider opacity-70 block">URL фото</span>
+                  <strong className={heroValidation.imageSpecified ? "text-emerald-700" : "text-red-700"}>
+                    {heroValidation.imageSpecified ? "Указан" : "Отсутствует"}
+                  </strong>
+                </div>
+                <div className="bg-white/80 rounded px-3 py-2 border border-current/10">
+                  <span className="text-[10px] uppercase tracking-wider opacity-70 block">Доступность фото</span>
+                  <strong className={heroValidation.imageAccessible ? "text-emerald-700" : "text-red-700"}>
+                    {heroValidation.imageAccessible
+                      ? `Доступно (${heroValidation.imageStatusCode || 200})`
+                      : `Недоступно${heroValidation.imageStatusCode ? ` (HTTP ${heroValidation.imageStatusCode})` : ""}`}
+                  </strong>
+                </div>
+              </div>
+
+              {heroValidation.warnings.length > 0 && (
+                <ul className="mt-3 space-y-1 text-xs list-disc list-inside text-amber-900">
+                  {heroValidation.warnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Settings form - 7 cols */}
           <div className="lg:col-span-7 bg-white border border-atelier-border rounded-sm p-6 space-y-6 shadow-xs">
             <div className="flex items-center justify-between pb-4 border-b border-atelier-border">
@@ -772,6 +857,7 @@ export default function AdminHomepageManagementPage() {
                 <span className="font-medium text-brand-900">Припуски 1 см заложены</span>
               </div>
             </div>
+          </div>
           </div>
         </div>
       )}

@@ -7,6 +7,7 @@ import { useAuth } from "../../../lib/auth-context";
 import { PurchaseEntitlement, DownloadUrlResponse } from "../../../types";
 import { api } from "../../../lib/api";
 import { Button } from "../../../components/ui/Button";
+import { CabinetNav } from "../../../components/cabinet/CabinetNav";
 import {
   Download,
   FileText,
@@ -32,7 +33,7 @@ export default function CabinetLibraryPage() {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      router.push("/login");
+      router.push("/login?redirect=/cabinet/library");
     }
   }, [user, authLoading, router]);
 
@@ -111,18 +112,22 @@ export default function CabinetLibraryPage() {
   }
 
   return (
-    <div className="bg-atelier-surface min-h-screen py-10">
+    <div className="bg-[#FAF8F5] min-h-screen py-10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <CabinetNav />
         {/* Header Breadcrumbs & Title */}
-        <div className="border-b border-atelier-border pb-4 mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="border-b border-[#EAE4DC] pb-4 mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
-            <span className="text-xs uppercase tracking-widest text-brand-700 font-semibold">
+            <span className="text-[11px] uppercase tracking-widest text-brand-rose font-semibold">
               Личная библиотека
             </span>
-            <h1 className="font-serif text-3xl font-bold text-brand-950 mt-1">
+            <h1
+              className="font-serif text-2xl sm:text-3xl font-normal text-brand-chocolate mt-1"
+              style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}
+            >
               Мои купленные выкройки
             </h1>
-            <p className="text-xs text-atelier-muted mt-1">
+            <p className="text-xs text-[#8C7E75] mt-1">
               Бессрочный доступ ко всем приобретенным электронным лекалам и обновлениям версий
             </p>
           </div>
@@ -239,7 +244,12 @@ export default function CabinetLibraryPage() {
                               {title}
                             </h3>
                           )}
-                          <div className="flex items-center space-x-2 mt-1">
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            {(item as any).isFullBundle && (
+                              <span className="text-[10px] font-semibold text-amber-900 bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-sm">
+                                Комплект ALL — все размеры и ростовки
+                              </span>
+                            )}
                             {sizeStr && (
                               <span className="text-[11px] font-medium text-brand-800 bg-brand-100 px-2 py-0.5 rounded-sm">
                                 Размер: {sizeStr} RU

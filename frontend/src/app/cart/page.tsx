@@ -32,14 +32,19 @@ export default function CartPage() {
 
   if (items.length === 0) {
     return (
-      <div className="bg-white min-h-[70vh] flex items-center justify-center py-16 px-4 sm:px-6">
-        <div className="max-w-md w-full mx-auto text-center bg-white p-8 sm:p-10 border border-[#EFECE6] rounded-xs shadow-2xs">
-          <ShoppingBag className="w-10 h-10 text-[#8C7E75] mx-auto mb-4 stroke-[1.2]" />
-          <h2 className="font-serif text-2xl font-normal text-brand-chocolate">
+      <div className="bg-[#FAF8F5] min-h-[75vh] flex items-center justify-center py-16 px-4 sm:px-6">
+        <div className="max-w-md w-full mx-auto text-center bg-white p-8 sm:p-10 border border-[#EAE4DC] rounded-xl shadow-xs">
+          <div className="w-12 h-12 rounded-full bg-[#FAF8F5] border border-[#EAE4DC] flex items-center justify-center mx-auto mb-4">
+            <ShoppingBag className="w-5 h-5 text-brand-rose stroke-[1.6]" />
+          </div>
+          <h2
+            className="font-serif text-2xl font-normal text-brand-chocolate"
+            style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}
+          >
             Ваша корзина пуста
           </h2>
           <p className="text-xs text-[#8C7E75] mt-2 leading-relaxed">
-            Вы пока не выбрали ни одной выкройки. В нашем каталоге представлены современные модели с профессиональной посадкой.
+            Вы пока не выбрали ни одной выкройки. В нашем каталоге представлены современные модели с точной посадкой и готовыми PDF-файлами.
           </p>
           <Link href="/catalog" className="inline-block mt-6">
             <Button size="lg">Перейти в каталог</Button>
@@ -50,11 +55,19 @@ export default function CartPage() {
   }
 
   return (
-    <div className="bg-white min-h-screen py-10 px-4 sm:px-6 lg:px-8">
+    <div className="bg-[#FAF8F5] min-h-screen py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#EFECE6] pb-4 mb-8 gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between border-b border-[#EAE4DC] pb-4 mb-8 gap-4">
           <div>
-            <h1 className="font-serif text-2xl sm:text-3xl font-normal text-brand-chocolate">
+            <div className="flex items-center space-x-2 text-[11px] uppercase tracking-wider text-[#8C7E75] mb-1">
+              <span className="text-brand-rose font-semibold">1. Корзина</span>
+              <span>→</span>
+              <span>2. Оформление и оплата</span>
+            </div>
+            <h1
+              className="font-serif text-2xl sm:text-3xl font-normal text-brand-chocolate"
+              style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}
+            >
               Корзина ({itemsCount})
             </h1>
           </div>
@@ -118,7 +131,9 @@ export default function CartPage() {
                         {isBundle ? (
                           <span className="bg-amber-100/80 text-amber-900 border border-amber-200/80 font-semibold px-2 py-0.5 rounded-sm inline-flex items-center space-x-1">
                             <Layers className="w-3 h-3 text-amber-700" />
-                            <span>Комплект ALL (все размеры)</span>
+                            <span>
+                              {item.bundleLabel || "Комплект ALL — все размеры и ростовки"}
+                            </span>
                           </span>
                         ) : (
                           sizeStr && (

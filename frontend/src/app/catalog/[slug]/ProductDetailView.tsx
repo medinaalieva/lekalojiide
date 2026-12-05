@@ -359,6 +359,16 @@ export default function ProductDetailView({
     setIsDraggingCad(false);
   };
 
+  // Escape key dismissal for Size Guide modal
+  useEffect(() => {
+    if (!sizeGuideOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSizeGuideOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [sizeGuideOpen]);
+
   // Keyboard navigation for Lightbox
   useEffect(() => {
     if (!lightboxOpen) return;
@@ -410,9 +420,18 @@ export default function ProductDetailView({
   const hasBundleOption = useMemo(() => {
     return Boolean(
       product?.hasBundleOption &&
-      bundleVariantList.length > 0
+        (Number(product?.bundlePrice) > 0 || bundleVariantList.length > 0)
     );
   }, [product, bundleVariantList]);
+
+  const isProductLevelFullBundle = useMemo(() => {
+    return Boolean(
+      purchaseMode === "bundle" &&
+        product?.hasBundleOption &&
+        Number(product?.bundlePrice) > 0 &&
+        bundleVariantList.length === 0
+    );
+  }, [purchaseMode, product, bundleVariantList]);
 
   // Single-size variants (excluding ALL)
   const singleVariants = useMemo(() => {
@@ -573,6 +592,67 @@ export default function ProductDetailView({
 
   // Add to Cart handler
   const handleAddToCart = async () => {
+    // Full-product Bundle ALL (no synthetic ProductVariant)
+    if (isProductLevelFullBundle && product) {
+      const bAvail = product.bundleAvailability;
+      if (bAvail && bAvail.isAvailable === false) {
+        showToast({
+          type: "error",
+          text:
+            bAvail.message ||
+            "Комплект ALL пока готовится конструктором и недоступен для заказа.",
+        });
+        return;
+      }
+
+      try {
+        const bPrice = Number(product.bundlePrice ?? 0);
+        await addItem(null, {
+          productId: product.id,
+          title: product.title,
+          slug: product.slug,
+          coverImage: selectedImage || product.coverImage,
+          sku: `${product.slug.toUpperCase()}-ALL`,
+          size: `Все размеры (${availableSizes.map((s) => s.code).join(", ")})`,
+          height: `Все ростовки (${availableHeights.map((h) => h.code).join(", ")} см)`,
+          format: "A4 + Плоттер 900 мм",
+          price: bPrice,
+          originalPrice: bPrice,
+          isDiscountActive: false,
+          isBundle: true,
+          isFullBundle: true,
+          bundleVariantsCount: bAvail?.totalVariantsCount ?? singleVariants.length,
+          bundleLabel: "Комплект ALL — все размеры и ростовки",
+        });
+
+        showToast({
+          type: "success",
+          text: "Комплект ALL (все размеры и ростовки) успешно добавлен в корзину!",
+          actionUrl: "/cart",
+          actionLabel: "В корзину →",
+        });
+      } catch (err: any) {
+        if (
+          err.message?.includes("VARIANT_ALREADY_IN_CART") ||
+          err.code === "VARIANT_ALREADY_IN_CART" ||
+          err.status === 409
+        ) {
+          showToast({
+            type: "conflict",
+            text: "Комплект ALL для этой выкройки уже добавлен в вашу корзину.",
+            actionUrl: "/cart",
+            actionLabel: "Оформить заказ →",
+          });
+        } else {
+          showToast({
+            type: "error",
+            text: err.message || "Не удалось добавить комплект в корзину.",
+          });
+        }
+      }
+      return;
+    }
+
     const varId = getVariantId(activeVariant);
     if (!varId) {
       showToast({
@@ -808,7 +888,7 @@ export default function ProductDetailView({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
           {/* LEFT: Gallery Column */}
           <div className="lg:col-span-7 space-y-4">
-            <div className="relative aspect-[3/4] max-h-[640px] bg-[#F7F5F2] rounded-xs overflow-hidden flex items-center justify-center group">
+            <div className="relative aspect-[3/4] max-h-[640px] bg-[#F6F2EC] rounded-xl border border-[#EFEAE3] overflow-hidden flex items-center justify-center group">
               {/* Single subtle badge on main image */}
               <div className="absolute top-3 left-3 z-10 flex flex-col gap-1.5 items-start">
                 {isDiscountActive && discountPercent ? (
@@ -984,40 +1064,40 @@ export default function ProductDetailView({
 
             {/* PURCHASE MODE TOGGLE: Single Size vs ALL Bundle */}
             {hasBundleOption && (
-              <div className="py-4 border-b border-atelier-border">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-atelier-charcoal mb-2">
+              <div className="py-4 border-b border-[#EAE4DC]">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-chocolate mb-2">
                   Вариант покупки:
                 </label>
-                <div className="grid grid-cols-2 gap-2 p-1 bg-atelier-subtle rounded-sm border border-atelier-border">
+                <div className="grid grid-cols-2 gap-2 p-1 bg-[#FAF8F5] rounded-lg border border-[#EAE4DC]">
                   <button
                     onClick={() => setPurchaseMode("single")}
-                    className={`py-2 px-3 text-xs rounded-sm transition-all text-center flex flex-col items-center justify-center ${
+                    className={`py-2.5 px-3 text-xs rounded-md transition-all text-center flex flex-col items-center justify-center ${
                       purchaseMode === "single"
-                        ? "bg-white text-brand-950 font-bold shadow-sm border border-atelier-border"
-                        : "text-atelier-charcoal hover:text-brand-900"
+                        ? "bg-white text-brand-chocolate font-semibold shadow-2xs border border-[#EAE4DC]"
+                        : "text-brand-graphite/80 hover:text-brand-chocolate"
                     }`}
                   >
                     <span>Один размер</span>
-                    <span className="text-[10px] text-atelier-muted font-normal mt-0.5">
+                    <span className="text-[10px] text-[#8C7E75] font-normal mt-0.5">
                       от {(product.currentPrice ?? product.basePrice ?? 0).toLocaleString("ru-RU")} KGS
                     </span>
                   </button>
 
                   <button
                     onClick={() => setPurchaseMode("bundle")}
-                    className={`py-2 px-3 text-xs rounded-sm transition-all text-center flex flex-col items-center justify-center relative ${
+                    className={`py-2.5 px-3 text-xs rounded-md transition-all text-center flex flex-col items-center justify-center relative ${
                       purchaseMode === "bundle"
-                        ? "bg-white text-brand-950 font-bold shadow-sm border border-brand-800"
-                        : "text-atelier-charcoal hover:text-brand-900"
+                        ? "bg-white text-brand-chocolate font-semibold shadow-2xs border border-brand-rose"
+                        : "text-brand-graphite/80 hover:text-brand-chocolate"
                     }`}
                   >
                     <span className="flex items-center space-x-1">
                       <span>Комплект ALL</span>
-                      <span className="bg-amber-100 text-amber-900 text-[9px] font-bold px-1.5 py-0.2 rounded-full">
+                      <span className="bg-brand-rose/15 text-brand-rose text-[9px] font-bold px-1.5 py-0.5 rounded-full">
                         Выгодно
                       </span>
                     </span>
-                    <span className="text-[10px] text-atelier-muted font-normal mt-0.5">
+                    <span className="text-[10px] text-[#8C7E75] font-normal mt-0.5">
                       {product.bundlePrice ? `${Number(product.bundlePrice).toLocaleString("ru-RU")} KGS` : "Все размеры"}
                     </span>
                   </button>
@@ -1026,20 +1106,20 @@ export default function ProductDetailView({
             )}
 
             {/* VARIANT CONFIGURATOR */}
-            <div className="py-5 border-b border-atelier-border space-y-5">
+            <div className="py-5 border-b border-[#EAE4DC] space-y-5">
               {/* SIZE SELECTION */}
               {purchaseMode === "single" ? (
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <label className="text-xs font-semibold uppercase tracking-wider text-atelier-charcoal">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-brand-chocolate">
                       Размер:{" "}
-                      <span className="text-brand-950 font-bold">
+                      <span className="text-brand-rose font-semibold">
                         {selectedSize ? `${selectedSize} RU` : "Выберите"}
                       </span>
                     </label>
                     <button
                       onClick={() => setSizeGuideOpen(true)}
-                      className="text-[11px] text-brand-800 hover:text-brand-950 font-medium inline-flex items-center space-x-1 underline"
+                      className="text-[11px] text-brand-chocolate hover:text-brand-rose font-medium inline-flex items-center space-x-1 underline"
                     >
                       <Ruler className="w-3 h-3" />
                       <span>Таблица размеров</span>
@@ -1050,10 +1130,10 @@ export default function ProductDetailView({
                       <button
                         key={s.code}
                         onClick={() => setSelectedSize(s.code)}
-                        className={`h-9 px-3.5 text-xs font-medium border rounded-sm transition-all ${
+                        className={`h-9 min-w-[44px] px-3.5 text-xs font-medium border rounded-md transition-all ${
                           selectedSize === s.code
-                            ? "bg-brand-900 text-white border-brand-900 shadow-sm"
-                            : "border-atelier-border text-atelier-charcoal hover:border-brand-500 hover:bg-atelier-subtle"
+                            ? "bg-brand-chocolate text-white border-brand-chocolate shadow-2xs"
+                            : "border-[#DFD8CE] bg-white text-brand-graphite hover:border-brand-chocolate hover:bg-[#FAF8F5]"
                         }`}
                       >
                         {s.code}
@@ -1063,22 +1143,27 @@ export default function ProductDetailView({
                 </div>
               ) : (
                 /* BUNDLE INFORMATIVE BANNER */
-                <div className="p-3 bg-brand-50/70 border border-brand-200 rounded-sm text-xs text-brand-950 space-y-1">
-                  <div className="font-bold flex items-center space-x-1.5 text-brand-900">
-                    <Layers className="w-4 h-4 text-brand-700" />
-                    <span>Все размеры включены в комплект</span>
+                <div className="p-4 bg-[#FAF8F5] border border-brand-rose/40 rounded-lg text-xs text-brand-chocolate space-y-1.5">
+                  <div className="font-semibold flex items-center space-x-1.5 text-brand-chocolate">
+                    <Layers className="w-4 h-4 text-brand-rose" />
+                    <span>Комплект ALL — все размеры и ростовки</span>
                   </div>
-                  <p className="text-[11px] text-atelier-charcoal leading-relaxed">
-                    Вы получите выкройки на всю линейку размеров ({availableSizes.map((s) => s.code).join(", ") || "40–54"}) в выбранном росте и формате печати.
+                  <p className="text-[11px] text-brand-graphite/85 leading-relaxed">
+                    Полный набор выкроек ({product.bundleAvailability?.totalVariantsCount || singleVariants.length || 16} файлов):
+                    размеры <strong>{availableSizes.map((s) => s.code).join(", ") || "42–48"}</strong>,
+                    все ростовки (<strong>{availableHeights.map((h) => h.code).join(", ") || "164–176"} см</strong>)
+                    и оба формата печати (<strong>A4 + Плоттер 900 мм</strong>).
                   </p>
                 </div>
               )}
 
-              {/* HEIGHT SELECTION */}
+              {/* HEIGHT & FORMAT SELECTION (hidden for full-product ALL bundle) */}
+              {!isProductLevelFullBundle && (
+              <>
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-atelier-charcoal mb-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-chocolate mb-2">
                   Ростовая группа:{" "}
-                  <span className="text-brand-950 font-bold">
+                  <span className="text-brand-rose font-semibold">
                     {availableHeights.find((h) => h.code === selectedHeight)?.label || cleanHeightStr(selectedHeight)}
                   </span>
                 </label>
@@ -1087,10 +1172,10 @@ export default function ProductDetailView({
                     <button
                       key={h.code}
                       onClick={() => setSelectedHeight(h.code)}
-                      className={`h-9 px-4 text-xs font-medium border rounded-sm transition-all ${
+                      className={`h-9 px-4 text-xs font-medium border rounded-md transition-all ${
                         selectedHeight === h.code
-                          ? "bg-brand-900 text-white border-brand-900 shadow-sm"
-                          : "border-atelier-border text-atelier-charcoal hover:border-brand-500 hover:bg-atelier-subtle"
+                          ? "bg-brand-chocolate text-white border-brand-chocolate shadow-2xs"
+                          : "border-[#DFD8CE] bg-white text-brand-graphite hover:border-brand-chocolate hover:bg-[#FAF8F5]"
                       }`}
                     >
                       {h.label}
@@ -1101,9 +1186,9 @@ export default function ProductDetailView({
 
               {/* FORMAT SELECTION */}
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-atelier-charcoal mb-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-chocolate mb-2">
                   Формат файла PDF:{" "}
-                  <span className="text-brand-950 font-bold">
+                  <span className="text-brand-rose font-semibold">
                     {cleanFormatStr(selectedFormat)}
                   </span>
                 </label>
@@ -1122,27 +1207,27 @@ export default function ProductDetailView({
                       <button
                         key={f.code}
                         onClick={() => setSelectedFormat(f.code)}
-                        className={`py-2 px-3 text-xs border rounded-sm text-left transition-all flex flex-col ${
+                        className={`py-2.5 px-3 text-xs border rounded-md text-left transition-all flex flex-col ${
                           selectedFormat === f.code
-                            ? "bg-brand-900 text-white border-brand-900 font-medium shadow-sm"
-                            : "border-atelier-border text-atelier-charcoal hover:bg-atelier-subtle hover:border-brand-500"
+                            ? "bg-brand-chocolate text-white border-brand-chocolate font-medium shadow-2xs"
+                            : "border-[#DFD8CE] bg-white text-brand-graphite hover:bg-[#FAF8F5] hover:border-brand-chocolate"
                         }`}
                       >
                         <div className="flex justify-between items-center w-full">
                           <span className="font-semibold">{f.label}</span>
                           {fmtPrice !== null && (
                             <span
-                              className={`text-[11px] font-mono font-medium ${
-                                selectedFormat === f.code ? "text-white/90" : "text-brand-900"
+                              className={`text-[11px] font-mono font-semibold ${
+                                selectedFormat === f.code ? "text-white" : "text-brand-chocolate"
                               }`}
                             >
-                              {fmtPrice} сом
+                              {fmtPrice} KGS
                             </span>
                           )}
                         </div>
                         <span
                           className={`text-[10px] mt-0.5 ${
-                            selectedFormat === f.code ? "text-white/80" : "text-atelier-muted"
+                            selectedFormat === f.code ? "text-white/80" : "text-[#8C7E75]"
                           }`}
                         >
                           {f.code === "A4"
@@ -1154,34 +1239,45 @@ export default function ProductDetailView({
                   })}
                 </div>
               </div>
+              </>
+              )}
 
               {/* CTA ADD TO CART BUTTON & AVAILABILITY GUARD */}
               <div className="pt-2 space-y-3" ref={buyButtonRef}>
-                {activeVariant && activeVariant.isAvailable === false && (
+                {((isProductLevelFullBundle && product.bundleAvailability?.isAvailable === false) ||
+                  (!isProductLevelFullBundle && activeVariant && activeVariant.isAvailable === false)) && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-sm flex items-start space-x-2.5 text-amber-900 text-xs animate-in fade-in">
                     <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
                     <div>
                       <p className="font-semibold text-amber-950">Выкройка пока готовится</p>
                       <p className="text-amber-800 text-[11px] mt-0.5 leading-relaxed">
-                        {(activeVariant as any).unavailableMessage ||
-                          "Выкройка в данном размере и формате готовится конструктором. Пожалуйста, выберите другой размер или формат."}
+                        {isProductLevelFullBundle
+                          ? product.bundleAvailability?.message ||
+                            "Комплект ALL готовится конструктором (требуется готовность всех вариантов)."
+                          : (activeVariant as any)?.unavailableMessage ||
+                            "Выкройка в данном размере и формате готовится конструктором. Пожалуйста, выберите другой размер или формат."}
                       </p>
                     </div>
                   </div>
                 )}
 
+                {(() => {
+                  const isBlocked = isProductLevelFullBundle
+                    ? product.bundleAvailability?.isAvailable === false
+                    : !activeVariant || activeVariant.isAvailable === false;
+                  return (
                 <Button
                   onClick={handleAddToCart}
-                  disabled={!activeVariant || activeVariant.isAvailable === false || cartLoading}
+                  disabled={isBlocked || cartLoading}
                   isLoading={cartLoading}
                   size="lg"
                   className={`w-full text-base font-medium py-3.5 shadow-md transition-all ${
-                    activeVariant && activeVariant.isAvailable === false
+                    isBlocked
                       ? "bg-atelier-subtle text-atelier-muted border border-atelier-border cursor-not-allowed hover:bg-atelier-subtle opacity-90"
                       : "hover:shadow-lg"
                   }`}
                 >
-                  {activeVariant && activeVariant.isAvailable === false ? (
+                  {isBlocked ? (
                     <>
                       <AlertCircle className="w-5 h-5 mr-2 text-atelier-muted" />
                       <span>Выкройка пока готовится</span>
@@ -1190,11 +1286,15 @@ export default function ProductDetailView({
                     <>
                       <ShoppingBag className="w-5 h-5 mr-2" />
                       <span>
-                        Добавить в корзину • {currentDisplayPrice.toLocaleString("ru-RU")} KGS
+                        {isProductLevelFullBundle
+                          ? `Добавить комплект ALL • ${currentDisplayPrice.toLocaleString("ru-RU")} KGS`
+                          : `Добавить в корзину • ${currentDisplayPrice.toLocaleString("ru-RU")} KGS`}
                       </span>
                     </>
                   )}
                 </Button>
+                  );
+                })()}
               </div>
             </div>
 
@@ -1844,23 +1944,28 @@ export default function ProductDetailView({
       {/* SIZE GUIDE MODAL */}
       {sizeGuideOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Типовая размерная сетка (RU)"
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
           onClick={() => setSizeGuideOpen(false)}
         >
           <div
-            className="bg-white max-w-lg w-full p-6 rounded-sm shadow-2xl border border-atelier-border max-h-[90vh] overflow-y-auto"
+            className="bg-white max-w-lg w-full p-6 rounded-xl shadow-2xl border border-[#EAE4DC] max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-atelier-border pb-3">
+            <div className="flex items-center justify-between border-b border-[#EAE4DC] pb-3">
               <div className="flex items-center space-x-2">
-                <Ruler className="w-5 h-5 text-brand-800" />
-                <h3 className="font-serif text-lg font-bold text-brand-950">
+                <Ruler className="w-5 h-5 text-brand-rose" />
+                <h3 className="font-serif text-lg font-medium text-brand-chocolate">
                   Типовая размерная сетка (RU)
                 </h3>
               </div>
               <button
+                type="button"
+                aria-label="Закрыть таблицу размеров"
                 onClick={() => setSizeGuideOpen(false)}
-                className="p-1 text-atelier-muted hover:text-atelier-charcoal"
+                className="p-2 text-[#8C7E75] hover:text-brand-chocolate rounded-full hover:bg-[#FAF8F5]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1894,7 +1999,14 @@ export default function ProductDetailView({
               </table>
             </div>
 
-            <div className="mt-5 text-right">
+            <div className="mt-5 flex items-center justify-between gap-3">
+              <Link
+                href="/cabinet/measurements"
+                onClick={() => setSizeGuideOpen(false)}
+                className="text-xs font-medium text-brand-rose hover:text-brand-chocolate underline"
+              >
+                Сохранить мои мерки →
+              </Link>
               <Button size="sm" onClick={() => setSizeGuideOpen(false)}>
                 Понятно
               </Button>

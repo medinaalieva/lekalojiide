@@ -58,21 +58,24 @@ function LoginForm() {
   };
 
   return (
-    <div className="max-w-md w-full bg-white p-7 sm:p-8 border border-[#EFECE6] rounded-xs shadow-2xs space-y-5">
+    <div className="max-w-md w-full bg-white p-7 sm:p-9 border border-[#EAE4DC] rounded-xl shadow-xs space-y-6">
       <div className="text-center">
-        <span className="text-xs text-[#8C7E75] font-medium">
+        <span className="text-[11px] uppercase tracking-widest text-brand-rose font-semibold">
           Личный кабинет
         </span>
-        <h1 className="font-serif text-2xl font-normal text-brand-chocolate mt-1">
+        <h1
+          className="font-serif text-2xl sm:text-3xl font-normal text-brand-chocolate mt-1.5"
+          style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}
+        >
           Вход в аккаунт
         </h1>
-        <p className="text-xs text-[#8C7E75] mt-1.5">
-          Войдите для доступа к купленным выкройкам и оформлению заказов
+        <p className="text-xs text-[#8C7E75] mt-2 leading-relaxed">
+          Войдите для доступа к купленным выкройкам, библиотеке и оформлению заказов
         </p>
       </div>
 
       {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-xs flex items-start space-x-2 text-xs text-red-800">
+        <div className="p-3 bg-red-50 border border-red-200 rounded-md flex items-start space-x-2 text-xs text-red-800">
           <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
           <span>{error}</span>
         </div>
@@ -80,24 +83,24 @@ function LoginForm() {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-xs font-medium text-brand-chocolate mb-1">
+          <label className="block text-xs font-medium text-brand-chocolate mb-1.5">
             Email *
           </label>
           <div className="relative">
-            <Mail className="w-4 h-4 text-[#8C7E75] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Mail className="w-4 h-4 text-[#8C7E75] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@example.com"
-              className="w-full pl-9 pr-3 py-2 text-sm border border-[#E0DBD1] rounded-xs focus:outline-none focus:border-brand-chocolate"
+              className="w-full pl-10 pr-3.5 py-2.5 text-sm border border-[#DFD8CE] rounded-md text-brand-chocolate placeholder-[#A58E80] focus:outline-none focus:border-brand-chocolate focus:ring-2 focus:ring-brand-chocolate/10 transition-all"
             />
           </div>
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-1">
+          <div className="flex items-center justify-between mb-1.5">
             <label className="block text-xs font-medium text-brand-chocolate">
               Пароль *
             </label>
@@ -109,14 +112,14 @@ function LoginForm() {
             </Link>
           </div>
           <div className="relative">
-            <Lock className="w-4 h-4 text-[#8C7E75] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Lock className="w-4 h-4 text-[#8C7E75] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Минимум 8 символов"
-              className="w-full pl-9 pr-3 py-2 text-sm border border-[#E0DBD1] rounded-xs focus:outline-none focus:border-brand-chocolate"
+              className="w-full pl-10 pr-3.5 py-2.5 text-sm border border-[#DFD8CE] rounded-md text-brand-chocolate placeholder-[#A58E80] focus:outline-none focus:border-brand-chocolate focus:ring-2 focus:ring-brand-chocolate/10 transition-all"
             />
           </div>
         </div>
@@ -124,7 +127,7 @@ function LoginForm() {
         <Button
           type="submit"
           size="lg"
-          className="w-full text-sm mt-2 min-h-[44px]"
+          className="w-full text-sm mt-2 min-h-[46px]"
           isLoading={isLoading}
           disabled={isLoading}
         >
@@ -151,10 +154,10 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <div className="bg-white min-h-[80vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
+    <div className="bg-[#FAF8F5] min-h-[82vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
       <Suspense
         fallback={
-          <div className="max-w-md w-full bg-white p-8 border border-atelier-border rounded-sm shadow-sm text-center py-12 text-xs text-atelier-muted">
+          <div className="max-w-md w-full bg-white p-8 border border-[#EAE4DC] rounded-xl shadow-xs text-center py-12 text-xs text-[#8C7E75]">
             Загрузка формы входа...
           </div>
         }

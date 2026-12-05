@@ -400,13 +400,20 @@ export default function CheckoutPage() {
   }
 
   return (
-    <div className="bg-atelier-surface min-h-screen py-10 px-4 sm:px-6 lg:px-8">
+    <div className="bg-[#FAF8F5] min-h-screen py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
-        <div className="border-b border-atelier-border pb-4 mb-8">
-          <span className="text-xs uppercase tracking-widest text-brand-700 font-semibold">
-            Оформление покупки
-          </span>
-          <h1 className="font-serif text-3xl font-bold text-brand-950 mt-1">
+        <div className="border-b border-[#EAE4DC] pb-4 mb-8">
+          <div className="flex items-center space-x-2 text-[11px] uppercase tracking-wider text-[#8C7E75] mb-1">
+            <Link href="/cart" className="hover:text-brand-chocolate transition-colors">
+              1. Корзина
+            </Link>
+            <span>→</span>
+            <span className="text-brand-rose font-semibold">2. Оформление и оплата</span>
+          </div>
+          <h1
+            className="font-serif text-2xl sm:text-3xl font-normal text-brand-chocolate mt-1"
+            style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}
+          >
             Контактные данные и оплата
           </h1>
         </div>
@@ -609,7 +616,7 @@ export default function CheckoutPage() {
                             {isBundle ? (
                               <span className="text-amber-800 font-semibold inline-flex items-center space-x-1">
                                 <Layers className="w-3 h-3 text-amber-700 inline" />
-                                <span>Комплект ALL</span>
+                                <span>{item.bundleLabel || "Комплект ALL — все размеры и ростовки"}</span>
                               </span>
                             ) : (
                               sizeStr && <span>{sizeStr} RU</span>

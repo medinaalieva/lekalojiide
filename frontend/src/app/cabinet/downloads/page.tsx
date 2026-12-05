@@ -7,6 +7,7 @@ import { useAuth } from "../../../lib/auth-context";
 import { PurchaseEntitlement, DownloadUrlResponse } from "../../../types";
 import { api } from "../../../lib/api";
 import { Button } from "../../../components/ui/Button";
+import { CabinetNav } from "../../../components/cabinet/CabinetNav";
 import {
   Download,
   ShieldCheck,
@@ -53,7 +54,7 @@ export default function DownloadsCenterPage() {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      router.push("/login");
+      router.push("/login?redirect=/cabinet/downloads");
     }
   }, [user, authLoading, router]);
 
@@ -119,16 +120,20 @@ export default function DownloadsCenterPage() {
   }
 
   return (
-    <div className="bg-atelier-surface min-h-screen py-10">
+    <div className="bg-[#FAF8F5] min-h-screen py-10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="border-b border-atelier-border pb-4 mb-8">
-          <span className="text-xs uppercase tracking-widest text-brand-700 font-semibold">
+        <CabinetNav />
+        <div className="border-b border-[#EAE4DC] pb-4 mb-8">
+          <span className="text-[11px] uppercase tracking-widest text-brand-rose font-semibold">
             Безопасная загрузка
           </span>
-          <h1 className="font-serif text-3xl font-bold text-brand-950 mt-1">
+          <h1
+            className="font-serif text-2xl sm:text-3xl font-normal text-brand-chocolate mt-1"
+            style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}
+          >
             Центр скачивания цифровых выкроек
           </h1>
-          <p className="text-xs text-atelier-muted mt-1">
+          <p className="text-xs text-[#8C7E75] mt-1">
             Генерация одноразовых подписанных ссылок с защитой от прямого неавторизованного доступа
           </p>
         </div>
