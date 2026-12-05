@@ -1,20 +1,31 @@
 import { z } from "zod";
 
 /**
- * Схема валидации добавления товара/варианта в корзину
+ * Схема валидации добавления товара/варианта или полного комплекта ALL в корзину
  */
 export const AddToCartSchema = z
   .object({
     variantId: z.string().uuid({ message: "Некорректный ID варианта выкройки" }).optional(),
     productVariantId: z.string().uuid({ message: "Некорректный ID варианта выкройки" }).optional(),
     productId: z.string().uuid({ message: "Некорректный ID выкройки" }).optional(),
+    isFullBundle: z.boolean().optional().default(false),
   })
-  .refine((data) => Boolean(data.variantId || data.productVariantId), {
-    message: "Необходимо указать variantId или productVariantId",
-  })
+  .refine(
+    (data) => {
+      if (data.isFullBundle) {
+        return Boolean(data.productId);
+      }
+      return Boolean(data.variantId || data.productVariantId);
+    },
+    {
+      message:
+        "Укажите variantId для отдельного размера или productId + isFullBundle=true для полного комплекта ALL",
+    }
+  )
   .transform((data) => ({
-    variantId: (data.variantId || data.productVariantId)!,
+    variantId: data.isFullBundle ? undefined : data.variantId || data.productVariantId,
     productId: data.productId,
+    isFullBundle: Boolean(data.isFullBundle),
   }));
 
 export type AddToCartDto = z.infer<typeof AddToCartSchema>;

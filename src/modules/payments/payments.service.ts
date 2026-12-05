@@ -76,6 +76,12 @@ export class PaymentsService {
   public getGateway(gatewayName?: string): IPaymentGateway {
     if (!gatewayName) return this.gateway;
     const normalized = gatewayName.toUpperCase().replace(/[-_]/g, "");
+    if (normalized === "MOCK" && process.env.NODE_ENV === "production") {
+      throw new ForbiddenError(
+        "PAYMENT_MOCK_FORBIDDEN_IN_PRODUCTION",
+        "Mock платёжный шлюз отключён в production окружении"
+      );
+    }
     if (normalized === "FREEDOMPAY" || normalized === "PAYBOX") {
       return this.freedomPayGateway;
     }
@@ -411,6 +417,24 @@ export class PaymentsService {
         return { received: true, idempotent: true };
       }
 
+      // 7.5. Защита от выдачи прав по отменённому или возвращённому заказу (TASK 49)
+      if (
+        order.status === OrderStatus.CANCELLED ||
+        order.status === OrderStatus.REFUNDED ||
+        order.status === OrderStatus.PARTIALLY_REFUNDED
+      ) {
+        await tx.paymentWebhookEvent.update({
+          where: { id: webhookEvent.id },
+          data: {
+            status: WebhookStatus.IGNORED,
+            paymentId: payment.id,
+            errorMessage: `ORDER_TERMINAL_STATE: Заказ находится в статусе ${order.status}, выдача прав заблокирована`,
+            processedAt: new Date(),
+          },
+        });
+        return { received: true, ignored: true, reason: `ORDER_${order.status}` };
+      }
+
       // 8. Обновление статусов платежа и заказа
       if (parsed.status === PaymentStatus.SUCCEEDED) {
         await tx.payment.update({
@@ -443,10 +467,45 @@ export class PaymentsService {
 
         if (targetUserId && order.items && order.items.length > 0) {
           for (const item of order.items) {
+            // Ветка A: Полный комплект ALL на уровне товара (без фиктивного ProductVariant) -> выдаём ВСЕ активные варианты (размеры x ростовки x форматы)
+            if (item.isFullBundle && item.productId) {
+              const allProductVariants = await tx.productVariant.findMany({
+                where: {
+                  productId: item.productId,
+                  isActive: true,
+                  size: { code: { not: "ALL" } },
+                },
+              });
+
+              for (const cVar of allProductVariants) {
+                await tx.purchaseEntitlement.upsert({
+                  where: {
+                    user_variant_unique: {
+                      userId: targetUserId,
+                      variantId: cVar.id,
+                    },
+                  },
+                  create: {
+                    userId: targetUserId,
+                    orderItemId: item.id,
+                    variantId: cVar.id,
+                    status: EntitlementStatus.ACTIVE,
+                    downloadCount: 0,
+                  },
+                  update: {
+                    status: EntitlementStatus.ACTIVE,
+                    orderItemId: item.id,
+                    updatedAt: new Date(),
+                  },
+                });
+              }
+              continue;
+            }
+
             const variant = item.variant;
             const isBundle = variant?.size?.code === "ALL";
 
-            if (isBundle) {
+            if (isBundle && variant) {
               // Комплект ALL: находим все размеры этого товара для выбранного роста и формата
               const childVariants = await tx.productVariant.findMany({
                 where: {
@@ -507,7 +566,7 @@ export class PaymentsService {
                   },
                 });
               }
-            } else {
+            } else if (item.productVariantId) {
               // Обычная покупка одного размера
               await tx.purchaseEntitlement.upsert({
                 where: {

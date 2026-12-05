@@ -12,11 +12,13 @@ import {
   ForbiddenError,
   UnprocessableEntityError,
 } from "../../utils/errors";
-import { assertPatternAvailable } from "../../utils/pattern-availability";
+import { assertPatternAvailable, checkFullBundleAvailability } from "../../utils/pattern-availability";
 
 export interface OrderItemResponse {
   id: string;
-  variantId: string;
+  variantId: string | null;
+  productId?: string | null;
+  isFullBundle?: boolean;
   priceAtPurchase: number;
   productSnapshot: any;
   createdAt: string;
@@ -71,9 +73,39 @@ export class OrdersService {
         include: {
           items: {
             include: {
+              product: {
+                include: {
+                  instructions: {
+                    where: { isActive: true },
+                    orderBy: { version: "desc" },
+                  },
+                  variants: {
+                    where: { isActive: true },
+                    include: {
+                      size: true,
+                      height: true,
+                      format: true,
+                      digitalFiles: {
+                        where: { isActive: true },
+                        include: {
+                          currentVersion: true,
+                          versions: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
               variant: {
                 include: {
-                  product: true,
+                  product: {
+                    include: {
+                      instructions: {
+                        where: { isActive: true },
+                        orderBy: { version: "desc" },
+                      },
+                    },
+                  },
                   size: true,
                   height: true,
                   format: true,
@@ -98,6 +130,35 @@ export class OrdersService {
 
       // 2. Повторная проверка активности всех товаров, вариантов и наличия готовых PDF-выкроек в корзине
       for (const item of cart.items) {
+        if (item.isFullBundle) {
+          const prod = item.product;
+          if (!prod) {
+            throw new BadRequestError("PRODUCT_NOT_FOUND", "Товар комплекта ALL не найден");
+          }
+          if (!prod.isActive) {
+            throw new BadRequestError(
+              "PRODUCT_INACTIVE",
+              `Выкройка «${prod.title}» снята с продажи и недоступна для оформления`
+            );
+          }
+          const bundleAvail = checkFullBundleAvailability(prod);
+          if (!bundleAvail.isAvailable) {
+            const errorCode =
+              bundleAvail.reason === "MISSING_INSTRUCTIONS"
+                ? "MISSING_INSTRUCTIONS"
+                : "PATTERN_FILE_NOT_READY";
+            throw new BadRequestError(
+              errorCode,
+              bundleAvail.message ||
+                `Комплект ALL для «${prod.title}» пока готовится конструктором и недоступен для оформления`
+            );
+          }
+          continue;
+        }
+
+        if (!item.variant) {
+          throw new BadRequestError("VARIANT_NOT_FOUND", "Вариант выкройки не найден в позиции корзины");
+        }
         if (!item.variant.product.isActive) {
           throw new BadRequestError(
             "PRODUCT_INACTIVE",
@@ -149,7 +210,46 @@ export class OrdersService {
       // 4. Серверный расчёт цен позиций и итоговой стоимости в KGS
       let total = 0;
       const orderItemsData = cart.items.map((item) => {
-        const v = item.variant;
+        if (item.isFullBundle && item.product) {
+          const prod = item.product;
+          const price = Number(prod.bundlePrice);
+          total += price;
+
+          const regularVariants = (prod.variants || []).filter(
+            (c) => c.isActive !== false && c.size?.code !== "ALL"
+          );
+          const sizeCodes = Array.from(new Set(regularVariants.map((c) => c.size?.code).filter(Boolean))).sort();
+          const heightCodes = Array.from(new Set(regularVariants.map((c) => c.height?.code).filter(Boolean))).sort();
+
+          const productSnapshot = {
+            productId: prod.id,
+            title: prod.title,
+            slug: prod.slug,
+            sku: `${String(prod.slug || "BUNDLE").toUpperCase()}-ALL`,
+            difficultyLevel: prod.difficultyLevel,
+            size: { id: "ALL", code: "ALL", label: `Все размеры (${sizeCodes.join(", ")})` },
+            height: { id: "ALL", code: "ALL", label: `Все ростовки (${heightCodes.join(", ")} см)` },
+            format: { id: "ALL", code: "ALL", label: "A4 + Плоттер 900 мм" },
+            price,
+            originalPrice: price,
+            isDiscountActive: false,
+            isBundle: true,
+            isFullBundle: true,
+            bundleVariantsCount: regularVariants.length,
+            bundleLabel: "Комплект ALL — все размеры и ростовки",
+            currency: "KGS",
+          };
+
+          return {
+            productVariantId: null,
+            productId: prod.id,
+            isFullBundle: true,
+            priceAtPurchase: new Prisma.Decimal(price),
+            productSnapshot,
+          };
+        }
+
+        const v = item.variant!;
         const isBundleVariant = v.size.code === "ALL";
         const pricing = calculateEffectivePrice(
           {
@@ -177,11 +277,14 @@ export class OrdersService {
           originalPrice: pricing.originalPrice,
           isDiscountActive: pricing.isDiscountActive,
           isBundle: pricing.isBundle,
+          isFullBundle: false,
           currency: "KGS",
         };
 
         return {
           productVariantId: v.id,
+          productId: v.product.id,
+          isFullBundle: false,
           priceAtPurchase: new Prisma.Decimal(price),
           productSnapshot,
         };

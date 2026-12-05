@@ -11,12 +11,13 @@ import {
 } from "../../utils/errors";
 import {
   checkPatternAvailability,
+  checkFullBundleAvailability,
   assertPatternAvailable,
 } from "../../utils/pattern-availability";
 
 export interface CartResponseItem {
   id: string;
-  variantId: string;
+  variantId: string | null;
   productId: string;
   title: string;
   slug: string;
@@ -29,6 +30,9 @@ export interface CartResponseItem {
   originalPrice?: number;
   isDiscountActive?: boolean;
   isBundle?: boolean;
+  isFullBundle?: boolean;
+  bundleVariantsCount?: number;
+  bundleLabel?: string;
   currency: string;
   isAvailable: boolean;
   unavailableReason?: string;
@@ -89,6 +93,67 @@ export class CartService {
   private formatCart(cart: any): CartResponse {
     let total = 0;
     const items: CartResponseItem[] = (cart.items || []).map((item: any) => {
+      // 1. Полный комплект ALL на уровне товара (без фиктивного ProductVariant)
+      if (item.isFullBundle && item.product) {
+        const product = item.product;
+        const price = Number(product.bundlePrice ?? 0);
+        total += price;
+
+        const coverImage =
+          product.images?.find((img: any) => img.isCover)?.imageUrl ||
+          product.images?.[0]?.imageUrl ||
+          null;
+
+        const bundleAvail = checkFullBundleAvailability(product);
+        const regularVariants = (product.variants || []).filter(
+          (c: any) => c.isActive !== false && c.size?.code !== "ALL"
+        );
+        const sizeCodes = Array.from(
+          new Set(regularVariants.map((c: any) => c.size?.code).filter(Boolean))
+        ).sort();
+        const heightCodes = Array.from(
+          new Set(regularVariants.map((c: any) => c.height?.code).filter(Boolean))
+        ).sort();
+
+        return {
+          id: item.id,
+          variantId: null,
+          productId: product.id,
+          title: product.title,
+          slug: product.slug,
+          coverImage,
+          sku: `${String(product.slug || "BUNDLE").toUpperCase()}-ALL`,
+          size: {
+            id: "ALL",
+            code: "ALL",
+            label: sizeCodes.length > 0 ? `Все размеры (${sizeCodes.join(", ")})` : "Все размеры",
+          },
+          height: {
+            id: "ALL",
+            code: "ALL",
+            label: heightCodes.length > 0 ? `Все ростовки (${heightCodes.join(", ")} см)` : "Все ростовки",
+          },
+          format: {
+            id: "ALL",
+            code: "ALL",
+            label: "A4 + Плоттер 900 мм",
+          },
+          price,
+          originalPrice: price,
+          isDiscountActive: false,
+          isBundle: true,
+          isFullBundle: true,
+          bundleVariantsCount: bundleAvail.totalVariantsCount,
+          bundleLabel: "Комплект ALL — все размеры и ростовки",
+          currency: "KGS",
+          isAvailable: bundleAvail.isAvailable,
+          unavailableReason: bundleAvail.reason,
+          unavailableMessage: bundleAvail.message,
+          createdAt: item.createdAt.toISOString(),
+        };
+      }
+
+      // 2. Обычный вариант выкройки (или legacy ALL variant)
       const v = item.variant;
       const product = v.product;
       const isBundleVariant = v.size.code === "ALL";
@@ -124,7 +189,12 @@ export class CartService {
       const availCheck = checkPatternAvailability(
         {
           ...v,
-          product: { title: product.title, isActive: product.isActive },
+          product: {
+            id: product.id,
+            title: product.title,
+            isActive: product.isActive,
+            instructions: product.instructions,
+          },
         },
         childVariants
       );
@@ -145,6 +215,7 @@ export class CartService {
         originalPrice: pricing.originalPrice,
         isDiscountActive: pricing.isDiscountActive,
         isBundle: pricing.isBundle,
+        isFullBundle: false,
         currency: "KGS",
         isAvailable,
         unavailableReason: availCheck.reason,
@@ -176,12 +247,42 @@ export class CartService {
       include: {
         items: {
           include: {
+            product: {
+              include: {
+                images: {
+                  orderBy: [{ isCover: "desc" }, { displayOrder: "asc" }],
+                },
+                instructions: {
+                  where: { isActive: true },
+                  orderBy: { version: "desc" },
+                },
+                variants: {
+                  where: { isActive: true },
+                  include: {
+                    size: true,
+                    height: true,
+                    format: true,
+                    digitalFiles: {
+                      where: { isActive: true },
+                      include: {
+                        currentVersion: true,
+                        versions: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
             variant: {
               include: {
                 product: {
                   include: {
                     images: {
                       orderBy: [{ isCover: "desc" }, { displayOrder: "asc" }],
+                    },
+                    instructions: {
+                      where: { isActive: true },
+                      orderBy: { version: "desc" },
                     },
                     variants: {
                       where: { isActive: true },
@@ -222,14 +323,108 @@ export class CartService {
   }
 
   /**
-   * Добавление варианта выкройки в корзину
+   * Добавление варианта выкройки или полного комплекта ALL в корзину
    */
   async addItem(userId: string, dto: AddToCartDto): Promise<CartResponse> {
+    // Ветка A: Полный комплект ALL (без фиктивного ProductVariant)
+    if (dto.isFullBundle) {
+      if (!dto.productId) {
+        throw new BadRequestError("PRODUCT_ID_REQUIRED", "Для добавления комплекта ALL необходимо указать productId");
+      }
+
+      const product = await this.prisma.product.findUnique({
+        where: { id: dto.productId },
+        include: {
+          instructions: {
+            where: { isActive: true },
+            orderBy: { version: "desc" },
+          },
+          variants: {
+            where: { isActive: true },
+            include: {
+              size: true,
+              height: true,
+              format: true,
+              digitalFiles: {
+                where: { isActive: true },
+                include: {
+                  currentVersion: true,
+                  versions: true,
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (!product) {
+        throw new NotFoundError("PRODUCT_NOT_FOUND", "Выкройка не найдена");
+      }
+
+      if (!product.isActive) {
+        throw new BadRequestError("PRODUCT_INACTIVE", "Выкройка снята с публикации и недоступна для покупки");
+      }
+
+      const bundleAvail = checkFullBundleAvailability(product);
+      if (!bundleAvail.isAvailable) {
+        const errorCode =
+          bundleAvail.reason === "MISSING_INSTRUCTIONS"
+            ? "MISSING_INSTRUCTIONS"
+            : "PATTERN_FILE_NOT_READY";
+        throw new BadRequestError(
+          errorCode,
+          bundleAvail.message ||
+            `Комплект ALL для «${product.title}» пока готовится конструктором и недоступен для заказа`
+        );
+      }
+
+      const rawCart = await this.getOrCreateRawCart(userId);
+
+      const existingBundle = await this.prisma.cartItem.findFirst({
+        where: {
+          cartId: rawCart.id,
+          productId: product.id,
+          isFullBundle: true,
+        },
+      });
+
+      if (existingBundle) {
+        throw new ConflictError(
+          "VARIANT_ALREADY_IN_CART",
+          "Комплект ALL для этой выкройки уже добавлен в корзину"
+        );
+      }
+
+      await this.prisma.cartItem.create({
+        data: {
+          cartId: rawCart.id,
+          productId: product.id,
+          productVariantId: null,
+          isFullBundle: true,
+        },
+      });
+
+      await this.prisma.cart.update({
+        where: { id: rawCart.id },
+        data: { updatedAt: new Date() },
+      });
+
+      return this.getUserCart(userId);
+    }
+
+    // Ветка B: Обычный вариант выкройки
     // 1. Проверяем существование варианта
     const variant = await this.prisma.productVariant.findUnique({
-      where: { id: dto.variantId },
+      where: { id: dto.variantId! },
       include: {
-        product: true,
+        product: {
+          include: {
+            instructions: {
+              where: { isActive: true },
+              orderBy: { version: "desc" },
+            },
+          },
+        },
         size: true,
         height: true,
         format: true,
@@ -309,6 +504,8 @@ export class CartService {
       data: {
         cartId: rawCart.id,
         productVariantId: variant.id,
+        productId: variant.productId,
+        isFullBundle: false,
       },
     });
 
@@ -345,6 +542,13 @@ export class CartService {
       throw new NotFoundError("CART_ITEM_NOT_FOUND", "Позиция не найдена в вашей корзине");
     }
 
+    if (cartItem.isFullBundle || !cartItem.variant) {
+      throw new BadRequestError(
+        "BUNDLE_VARIANT_CHANGE_NOT_SUPPORTED",
+        "Для полного комплекта ALL нельзя сменить отдельный размер — удалите комплект и выберите нужный размер."
+      );
+    }
+
     // Если вариант тот же самый, ничего не меняем
     if (cartItem.productVariantId === dto.newVariantId) {
       return this.getUserCart(userId);
@@ -354,7 +558,14 @@ export class CartService {
     const newVariant = await this.prisma.productVariant.findUnique({
       where: { id: dto.newVariantId },
       include: {
-        product: true,
+        product: {
+          include: {
+            instructions: {
+              where: { isActive: true },
+              orderBy: { version: "desc" },
+            },
+          },
+        },
         size: true,
         height: true,
         format: true,

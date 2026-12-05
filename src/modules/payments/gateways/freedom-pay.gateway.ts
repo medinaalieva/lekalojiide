@@ -60,22 +60,67 @@ export class FreedomPayGateway implements IPaymentGateway {
       m !== "TEST_MERCHANT" &&
       m !== "replace-with-merchant-id" &&
       s &&
-      s !== "test_secret_key_lekalozhiide" &&
+      !s.startsWith("test_secret_") &&
       s !== "replace-with-secret-key"
     );
+  }
+
+  /**
+   * Строгая fail-closed проверка конфигурации FreedomPay при старте в production (TASK 54).
+   * Никогда не выводит значения секретов в сообщения об ошибках.
+   */
+  public validateStartupConfig(env: NodeJS.ProcessEnv = process.env): void {
+    const isProd = env.NODE_ENV === "production";
+    const missing: string[] = [];
+
+    const merchantId = (env.FREEDOM_PAY_MERCHANT_ID || env.FREEDOMPAY_MERCHANT_ID || this.merchantId || "").trim();
+    const secretKey = (env.FREEDOM_PAY_SECRET_KEY || env.FREEDOMPAY_SECRET_KEY || this.secretKey || "").trim();
+    const apiUrl = (env.FREEDOM_PAY_API_URL || env.FREEDOMPAY_API_URL || "").trim();
+
+    if (!merchantId || merchantId === "TEST_MERCHANT" || merchantId === "replace-with-merchant-id") {
+      missing.push("FREEDOM_PAY_MERCHANT_ID");
+    }
+    if (!secretKey || secretKey.startsWith("test_secret_") || secretKey === "replace-with-secret-key") {
+      missing.push("FREEDOM_PAY_SECRET_KEY");
+    }
+    if (isProd) {
+      if (!apiUrl || apiUrl.includes("localhost") || apiUrl.includes("127.0.0.1")) {
+        missing.push("FREEDOM_PAY_API_URL");
+      }
+      const appUrl = (env.APP_URL || "").trim();
+      if (!appUrl || appUrl.includes("localhost") || appUrl.includes("127.0.0.1")) {
+        missing.push("APP_URL");
+      }
+      const frontendUrl = (env.FRONTEND_URL || "").trim();
+      if (!frontendUrl || frontendUrl.includes("localhost") || frontendUrl.includes("127.0.0.1")) {
+        missing.push("FRONTEND_URL");
+      }
+    }
+
+    if (missing.length > 0) {
+      throw new Error(
+        `FREEDOM_PAY_CONFIG_INVALID: Отсутствуют или некорректны обязательные параметры FreedomPay: ${missing.join(", ")}.`
+      );
+    }
   }
 
   /**
    * Генерация контрольной цифровой подписи (pg_sig) по спецификации Freedom Pay / PayBox Merchant API
    * Алгоритм: сортировка параметров по алфавиту ключей -> склейка значений через ';' -> md5(script_name;values;secret_key)
    * Формат: MD5 в нижнем регистре (hex) длиной 32 символа.
+   * TASK 54: Захардкоженный fallback secret полностью удалён (fail-closed).
    */
   public generateSignature(
     scriptName: string,
     params: Record<string, any>,
     secretOverride?: string
   ): string {
-    const secret = secretOverride || this.secretKey || "test_secret_key_lekalozhiide";
+    const secret = (secretOverride || this.secretKey || "").trim();
+    if (!secret || secret.startsWith("test_secret_") || secret === "replace-with-secret-key") {
+      throw new Error(
+        "FREEDOM_PAY_SECRET_MISSING: Секретный ключ FreedomPay не настроен. Подпись невозможна."
+      );
+    }
 
     function extractValues(obj: any): string[] {
       if (obj === null || obj === undefined || obj === "") {
@@ -110,6 +155,13 @@ export class FreedomPayGateway implements IPaymentGateway {
    * Инициализация платежа в Freedom Pay
    */
   async initiatePayment(params: InitiatePaymentParams): Promise<InitiatePaymentResult> {
+    if (process.env.NODE_ENV === "production") {
+      this.validateStartupConfig(process.env);
+    }
+
+    const appUrl = (process.env.APP_URL || (process.env.NODE_ENV === "production" ? "" : "http://localhost:4000")).replace(/\/+$/, "");
+    const frontendUrl = (process.env.FRONTEND_URL || (process.env.NODE_ENV === "production" ? "" : "http://localhost:3001")).replace(/\/+$/, "");
+
     const requestData: Record<string, any> = {
       pg_merchant_id: this.merchantId,
       pg_order_id: params.orderId,
@@ -120,19 +172,16 @@ export class FreedomPayGateway implements IPaymentGateway {
       pg_user_email: params.customerEmail,
       pg_user_phone: params.customerPhone || undefined,
       pg_salt: crypto.randomBytes(8).toString("hex"),
-      pg_result_url: `${process.env.APP_URL || "http://localhost:4000"}/api/v1/payments/webhooks/freedompay`,
-      pg_success_url: `${process.env.FRONTEND_URL || "http://localhost:3001"}/cabinet?orderSuccess=${params.orderNumber}`,
-      pg_failure_url: `${process.env.FRONTEND_URL || "http://localhost:3001"}/checkout?orderFailed=${params.orderNumber}`,
+      pg_result_url: `${appUrl}/api/v1/payments/webhooks/freedompay`,
+      pg_success_url: `${frontendUrl}/cabinet?orderSuccess=${params.orderNumber}`,
+      pg_failure_url: `${frontendUrl}/checkout?orderFailed=${params.orderNumber}`,
     };
 
-    const signature = this.generateSignature("init_payment.php", requestData);
-    requestData.pg_sig = signature;
-
-    // Stage 25: В боевом режиме без реальных credentials ЗАПРЕЩЕНО отдавать фиктивный sandbox URL
+    // Stage 25 + TASK 54: В боевом режиме без реальных credentials ЗАПРЕЩЕНО отдавать фиктивный sandbox URL
     if (!this.hasCredentials()) {
-      if (process.env.NODE_ENV === "production" && !this.isTestMode) {
+      if (process.env.NODE_ENV === "production") {
         throw new Error(
-          "FREEDOM_PAY_CREDENTIALS_MISSING: Боевые реквизиты FREEDOM_PAY_MERCHANT_ID / FREEDOM_PAY_SECRET_KEY не настроены. Имитация платежей в production запрещена."
+          "FREEDOM_PAY_CREDENTIALS_MISSING: Боевые реквизиты FreedomPay не настроены. Имитация платежей в production запрещена."
         );
       }
       return {
@@ -142,11 +191,17 @@ export class FreedomPayGateway implements IPaymentGateway {
       };
     }
 
+    const signature = this.generateSignature("init_payment.php", requestData);
+    requestData.pg_sig = signature;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10_000);
     try {
       const response = await fetch(`${this.apiUrl}/init_payment.php`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(requestData),
+        signal: controller.signal,
       });
 
       const responseText = await response.text();
@@ -162,11 +217,13 @@ export class FreedomPayGateway implements IPaymentGateway {
       } else {
         try {
           const json = JSON.parse(responseText);
-          paymentUrl = json.pg_redirect_url || `${this.apiUrl}/pay?order=${params.orderNumber}`;
+          if (!json.pg_redirect_url) {
+            throw new Error("FREEDOM_PAY_INVALID_RESPONSE");
+          }
+          paymentUrl = json.pg_redirect_url;
           externalId = json.pg_payment_id || `FP-${Date.now()}`;
         } catch {
-          paymentUrl = `${this.apiUrl}/pay?order=${params.orderNumber}`;
-          externalId = `FP-${Date.now()}`;
+          throw new Error("FREEDOM_PAY_INVALID_RESPONSE: Шлюз вернул некорректный ответ при инициализации платежа");
         }
       }
 
@@ -175,22 +232,23 @@ export class FreedomPayGateway implements IPaymentGateway {
         externalId,
         gatewayPayload: requestData,
       };
-    } catch {
-      return {
-        paymentUrl: `${this.apiUrl}/checkout?order=${params.orderNumber}`,
-        externalId: `FP-FALLBACK-${Date.now()}`,
-        gatewayPayload: requestData,
-      };
+    } catch (err: any) {
+      throw new Error(
+        `FREEDOM_PAY_GATEWAY_UNAVAILABLE: Не удалось инициировать платёж в FreedomPay (${err?.name === "AbortError" ? "TIMEOUT" : "NETWORK_OR_RESPONSE_ERROR"})`
+      );
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
   /**
-   * Проверка подписи входящего банковского вебхука Freedom Pay
+   * Проверка подписи входящего банковского вебхука Freedom Pay (fail-closed)
    */
   verifyWebhookSignature(
     headers: Record<string, string | string[] | undefined>,
     rawBody: unknown
   ): boolean {
+    if (!this.hasCredentials()) return false;
     if (!rawBody || typeof rawBody !== "object") return false;
     const body = rawBody as Record<string, any>;
     const receivedSig = body.pg_sig;
@@ -201,13 +259,17 @@ export class FreedomPayGateway implements IPaymentGateway {
     const receivedBuf = Buffer.from(receivedSig.toLowerCase(), "utf8");
 
     for (const script of possibleScriptNames) {
-      const expected = this.generateSignature(script, body);
-      const expectedBuf = Buffer.from(expected.toLowerCase(), "utf8");
-      if (
-        receivedBuf.length === expectedBuf.length &&
-        crypto.timingSafeEqual(receivedBuf, expectedBuf)
-      ) {
-        return true;
+      try {
+        const expected = this.generateSignature(script, body);
+        const expectedBuf = Buffer.from(expected.toLowerCase(), "utf8");
+        if (
+          receivedBuf.length === expectedBuf.length &&
+          crypto.timingSafeEqual(receivedBuf, expectedBuf)
+        ) {
+          return true;
+        }
+      } catch {
+        return false;
       }
     }
 
@@ -260,14 +322,81 @@ export class FreedomPayGateway implements IPaymentGateway {
   }
 
   /**
-   * Опрос актуального статуса платежа
+   * Серверный опрос актуального статуса платежа (TASK 54: fail-closed, без заглушки SUCCEEDED).
+   * При отсутствии credentials, таймауте, сетевой ошибке или неизвестном статусе НИКОГДА не возвращает SUCCEEDED.
    */
   async fetchPaymentStatus(externalId: string): Promise<PaymentStatusResult> {
-    return {
-      status: PaymentStatus.SUCCEEDED,
-      externalId,
-      amount: 550,
-      currency: "KGS",
+    if (!this.hasCredentials()) {
+      throw new Error(
+        "FREEDOM_PAY_CREDENTIALS_MISSING: Проверка статуса платежа невозможна без настроенных credentials FreedomPay."
+      );
+    }
+    if (!externalId || !externalId.trim()) {
+      throw new Error("FREEDOM_PAY_INVALID_EXTERNAL_ID: Отсутствует идентификатор транзакции");
+    }
+
+    const reqParams: Record<string, any> = {
+      pg_merchant_id: this.merchantId,
+      pg_payment_id: externalId.trim(),
+      pg_salt: crypto.randomBytes(8).toString("hex"),
     };
+    reqParams.pg_sig = this.generateSignature("get_status2.php", reqParams);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const formBody = new URLSearchParams(
+        Object.entries(reqParams).map(([k, v]) => [k, String(v)] as [string, string])
+      ).toString();
+
+      const response = await fetch(`${this.apiUrl}/get_status2.php`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formBody,
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP_${response.status}`);
+      }
+
+      const xml = await response.text();
+      const txStatus = (xml.match(/<pg_transaction_status>([^<]+)<\/pg_transaction_status>/i)?.[1] || "").trim().toLowerCase();
+      const pgStatus = (xml.match(/<pg_status>([^<]+)<\/pg_status>/i)?.[1] || "").trim().toLowerCase();
+      const amountStr = xml.match(/<pg_amount>([^<]+)<\/pg_amount>/i)?.[1] || "0";
+      const currency = (xml.match(/<pg_currency>([^<]+)<\/pg_currency>/i)?.[1] || "KGS").trim().toUpperCase();
+
+      if (pgStatus === "error") {
+        return {
+          status: PaymentStatus.FAILED,
+          externalId,
+          amount: parseFloat(amountStr) || 0,
+          currency,
+        };
+      }
+
+      let mappedStatus: PaymentStatus = PaymentStatus.PENDING;
+      if (txStatus === "ok" || txStatus === "paid") {
+        mappedStatus = PaymentStatus.SUCCEEDED;
+      } else if (txStatus === "failed" || txStatus === "revoked" || txStatus === "error") {
+        mappedStatus = PaymentStatus.FAILED;
+      } else {
+        // Неизвестный или промежуточный статус никогда не превращается в SUCCEEDED
+        mappedStatus = PaymentStatus.PENDING;
+      }
+
+      return {
+        status: mappedStatus,
+        externalId,
+        amount: parseFloat(amountStr) || 0,
+        currency,
+      };
+    } catch (err: any) {
+      throw new Error(
+        `FREEDOM_PAY_STATUS_UNAVAILABLE: Не удалось подтвердить статус платежа (${err?.name === "AbortError" ? "TIMEOUT" : err?.message || "ERROR"})`
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 }
