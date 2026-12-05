@@ -97,6 +97,7 @@ export class S3StorageService implements IStorageService {
         Bucket: params.s3Bucket,
         Key: params.s3Key,
         ResponseContentDisposition: `attachment; filename="${params.fileName}"; filename*=UTF-8''${safeFileName}`,
+        ResponseCacheControl: "private, no-store, max-age=0",
       });
 
       const downloadUrl = await getSignedUrl(this.s3Client, command, {

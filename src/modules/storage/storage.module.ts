@@ -6,58 +6,79 @@ import { STORAGE_SERVICE, IStorageService } from "./storage.interface";
 import { StorageAdminController } from "./storage-admin.controller";
 import { PrismaService } from "../../lib/prisma.service";
 
+const VALID_STORAGE_DRIVERS = ["r2", "s3", "mock"] as const;
+
+export function resolveStorageService(
+  mockStorage: MockStorageService,
+  s3Storage: S3StorageService,
+  r2Storage: R2StorageService,
+  env: NodeJS.ProcessEnv = process.env
+): IStorageService {
+  const rawDriver = env.STORAGE_DRIVER?.toLowerCase().trim();
+
+  // TASK 53: Fail-closed защита от неподдерживаемых драйверов (например, 'vfs', 'local')
+  if (rawDriver && !(VALID_STORAGE_DRIVERS as readonly string[]).includes(rawDriver)) {
+    throw new Error(
+      `STORAGE_DRIVER_INVALID: Неподдерживаемое значение STORAGE_DRIVER="${rawDriver}". Разрешены: ${VALID_STORAGE_DRIVERS.join(", ")}.`
+    );
+  }
+
+  // Явное переключение на Cloudflare R2
+  if (rawDriver === "r2") {
+    // Строгая проверка конфигурации: при отсутствии параметров бросает ошибку конфигурации,
+    // исключая неявный откат на mock
+    r2Storage.validateStartupConfig();
+    return r2Storage;
+  }
+
+  // Хранилище S3 / Supabase
+  if (rawDriver === "s3") {
+    if (env.NODE_ENV === "production" && (!env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY)) {
+      throw new Error(
+        "STORAGE_S3_UNCONFIGURED_IN_PRODUCTION: При STORAGE_DRIVER=s3 в production обязательны S3_ACCESS_KEY_ID и S3_SECRET_ACCESS_KEY."
+      );
+    }
+    return s3Storage;
+  }
+
+  // Режим разработки и мок-тестирования (в production запрещён без явного флага)
+  if (rawDriver === "mock") {
+    if (env.NODE_ENV === "production" && env.ALLOW_MOCK_STORAGE_IN_PROD !== "true") {
+      throw new Error(
+        "STORAGE_MOCK_FORBIDDEN_IN_PRODUCTION: STORAGE_DRIVER=mock запрещён в production. Настройте Cloudflare R2 (STORAGE_DRIVER=r2)."
+      );
+    }
+    return mockStorage;
+  }
+
+  // По умолчанию, если заданы переменные R2 — используем R2
+  if (env.R2_ENDPOINT && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY) {
+    r2Storage.validateStartupConfig();
+    return r2Storage;
+  }
+
+  // Если заданы переменные S3 — используем S3
+  if (env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY) {
+    return s3Storage;
+  }
+
+  // В production запрещён неявный откат на MockStorageService
+  if (env.NODE_ENV === "production") {
+    throw new Error(
+      "STORAGE_UNCONFIGURED_IN_PRODUCTION: В production не настроено хранилище файлов (задайте STORAGE_DRIVER=r2 и ключи Cloudflare R2)."
+    );
+  }
+
+  return mockStorage;
+}
+
 const storageServiceProvider: Provider = {
   provide: STORAGE_SERVICE,
   useFactory: (
     mockStorage: MockStorageService,
     s3Storage: S3StorageService,
     r2Storage: R2StorageService
-  ): IStorageService => {
-    const rawDriver = process.env.STORAGE_DRIVER?.toLowerCase().trim();
-    
-    // Явное переключение на Cloudflare R2
-    if (rawDriver === "r2") {
-      // Строгая проверка конфигурации: при отсутствии параметров бросает ошибку конфигурации,
-      // исключая неявный откат на mock
-      r2Storage.validateStartupConfig();
-      return r2Storage;
-    }
-
-    // Хранилище S3 / Supabase
-    if (rawDriver === "s3") {
-      return s3Storage;
-    }
-
-    // Режим разработки и мок-тестирования (в production запрещён без явного флага)
-    if (rawDriver === "mock") {
-      if (process.env.NODE_ENV === "production" && process.env.ALLOW_MOCK_STORAGE_IN_PROD !== "true") {
-        throw new Error(
-          "STORAGE_MOCK_FORBIDDEN_IN_PRODUCTION: STORAGE_DRIVER=mock запрещён в production. Настройте Cloudflare R2 (STORAGE_DRIVER=r2)."
-        );
-      }
-      return mockStorage;
-    }
-
-    // По умолчанию, если заданы переменные R2 — используем R2
-    if (process.env.R2_ENDPOINT && process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY) {
-      r2Storage.validateStartupConfig();
-      return r2Storage;
-    }
-
-    // Если заданы переменные S3 — используем S3
-    if (process.env.S3_ACCESS_KEY_ID && process.env.S3_SECRET_ACCESS_KEY) {
-      return s3Storage;
-    }
-
-    // В production запрещён неявный откат на MockStorageService
-    if (process.env.NODE_ENV === "production") {
-      throw new Error(
-        "STORAGE_UNCONFIGURED_IN_PRODUCTION: В production не настроено хранилище файлов (задайте STORAGE_DRIVER=r2 и ключи Cloudflare R2)."
-      );
-    }
-
-    return mockStorage;
-  },
+  ): IStorageService => resolveStorageService(mockStorage, s3Storage, r2Storage, process.env),
   inject: [MockStorageService, S3StorageService, R2StorageService],
 };
 

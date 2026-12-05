@@ -321,11 +321,11 @@ export function validatePatternFormatMatch(
   }
 
   if (normExpected.startsWith("PLOTTER")) {
-    // В плоттерный слот нельзя загружать разбитую на А4 сетку из множества страниц
-    if (pdfInfo.detectedFormat === "A4" && pdfInfo.pageCount > 1) {
+    // В плоттерный слот нельзя загружать лист(ы) формата А4 (ни одностраничный, ни многостраничный)
+    if (pdfInfo.detectedFormat === "A4") {
       return {
         matches: false,
-        reason: `Файл разбит на несколько страниц формата А4 (${pdfInfo.pageCount} стр.), в то время как плоттерный слот требует единый непрерывный лист лекал на рулоне.`,
+        reason: `Файл имеет формат А4 (${pdfInfo.pageCount} стр.), в то время как плоттерный слот требует единый непрерывный лист лекал на рулоне.`,
       };
     }
     return { matches: true };

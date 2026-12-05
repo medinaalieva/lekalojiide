@@ -31,6 +31,11 @@ import { fetchFileFromSafeUrl } from "../../utils/url-fetcher";
 import { validatePdfBuffer, validatePatternFormatMatch } from "../../utils/pdf-validator";
 import { validateGlbBuffer, MAX_3D_SIZE_BYTES } from "../../utils/glb-validator";
 import { recalculateProductReadiness } from "../../utils/product-readiness";
+import {
+  checkSingleVariantFile,
+  checkProductInstructionAvailability,
+} from "../../utils/pattern-availability";
+import { getR2Config } from "../../config/r2.config";
 
 const ALLOWED_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -87,6 +92,11 @@ const UploadPatternSchema = z.object({
 const VerifyFileVersionSchema = z.object({
   isVerified: z.boolean(),
   verificationNote: z.string().max(500).optional().nullable(),
+  constructorName: z.string().max(120).optional().nullable(),
+  testSquareWidthMm: z.number().min(95).max(105).optional().nullable(),
+  testSquareHeightMm: z.number().min(95).max(105).optional().nullable(),
+  actualSizeConfirmed: z.boolean().optional(),
+  registrationMarksConfirmed: z.boolean().optional(),
 });
 
 const UploadInstructionSchema = z.object({
@@ -195,10 +205,18 @@ export class StorageAdminController {
   }
 
   private getPatternBucket(): string {
+    const driver = process.env.STORAGE_DRIVER?.toLowerCase().trim();
+    if (driver === "r2" || (!driver && process.env.R2_ENDPOINT && process.env.R2_ACCESS_KEY_ID)) {
+      return getR2Config().patternBucket;
+    }
     return process.env.R2_PATTERN_BUCKET || process.env.S3_PRIVATE_BUCKET || "pattern-files";
   }
 
   private getImagesBucket(): string {
+    const driver = process.env.STORAGE_DRIVER?.toLowerCase().trim();
+    if (driver === "r2" || (!driver && process.env.R2_ENDPOINT && process.env.R2_ACCESS_KEY_ID)) {
+      return getR2Config().imagesBucket;
+    }
     return process.env.R2_IMAGES_BUCKET || process.env.S3_PUBLIC_BUCKET || "product-images";
   }
 
@@ -514,7 +532,8 @@ export class StorageAdminController {
         fileSizeBytes: BigInt(uploadRes.fileSizeBytes),
         checksumSha256: uploadRes.sha256Hash,
         mimeType: "application/pdf",
-        isVerified: dto.isVerified ?? false,
+        // TASK 51: Запрет автоматической верификации при загрузке — только ручное подтверждение 1:1 через /verify
+        isVerified: false,
         pdfPageCount: pdfValidation.pageCount,
         pdfVersion: pdfValidation.version,
         changelog: dto.changelog || (nextVersionNumber === 1 ? "Первоначальная загрузка" : `Обновление версии v${nextVersionNumber}`),
@@ -672,8 +691,9 @@ export class StorageAdminController {
         : null;
 
       if (!matchedVariant) {
-        // Попытка распознать вариант по имени файла
-        if (!cleanName.startsWith(product.slug + "-")) {
+        // Попытка распознать вариант по имени файла (регистронезависимо, как в uploadPattern)
+        const lowerCleanName = cleanName.toLowerCase();
+        if (!lowerCleanName.startsWith(`${product.slug.toLowerCase()}-`)) {
           results.push({
             fileName: cleanName,
             status: "REJECTED",
@@ -683,10 +703,10 @@ export class StorageAdminController {
           continue;
         }
 
-        // Ищем вариант, чье каноническое имя точно совпадает с именем файла
+        // Ищем вариант, чье каноническое имя совпадает с именем файла
         matchedVariant = product.variants.find((v) => {
           const expectedName = `${product.slug}-${v.size.code}-${v.height.code}-${v.format.code}.pdf`;
-          return expectedName === cleanName;
+          return expectedName.toLowerCase() === lowerCleanName;
         });
 
         if (!matchedVariant) {
@@ -727,9 +747,9 @@ export class StorageAdminController {
       }
       seenVariantIds.add(matchedVariant.id);
 
-      // Проверка канонического имени файла (P0-2)
+      // Проверка канонического имени файла (P0-2, регистронезависимо)
       const expectedFileName = `${product.slug}-${matchedVariant.size.code}-${matchedVariant.height.code}-${matchedVariant.format.code}.pdf`;
-      if (cleanName !== expectedFileName) {
+      if (cleanName.toLowerCase() !== expectedFileName.toLowerCase()) {
         results.push({
           fileName: cleanName,
           variantId: matchedVariant.id,
@@ -821,7 +841,8 @@ export class StorageAdminController {
               uploadRes.sha256Hash ||
               crypto.createHash("sha256").update(fileBuffer).digest("hex"),
             mimeType: "application/pdf",
-            isVerified: item.isVerified ?? false,
+            // TASK 51: Запрет автоматической верификации при пакетной загрузке
+            isVerified: false,
             pdfPageCount: pdfValidation?.pageCount || null,
             pdfVersion: pdfValidation?.version || null,
             changelog:
@@ -952,11 +973,28 @@ export class StorageAdminController {
       fileSizeBytes: Number(inst.fileSizeBytes),
     }));
 
-    const serializedVariants = product.variants.map((v) => ({
-      ...v,
-      priceOverride: v.priceOverride !== null ? Number(v.priceOverride) : null,
-      isPriceOverridden: v.priceOverride !== null,
-    }));
+    const serializedVariants = product.variants.map((v) => {
+      const check = checkSingleVariantFile(v);
+      const pat = v.digitalFiles.find((df) => df.fileType === FileType.PATTERN && df.isActive);
+      const curVer = pat?.currentVersion || pat?.versions?.[0] || null;
+      let readinessState: "NO_FILE" | "UPLOADED_UNVERIFIED" | "VALIDATION_ERROR" | "VERIFIED_READY" = "NO_FILE";
+      if (check.isAvailable) {
+        readinessState = "VERIFIED_READY";
+      } else if (check.reason === "UNVERIFIED_PATTERN_FILE") {
+        readinessState = "UPLOADED_UNVERIFIED";
+      } else if (curVer) {
+        readinessState = "VALIDATION_ERROR";
+      }
+
+      return {
+        ...v,
+        priceOverride: v.priceOverride !== null ? Number(v.priceOverride) : null,
+        isPriceOverridden: v.priceOverride !== null,
+        readinessState,
+        readinessReason: check.reason || null,
+        readinessMessage: check.message || null,
+      };
+    });
 
     const serializedModels3d = ((product as any).models3d || []).map((m: any) => ({
       ...m,
@@ -968,14 +1006,71 @@ export class StorageAdminController {
     // =========================================================================
     const activeVariants = product.variants.filter((v) => v.isActive && v.size.code !== "ALL");
     const totalActiveVariants = activeVariants.length;
-    const preparedVariants = activeVariants.filter((v) => {
-      const pat = v.digitalFiles.find((df) => df.fileType === FileType.PATTERN);
-      if (!pat || !pat.currentVersion) return false;
-      const sizeBytes = Number(pat.currentVersion.fileSizeBytes);
-      return sizeBytes >= 1024;
+    const preparedVariants = activeVariants.filter((v) => checkSingleVariantFile(v).isAvailable);
+    const uploadedVariantsList = activeVariants.filter((v) => {
+      const pat = v.digitalFiles.find((df) => df.fileType === FileType.PATTERN && df.isActive);
+      const ver = pat?.currentVersion || pat?.versions?.[0];
+      return Boolean(ver && Number(ver.fileSizeBytes) >= 1024);
     });
     const preparedCount = preparedVariants.length;
+    const uploadedCount = uploadedVariantsList.length;
     const missingCount = Math.max(0, totalActiveVariants - preparedCount);
+
+    const a4Variants = activeVariants.filter((v) => v.format.code === "A4" || v.format.code === "PDF_A4");
+    const plotterVariants = activeVariants.filter((v) => v.format.code === "PLOTTER_900" || v.format.code === "PLOTTER");
+
+    const summarizeGroup = (list: typeof activeVariants) => {
+      const ready = list.filter((v) => checkSingleVariantFile(v).isAvailable).length;
+      const uploaded = list.filter((v) => {
+        const pat = v.digitalFiles.find((df) => df.fileType === FileType.PATTERN && df.isActive);
+        const ver = pat?.currentVersion || pat?.versions?.[0];
+        return Boolean(ver && Number(ver.fileSizeBytes) >= 1024);
+      }).length;
+      return {
+        total: list.length,
+        ready,
+        uploaded,
+        missing: Math.max(0, list.length - ready),
+      };
+    };
+
+    const a4Summary = summarizeGroup(a4Variants);
+    const plotterSummary = summarizeGroup(plotterVariants);
+    const instructionStatus = checkProductInstructionAvailability(product);
+
+    const blockingReasons: Array<{ code: string; message: string }> = [];
+    if (!instructionStatus.isAvailable) {
+      blockingReasons.push({
+        code: instructionStatus.reason || "MISSING_INSTRUCTIONS",
+        message: instructionStatus.message || "Отсутствует инструкция по пошиву (PDF)",
+      });
+    }
+    const unverifiedCount = activeVariants.filter(
+      (v) => checkSingleVariantFile(v).reason === "UNVERIFIED_PATTERN_FILE"
+    ).length;
+    const noFileCount = activeVariants.filter(
+      (v) => checkSingleVariantFile(v).reason === "NO_DIGITAL_FILE"
+    ).length;
+    const invalidCount = Math.max(0, missingCount - unverifiedCount - noFileCount);
+
+    if (noFileCount > 0) {
+      blockingReasons.push({
+        code: "NO_DIGITAL_FILE",
+        message: `Не загружены PDF-выкройки для ${noFileCount} из ${totalActiveVariants} вариантов`,
+      });
+    }
+    if (unverifiedCount > 0) {
+      blockingReasons.push({
+        code: "UNVERIFIED_PATTERN_FILE",
+        message: `${unverifiedCount} вариантов ожидают физической проверки масштаба 1:1 (100×100 мм ±1 мм)`,
+      });
+    }
+    if (invalidCount > 0) {
+      blockingReasons.push({
+        code: "INVALID_PATTERN_FILE",
+        message: `${invalidCount} вариантов содержат невалидные или demo-файлы`,
+      });
+    }
 
     const calculatedStatus = await recalculateProductReadiness(this.prisma, productId);
 
@@ -1016,6 +1111,8 @@ export class StorageAdminController {
 
         const hasA4 = Boolean(a4File && Number(a4File.fileSizeBytes) >= 1024);
         const hasPlotter = Boolean(plotterFile && Number(plotterFile.fileSizeBytes) >= 1024);
+        const a4Check = a4Variant ? checkSingleVariantFile(a4Variant) : { isAvailable: false, reason: "NO_DIGITAL_FILE" as const };
+        const plotterCheck = plotterVariant ? checkSingleVariantFile(plotterVariant) : { isAvailable: false, reason: "NO_DIGITAL_FILE" as const };
 
         return {
           sizeId: s.id,
@@ -1025,6 +1122,9 @@ export class StorageAdminController {
             variantId: a4Variant?.id || null,
             sku: a4Variant?.sku || null,
             hasFile: hasA4,
+            isVerified: Boolean(a4File?.isVerified),
+            isReady: a4Check.isAvailable,
+            reason: a4Check.reason || null,
             fileSizeBytes: a4File ? Number(a4File.fileSizeBytes) : null,
             fileName: a4File?.originalFileName || null,
             versionNumber: a4File?.versionNumber || null,
@@ -1033,11 +1133,14 @@ export class StorageAdminController {
             variantId: plotterVariant?.id || null,
             sku: plotterVariant?.sku || null,
             hasFile: hasPlotter,
+            isVerified: Boolean(plotterFile?.isVerified),
+            isReady: plotterCheck.isAvailable,
+            reason: plotterCheck.reason || null,
             fileSizeBytes: plotterFile ? Number(plotterFile.fileSizeBytes) : null,
             fileName: plotterFile?.originalFileName || null,
             versionNumber: plotterFile?.versionNumber || null,
           },
-          isComplete: hasA4 && hasPlotter,
+          isComplete: a4Check.isAvailable && plotterCheck.isAvailable,
         };
       });
 
@@ -1058,11 +1161,25 @@ export class StorageAdminController {
           status: calculatedStatus,
           totalVariants: totalActiveVariants,
           preparedVariants: preparedCount,
+          uploadedVariants: uploadedCount,
           missingVariants: missingCount,
           completionPercent:
             totalActiveVariants > 0
               ? Math.round((preparedCount / totalActiveVariants) * 100)
               : 0,
+          a4Summary,
+          plotterSummary,
+          instructionStatus: {
+            ...instructionStatus,
+            createdAt: instructionStatus.createdAt
+              ? new Date(instructionStatus.createdAt).toISOString()
+              : null,
+          },
+          blockingReasons,
+          isReadyForSale:
+            totalActiveVariants > 0 &&
+            preparedCount === totalActiveVariants &&
+            instructionStatus.isAvailable,
           matrix: completenessMatrix,
         },
         variants: serializedVariants,
@@ -1395,11 +1512,35 @@ export class StorageAdminController {
 
     const isVerified = parseRes.data.isVerified;
     const note = parseRes.data.verificationNote?.trim();
+    const constructorName = parseRes.data.constructorName?.trim();
+    const squareW = parseRes.data.testSquareWidthMm;
+    const squareH = parseRes.data.testSquareHeightMm;
+    const actualSize = parseRes.data.actualSizeConfirmed;
+    const regMarks = parseRes.data.registrationMarksConfirmed;
+
+    // Если переданы размеры контрольного квадрата, проверяем допуск 100±1 мм
+    if (
+      isVerified &&
+      ((squareW !== undefined && squareW !== null && Math.abs(squareW - 100) > 1) ||
+        (squareH !== undefined && squareH !== null && Math.abs(squareH - 100) > 1))
+    ) {
+      throw new BadRequestError(
+        "SCALE_TOLERANCE_EXCEEDED",
+        `Контрольный квадрат (${squareW ?? "?"}×${squareH ?? "?"} мм) выходит за допустимое отклонение 100±1 мм. Верификация отклонена.`
+      );
+    }
 
     let updatedChangelog = version.changelog;
-    if (note) {
+    const metaParts: string[] = [];
+    if (constructorName) metaParts.push(`Конструктор: ${constructorName}`);
+    if (squareW != null && squareH != null) metaParts.push(`Квадрат: ${squareW}×${squareH} мм`);
+    if (actualSize) metaParts.push("Actual Size 100%");
+    if (regMarks) metaParts.push("Метки совмещения OK");
+    if (note) metaParts.push(note);
+
+    if (metaParts.length > 0) {
       const stamp = new Date().toISOString().slice(0, 10);
-      const logEntry = `[${stamp} Верификация]: ${note} (${isVerified ? "ПОДТВЕРЖДЕНО" : "ОТКЛОНЕНО"})`;
+      const logEntry = `[${stamp} Физическая проверка]: ${metaParts.join(" | ")} (${isVerified ? "ПОДТВЕРЖДЕНО" : "ОТКЛОНЕНО"})`;
       updatedChangelog = updatedChangelog ? `${updatedChangelog}\n${logEntry}` : logEntry;
     }
 

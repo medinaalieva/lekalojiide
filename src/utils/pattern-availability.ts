@@ -20,7 +20,27 @@ export type PatternUnavailableReason =
   | "INVALID_STORAGE_KEY"
   | "DEMO_OR_TEST_STUB"
   | "UNVERIFIED_PATTERN_FILE"
-  | "DRAFT_PATTERN_FILE";
+  | "DRAFT_PATTERN_FILE"
+  | "MISSING_INSTRUCTIONS";
+
+export type InstructionUnavailableReason =
+  | "MISSING_INSTRUCTIONS"
+  | "INSTRUCTION_INACTIVE"
+  | "INSTRUCTION_NO_VERSION"
+  | "INSTRUCTION_INVALID_MIME"
+  | "INSTRUCTION_INVALID_STORAGE_KEY"
+  | "INSTRUCTION_DEMO_OR_STUB";
+
+export interface InstructionAvailabilityResult {
+  isAvailable: boolean;
+  reason?: InstructionUnavailableReason;
+  message?: string;
+  instructionId?: string;
+  version?: number;
+  fileName?: string;
+  fileSizeBytes?: number;
+  createdAt?: string | Date;
+}
 
 export interface PatternAvailabilityResult {
   isAvailable: boolean;
@@ -65,6 +85,135 @@ export function isDemoOrStubFile(fileVersion: {
   }
 
   return false;
+}
+
+/**
+ * Серверная проверка наличия валидной PDF-инструкции по пошиву для товара (TASK 51).
+ * Обязательное условие Purchase Guard как для одиночной покупки, так и для комплекта ALL.
+ */
+export function checkProductInstructionAvailability(product?: {
+  id?: string;
+  instructions?: Array<{
+    id?: string;
+    productId?: string;
+    title?: string | null;
+    s3Bucket?: string | null;
+    s3Key?: string | null;
+    fileName?: string | null;
+    mimeType?: string | null;
+    fileSizeBytes?: bigint | number | null;
+    checksumSha256?: string | null;
+    version?: number | null;
+    isActive?: boolean | null;
+    deletedAt?: Date | string | null;
+    fileVersion?: any;
+    versions?: any[];
+    createdAt?: Date | string;
+  }>;
+} | null): InstructionAvailabilityResult {
+  const instructions = product?.instructions;
+  if (!instructions || instructions.length === 0) {
+    return {
+      isAvailable: false,
+      reason: "MISSING_INSTRUCTIONS",
+      message: "Отсутствует инструкция по пошиву (PDF). Покупка временно заблокирована.",
+    };
+  }
+
+  // Отбираем только активные, неудалённые записи, принадлежащие этому товару
+  const activeInstructions = instructions.filter((inst) => {
+    if (!inst) return false;
+    if (inst.isActive === false) return false;
+    if (inst.deletedAt) return false;
+    if (product?.id && inst.productId && inst.productId !== product.id) return false;
+    return true;
+  });
+
+  if (activeInstructions.length === 0) {
+    return {
+      isAvailable: false,
+      reason: "INSTRUCTION_INACTIVE",
+      message: "Инструкция по пошиву не активна или удалена. Покупка временно заблокирована.",
+    };
+  }
+
+  const latest = [...activeInstructions].sort(
+    (a, b) => (Number(b.version) || 0) - (Number(a.version) || 0)
+  )[0];
+
+  // Проверка версии (ProductInstruction.version >= 1; если переданы вложенные versions/fileVersion — они не должны быть пустыми)
+  if (
+    typeof latest.version !== "number" ||
+    latest.version < 1 ||
+    latest.fileVersion === null ||
+    (Array.isArray(latest.versions) && latest.versions.length === 0)
+  ) {
+    return {
+      isAvailable: false,
+      reason: "INSTRUCTION_NO_VERSION",
+      message: "У инструкции по пошиву отсутствует доступная версия файла (FileVersion).",
+    };
+  }
+
+  // Проверка storage key и bucket
+  if (
+    !latest.s3Key ||
+    latest.s3Key.trim().length === 0 ||
+    !latest.s3Bucket ||
+    latest.s3Bucket.trim().length === 0
+  ) {
+    return {
+      isAvailable: false,
+      reason: "INSTRUCTION_INVALID_STORAGE_KEY",
+      message: "Файл инструкции отсутствует в защищённом хранилище (пустой storage key).",
+    };
+  }
+
+  // Проверка формата PDF (MIME и расширение)
+  const fileName = (latest.fileName || "").trim();
+  if (latest.mimeType && latest.mimeType.toLowerCase() !== "application/pdf") {
+    return {
+      isAvailable: false,
+      reason: "INSTRUCTION_INVALID_MIME",
+      message: "Инструкция должна быть в формате PDF (application/pdf).",
+    };
+  }
+  if (!fileName || !fileName.toLowerCase().endsWith(".pdf")) {
+    return {
+      isAvailable: false,
+      reason: "INSTRUCTION_INVALID_MIME",
+      message: "Имя файла инструкции не соответствует формату PDF (.pdf).",
+    };
+  }
+
+  // Проверка на пустой файл / демо-заглушку
+  if (
+    isDemoOrStubFile({
+      fileSizeBytes: latest.fileSizeBytes,
+      originalFileName: latest.fileName,
+      s3Key: latest.s3Key,
+      changelog: latest.title,
+    })
+  ) {
+    return {
+      isAvailable: false,
+      reason: "INSTRUCTION_DEMO_OR_STUB",
+      message: "Инструкция по пошиву является тестовой заглушкой и не готова к продаже.",
+      instructionId: latest.id,
+      version: latest.version,
+      fileName: latest.fileName || undefined,
+      fileSizeBytes: Number(latest.fileSizeBytes ?? 0),
+    };
+  }
+
+  return {
+    isAvailable: true,
+    instructionId: latest.id,
+    version: latest.version,
+    fileName: latest.fileName || undefined,
+    fileSizeBytes: Number(latest.fileSizeBytes ?? 0),
+    createdAt: latest.createdAt,
+  };
 }
 
 /**
@@ -206,7 +355,7 @@ export function checkPatternAvailability(
     sku?: string;
     isActive?: boolean;
     size?: { code?: string } | null;
-    product?: { title?: string; isActive?: boolean };
+    product?: { id?: string; title?: string; isActive?: boolean; instructions?: any[] };
     digitalFiles?: Array<{
       id?: string;
       isActive?: boolean;
@@ -280,6 +429,18 @@ export function checkPatternAvailability(
     };
   }
 
+  // 2.5. TASK 51: Обязательная проверка наличия валидной PDF-инструкции по пошиву
+  if (variant.product) {
+    const instCheck = checkProductInstructionAvailability(variant.product);
+    if (!instCheck.isAvailable) {
+      return {
+        isAvailable: false,
+        reason: "MISSING_INSTRUCTIONS",
+        message: instCheck.message || "Отсутствует инструкция по пошиву (PDF)",
+      };
+    }
+  }
+
   const isBundle = variant.size?.code === "ALL" || variant.sku?.includes("-ALL-");
 
   // Сначала проверяем: возможно, для самого варианта загружен отдельный производственный PDF
@@ -329,8 +490,146 @@ export function checkPatternAvailability(
   };
 }
 
+export interface FullBundleAvailabilityResult {
+  isAvailable: boolean;
+  totalVariantsCount: number;
+  availableVariantsCount: number;
+  reason?: PatternUnavailableReason;
+  message?: string;
+  instructionStatus?: InstructionAvailabilityResult;
+  blockingReasons?: string[];
+}
+
 /**
- * Выбрасывает BadRequestError("PATTERN_FILE_NOT_READY"), если вариант не имеет действующего PDF
+ * Проверяет доступность полного комплекта ALL на уровне товара (без фиктивного ProductVariant).
+ * Комплект доступен ТОЛЬКО если товар активен, hasBundleOption=true, bundlePrice>0,
+ * имеется валидная PDF-инструкция и 100% всех активных обычных вариантов (размеры x ростовки x форматы) проходят Purchase Guard.
+ */
+export function checkFullBundleAvailability(product: {
+  id?: string;
+  title?: string;
+  isActive?: boolean;
+  hasBundleOption?: boolean;
+  bundlePrice?: any;
+  instructions?: any[];
+  variants?: Array<{
+    sku?: string;
+    isActive?: boolean;
+    size?: { code?: string } | null;
+    digitalFiles?: any[];
+  }>;
+}): FullBundleAvailabilityResult {
+  if (!product || product.isActive === false) {
+    return {
+      isAvailable: false,
+      totalVariantsCount: 0,
+      availableVariantsCount: 0,
+      reason: "FILE_INACTIVE",
+      message: "Выкройка снята с публикации",
+      blockingReasons: ["PRODUCT_INACTIVE"],
+    };
+  }
+
+  const bundlePriceNum = Number(product.bundlePrice ?? 0);
+  if (!product.hasBundleOption || !bundlePriceNum || bundlePriceNum <= 0) {
+    return {
+      isAvailable: false,
+      totalVariantsCount: 0,
+      availableVariantsCount: 0,
+      reason: "FILE_INACTIVE",
+      message: "Комплект ALL для данной модели не настроен",
+      blockingReasons: ["BUNDLE_NOT_CONFIGURED"],
+    };
+  }
+
+  const regularVariants = (product.variants || []).filter(
+    (v) => v.isActive !== false && v.size?.code !== "ALL"
+  );
+
+  const instructionStatus = checkProductInstructionAvailability(product);
+
+  if (regularVariants.length === 0) {
+    return {
+      isAvailable: false,
+      totalVariantsCount: 0,
+      availableVariantsCount: 0,
+      reason: !instructionStatus.isAvailable ? "MISSING_INSTRUCTIONS" : "NO_DIGITAL_FILE",
+      message: !instructionStatus.isAvailable
+        ? instructionStatus.message
+        : "Комплект ALL пока готовится конструктором (нет активных вариантов)",
+      instructionStatus,
+      blockingReasons: [
+        ...(!instructionStatus.isAvailable ? ["MISSING_INSTRUCTIONS"] : []),
+        "NO_ACTIVE_VARIANTS",
+      ],
+    };
+  }
+
+  let availableVariantsCount = 0;
+  let firstFailure: PatternAvailabilityResult | null = null;
+  const blockingReasonsSet = new Set<string>();
+
+  if (!instructionStatus.isAvailable) {
+    blockingReasonsSet.add("MISSING_INSTRUCTIONS");
+    if (instructionStatus.reason && instructionStatus.reason !== "MISSING_INSTRUCTIONS") {
+      blockingReasonsSet.add(instructionStatus.reason);
+    }
+  }
+
+  for (const v of regularVariants) {
+    const res = checkSingleVariantFile(v);
+    if (res.isAvailable) {
+      availableVariantsCount++;
+    } else {
+      if (!firstFailure) {
+        firstFailure = res;
+      }
+      if (res.reason) {
+        blockingReasonsSet.add(res.reason);
+      }
+    }
+  }
+
+  if (!instructionStatus.isAvailable) {
+    return {
+      isAvailable: false,
+      totalVariantsCount: regularVariants.length,
+      availableVariantsCount,
+      reason: "MISSING_INSTRUCTIONS",
+      message:
+        instructionStatus.message ||
+        "Отсутствует инструкция по пошиву (PDF). Покупка комплекта ALL заблокирована.",
+      instructionStatus,
+      blockingReasons: Array.from(blockingReasonsSet),
+    };
+  }
+
+  if (firstFailure) {
+    return {
+      isAvailable: false,
+      totalVariantsCount: regularVariants.length,
+      availableVariantsCount,
+      reason: firstFailure.reason,
+      message:
+        firstFailure.message ||
+        `Комплект ALL пока готовится конструктором (готово ${availableVariantsCount} из ${regularVariants.length} вариантов)`,
+      instructionStatus,
+      blockingReasons: Array.from(blockingReasonsSet),
+    };
+  }
+
+  return {
+    isAvailable: true,
+    totalVariantsCount: regularVariants.length,
+    availableVariantsCount,
+    instructionStatus,
+    blockingReasons: [],
+  };
+}
+
+/**
+ * Выбрасывает BadRequestError("MISSING_INSTRUCTIONS" | "PATTERN_FILE_NOT_READY"),
+ * если вариант или инструкция товара не готовы к продаже.
  */
 export function assertPatternAvailable(
   variant: any,
@@ -342,8 +641,12 @@ export function assertPatternAvailable(
     const sku = variant?.sku || "";
     const title = variant?.product?.title ? ` «${variant.product.title}»` : "";
     const detail = contextMessage ? ` (${contextMessage})` : "";
+    const errorCode =
+      result.reason === "MISSING_INSTRUCTIONS"
+        ? "MISSING_INSTRUCTIONS"
+        : "PATTERN_FILE_NOT_READY";
     throw new BadRequestError(
-      "PATTERN_FILE_NOT_READY",
+      errorCode,
       result.message ||
         `Выкройка${title} [${sku}] пока готовится конструктором и недоступна для заказа${detail}`
     );
