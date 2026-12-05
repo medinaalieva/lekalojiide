@@ -124,6 +124,8 @@ model Product {
   technicalDrawings ProductTechnicalDrawing[]
   models3d         ProductModel3D[]
   garmentProjects  GarmentProject[]
+  cartItems        CartItem[]
+  orderItems       OrderItem[]
 
   @@map("products")
 }
@@ -331,7 +333,7 @@ model FileVersion {
   fileSizeBytes    BigInt       @map("file_size_bytes")
   mimeType         String       @default("application/pdf") @map("mime_type") @db.VarChar(100)
   checksumSha256   String       @map("checksum_sha256") @db.VarChar(64)
-  isVerified       Boolean      @default(true) @map("is_verified")
+  isVerified       Boolean      @default(false) @map("is_verified")
   pdfPageCount     Int?         @map("pdf_page_count")
   pdfVersion       String?      @map("pdf_version") @db.VarChar(20)
   changelog        String?      @db.Text
@@ -365,14 +367,18 @@ model Cart {
 }
 
 model CartItem {
-  id               String         @id @default(uuid()) @db.Uuid
-  cartId           String         @map("cart_id") @db.Uuid
-  cart             Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
-  productVariantId String         @map("product_variant_id") @db.Uuid
-  variant          ProductVariant @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
-  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  id               String          @id @default(uuid()) @db.Uuid
+  cartId           String          @map("cart_id") @db.Uuid
+  cart             Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  productVariantId String?         @map("product_variant_id") @db.Uuid
+  variant          ProductVariant? @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
+  productId        String?         @map("product_id") @db.Uuid
+  product          Product?        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  isFullBundle     Boolean         @default(false) @map("is_full_bundle")
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz
 
   @@unique([cartId, productVariantId])
+  @@index([cartId, productId, isFullBundle])
   @@map("cart_items")
 }
 
@@ -411,19 +417,23 @@ model Order {
 }
 
 model OrderItem {
-  id               String         @id @default(uuid()) @db.Uuid
-  orderId          String         @map("order_id") @db.Uuid
-  order            Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  productVariantId String         @map("product_variant_id") @db.Uuid
-  variant          ProductVariant @relation(fields: [productVariantId], references: [id], onDelete: Restrict)
-  priceAtPurchase  Decimal        @map("price_at_purchase") @db.Decimal(12, 2)
-  productSnapshot  Json           @map("product_snapshot")
-  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  id               String          @id @default(uuid()) @db.Uuid
+  orderId          String          @map("order_id") @db.Uuid
+  order            Order           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  productVariantId String?         @map("product_variant_id") @db.Uuid
+  variant          ProductVariant? @relation(fields: [productVariantId], references: [id], onDelete: Restrict)
+  productId        String?         @map("product_id") @db.Uuid
+  product          Product?        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  isFullBundle     Boolean         @default(false) @map("is_full_bundle")
+  priceAtPurchase  Decimal         @map("price_at_purchase") @db.Decimal(12, 2)
+  productSnapshot  Json            @map("product_snapshot")
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz
 
   // Связи
   entitlements     PurchaseEntitlement[]
   refundItems      RefundItem[]
 
+  @@index([productId, isFullBundle])
   @@map("order_items")
 }
 
