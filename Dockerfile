@@ -40,7 +40,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=4000
-ENV STORAGE_DRIVER=s3
+# STORAGE_DRIVER must be explicitly configured via runtime env (e.g., STORAGE_DRIVER=r2); fail-closed if unset
 
 # Install openssl for Prisma engine runtime
 RUN apk add --no-cache openssl wget

@@ -26,8 +26,30 @@ async function bootstrap(): Promise<NestFastifyApplication> {
   // Подключение плагина безопасных cookies Fastify
   await app.register(fastifyCookie as any);
 
-  // Stage 25: HTTP Security Headers (XSS, Clickjacking, MIME-sniffing, HSTS)
+  // TASK 54 / TASK 60: Регистрируем безопасный application/x-www-form-urlencoded (1 МБ, без prototype pollution)
+  // через FastifyAdapter.useBodyParser, чтобы NestJS не регистрировал дублирующий urlencoded-парсер в app.init()
+  // (FST_ERR_CTP_ALREADY_PRESENT). Встроенный Fastify JSON-парсер (55 МБ) продолжает работать нативно.
   const fastifyInstance = app.getHttpAdapter().getInstance();
+  adapter.useBodyParser(
+    "application/x-www-form-urlencoded",
+    false,
+    { bodyLimit: 1 * 1024 * 1024 },
+    (_req: any, body: Buffer, done: (err: Error | null, parsed?: Record<string, string>) => void) => {
+      try {
+        const params = new URLSearchParams(body ? body.toString("utf8") : "");
+        const parsed: Record<string, string> = Object.create(null);
+        for (const [k, v] of params.entries()) {
+          if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+          parsed[k] = v;
+        }
+        done(null, { ...parsed });
+      } catch (err: any) {
+        done(err);
+      }
+    }
+  );
+
+  // Stage 25: HTTP Security Headers (XSS, Clickjacking, MIME-sniffing, HSTS)
   fastifyInstance.addHook("onSend", async (_request: any, reply: any, payload: any) => {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("X-Frame-Options", "DENY");

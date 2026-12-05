@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 
-# Обеспечиваем работу S3-хранилища для NestJS внутри контейнера
-export STORAGE_DRIVER="${STORAGE_DRIVER:-s3}"
+# STORAGE_DRIVER задаётся явно через runtime env (например, STORAGE_DRIVER=r2).
+# При отсутствии конфигурации в production NestJS StorageModule завершится с ошибкой (fail-closed).
 
 echo "=== LEKALO ZHIIDE Backend Container Starting ==="
 

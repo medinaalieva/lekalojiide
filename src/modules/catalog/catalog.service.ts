@@ -1,4 +1,6 @@
 import { Injectable, Optional } from "@nestjs/common";
+import * as fs from "fs";
+import * as path from "path";
 import { PrismaClient, DifficultyLevel, Prisma } from "@prisma/client";
 import { PrismaService } from "../../lib/prisma.service";
 import { prisma as defaultPrisma } from "../../lib/prisma";
@@ -26,8 +28,14 @@ import {
   BadRequestError,
   UnprocessableEntityError,
 } from "../../utils/errors";
-import { checkPatternAvailability } from "../../utils/pattern-availability";
+import { checkPatternAvailability, checkFullBundleAvailability } from "../../utils/pattern-availability";
 import { recalculateProductReadiness } from "../../utils/product-readiness";
+import {
+  buildPublicCatalogTestExclusionWhere,
+  E2E_FIXTURE_CATEGORY_SLUG_PREFIXES,
+  E2E_FIXTURE_SLUG_PREFIXES,
+  isTestOrE2EProduct,
+} from "../../utils/test-data-guard";
 
 export interface CategoryTreeItem {
   id: string;
@@ -64,7 +72,14 @@ export class CatalogService {
    */
   async getCategories(includeInactive = false): Promise<CategoryTreeItem[]> {
     const categories = await this.prisma.category.findMany({
-      where: includeInactive ? {} : { isActive: true },
+      where: includeInactive
+        ? {}
+        : {
+            isActive: true,
+            AND: E2E_FIXTURE_CATEGORY_SLUG_PREFIXES.map((prefix) => ({
+              NOT: { slug: { startsWith: prefix } },
+            })),
+          },
       orderBy: [{ displayOrder: "asc" }, { title: "asc" }],
     });
 
@@ -171,9 +186,15 @@ export class CatalogService {
 
     const where: Prisma.ProductWhereInput = {};
 
-    // 1. Фильтр активности
+    // 1. Фильтр активности и изоляция E2E-фикстур от публичной витрины (TASK 61)
     if (isPublic) {
       where.isActive = true;
+      const exclusion = buildPublicCatalogTestExclusionWhere();
+      if (exclusion.AND) {
+        where.AND = Array.isArray(where.AND)
+          ? [...where.AND, ...(Array.isArray(exclusion.AND) ? exclusion.AND : [exclusion.AND])]
+          : exclusion.AND;
+      }
     }
 
     // 2. Фильтрация по категории
@@ -452,7 +473,18 @@ export class CatalogService {
         },
         instructions: {
           where: { isActive: true },
-          select: { id: true, title: true, fileName: true, version: true },
+          orderBy: { version: "desc" },
+          select: {
+            id: true,
+            productId: true,
+            title: true,
+            fileName: true,
+            version: true,
+            fileSizeBytes: true,
+            s3Bucket: true,
+            s3Key: true,
+            isActive: true,
+          },
         },
         technicalDrawings: {
           orderBy: { displayOrder: "asc" },
@@ -499,6 +531,17 @@ export class CatalogService {
       throw new NotFoundError("PRODUCT_NOT_FOUND", "Выкройка не найдена");
     }
 
+    // TASK 61: Изоляция E2E-фикстур от прямого публичного URL (и любых тестовых товаров в Production)
+    if (isPublic) {
+      const slugLower = (product.slug || "").toLowerCase();
+      const isKnownE2EFixture = E2E_FIXTURE_SLUG_PREFIXES.some((prefix) =>
+        slugLower.startsWith(prefix)
+      );
+      if (isKnownE2EFixture || (process.env.NODE_ENV === "production" && isTestOrE2EProduct(product))) {
+        throw new NotFoundError("PRODUCT_NOT_FOUND", "Выкройка не найдена");
+      }
+    }
+
     const prodPricing = calculateEffectivePrice({
       basePrice: product.basePrice,
       discountPrice: product.discountPrice,
@@ -534,7 +577,12 @@ export class CatalogService {
       const availCheck = checkPatternAvailability(
         {
           ...v,
-          product: { title: product.title, isActive: product.isActive },
+          product: {
+            id: product.id,
+            title: product.title,
+            isActive: product.isActive,
+            instructions: product.instructions,
+          },
         },
         childVariants
       );
@@ -579,6 +627,7 @@ export class CatalogService {
       discountStatus: prodPricing.discountStatus,
       bundlePrice: product.bundlePrice ? Number(product.bundlePrice) : null,
       hasBundleOption: product.hasBundleOption,
+      bundleAvailability: checkFullBundleAvailability(product),
       isNew: product.isNew,
       isBestseller: product.isBestseller,
       isPopular: product.isPopular,
@@ -657,7 +706,18 @@ export class CatalogService {
           },
         },
         instructions: {
-          select: { id: true, title: true, fileName: true, version: true, isActive: true },
+          orderBy: { version: "desc" },
+          select: {
+            id: true,
+            productId: true,
+            title: true,
+            fileName: true,
+            version: true,
+            fileSizeBytes: true,
+            s3Bucket: true,
+            s3Key: true,
+            isActive: true,
+          },
         },
         technicalDrawings: {
           orderBy: { displayOrder: "asc" },
@@ -745,6 +805,7 @@ export class CatalogService {
       discountPercent: pricing.discountPercent,
       bundlePrice: product.bundlePrice ? Number(product.bundlePrice) : null,
       hasBundleOption: product.hasBundleOption,
+      bundleAvailability: checkFullBundleAvailability(product),
       discountPrice: product.discountPrice ? Number(product.discountPrice) : null,
       discountFrom: product.discountFrom ? product.discountFrom.toISOString() : null,
       discountUntil: product.discountUntil ? product.discountUntil.toISOString() : null,
@@ -762,7 +823,13 @@ export class CatalogService {
       category: product.category,
       coverImage,
       images: product.images,
-      instructions: product.instructions,
+      instructions: (product.instructions || []).map((inst: any) => ({
+        id: inst.id,
+        title: inst.title,
+        fileName: inst.fileName,
+        version: inst.version,
+        isActive: inst.isActive,
+      })),
       technicalDrawings: ((product as any).technicalDrawings || []).map((td: any) => ({
         id: td.id,
         imageUrl: td.imageUrl,
@@ -819,6 +886,8 @@ export class CatalogService {
       where: { id: productId },
       select: {
         id: true,
+        slug: true,
+        title: true,
         basePrice: true,
         discountPrice: true,
         discountFrom: true,
@@ -830,6 +899,17 @@ export class CatalogService {
 
     if (!product || (isPublic && !product.isActive)) {
       throw new NotFoundError("PRODUCT_NOT_FOUND", "Выкройка не найдена");
+    }
+
+    // TASK 61: Изоляция E2E-фикстур от прямого публичного URL (и любых тестовых товаров в Production)
+    if (isPublic) {
+      const slugLower = (product.slug || "").toLowerCase();
+      const isKnownE2EFixture = E2E_FIXTURE_SLUG_PREFIXES.some((prefix) =>
+        slugLower.startsWith(prefix)
+      );
+      if (isKnownE2EFixture || (process.env.NODE_ENV === "production" && isTestOrE2EProduct(product))) {
+        throw new NotFoundError("PRODUCT_NOT_FOUND", "Выкройка не найдена");
+      }
     }
 
     const variants = await this.prisma.productVariant.findMany({
@@ -883,7 +963,11 @@ export class CatalogService {
       const availCheck = checkPatternAvailability(
         {
           ...v,
-          product: { isActive: product.isActive },
+          product: {
+            id: product.id,
+            isActive: product.isActive,
+            instructions: (product as any).instructions,
+          },
         },
         childVariants
       );
@@ -1456,6 +1540,8 @@ export class CatalogService {
       where: { id: productId },
       select: {
         id: true,
+        slug: true,
+        title: true,
         basePrice: true,
         discountPrice: true,
         discountFrom: true,
@@ -2256,6 +2342,279 @@ export class CatalogService {
   }
 
   /**
+   * Получение полного списка товаров для административной панели
+   * (включая черновики / isActive: false, реальный статус Purchase Guard,
+   * классификацию тестовых товаров и сводку связанных файлов/изображений)
+   */
+  async getProductsForAdmin(query: {
+    page?: number | string;
+    limit?: number | string;
+    search?: string;
+    categorySlug?: string;
+    status?: string;
+    readiness?: string;
+    classification?: string;
+  }) {
+    const page = Math.max(1, Number(query?.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query?.limit) || 20));
+    const search = (query?.search || "").trim().toLowerCase();
+    const categorySlug = (query?.categorySlug || "").trim();
+    const status = (query?.status || "ALL").toUpperCase();
+    const readinessFilter = (query?.readiness || "ALL").toUpperCase();
+    const classificationFilter = (query?.classification || "ALL").toUpperCase();
+
+    const allProducts = await this.prisma.product.findMany({
+      include: {
+        category: {
+          select: { id: true, title: true, slug: true, isActive: true },
+        },
+        images: {
+          orderBy: { displayOrder: "asc" },
+          select: { id: true, imageUrl: true, isCover: true, displayOrder: true },
+        },
+        instructions: {
+          where: { isActive: true },
+          select: { id: true, title: true, fileName: true },
+        },
+        models3d: {
+          select: { id: true, title: true, modelUrl: true, fileSizeBytes: true },
+        },
+        variants: {
+          include: {
+            size: { select: { id: true, code: true, label: true } },
+            height: { select: { id: true, code: true, label: true } },
+            format: { select: { id: true, code: true, label: true } },
+            digitalFiles: {
+              include: {
+                versions: {
+                  orderBy: { versionNumber: "desc" },
+                },
+              },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const testRegex = /\b(e2e|тест|test|freedompay|stage\s*26|stage26)\b|179\d{10}|^(test-|fp-|stage26-)/i;
+
+    const enriched = allProducts.map((product: any) => {
+      const prodPricing = calculateEffectivePrice(product);
+
+      const variants = product.variants || [];
+      let availableVariantsCount = 0;
+      let a4VariantsCount = 0;
+      let a4ReadyCount = 0;
+      let plotterVariantsCount = 0;
+      let plotterReadyCount = 0;
+      let hasTestStubOnly = false;
+      const unavailableReasons = new Set<string>();
+
+      const digitalFilesList: Array<{
+        id: string;
+        variantSku: string;
+        sizeCode: string;
+        heightCode: string;
+        formatCode: string;
+        versionsCount: number;
+        latestFileName: string | null;
+      }> = [];
+
+      for (const v of variants) {
+        const isBundleVariant = v.size?.code === "ALL";
+        let childVariants: any[] | undefined = undefined;
+        if (isBundleVariant) {
+          childVariants = variants.filter(
+            (c: any) =>
+              c.size?.code !== "ALL" &&
+              c.height?.id === v.height?.id &&
+              c.format?.id === v.format?.id &&
+              c.isActive
+          );
+        }
+
+        const availCheck = checkPatternAvailability(
+          {
+            ...v,
+            product: {
+              id: product.id,
+              title: product.title,
+              isActive: product.isActive,
+              instructions: (product as any).instructions,
+            },
+          },
+          childVariants
+        );
+
+        const variantReady = Boolean(v.isActive && availCheck.isAvailable);
+        if (variantReady) availableVariantsCount++;
+        if (!availCheck.isAvailable && availCheck.reason) {
+          unavailableReasons.add(availCheck.reason);
+          if (availCheck.reason === "DEMO_OR_TEST_STUB") {
+            hasTestStubOnly = true;
+          }
+        }
+
+        if (v.format?.code === "A4") {
+          a4VariantsCount++;
+          if (variantReady) a4ReadyCount++;
+        }
+        if (v.format?.code === "PLOTTER_900") {
+          plotterVariantsCount++;
+          if (variantReady) plotterReadyCount++;
+        }
+
+        for (const df of v.digitalFiles || []) {
+          const latestVer = df.versions?.[0];
+          digitalFilesList.push({
+            id: df.id,
+            variantSku: v.sku,
+            sizeCode: v.size?.code || "",
+            heightCode: v.height?.code || "",
+            formatCode: v.format?.code || "",
+            versionsCount: (df.versions || []).length,
+            latestFileName: latestVer?.fileName || df.fileName || null,
+          });
+        }
+      }
+
+      const instructionsCount = (product.instructions || []).length;
+      const imagesCount = (product.images || []).length;
+      const models3d = (product.models3d || []).map((m: any) => ({
+        id: m.id,
+        title: m.title,
+        modelUrl: m.modelUrl,
+        fileSizeBytes: m.fileSizeBytes ? Number(m.fileSizeBytes) : 0,
+        isActive: m.isActive,
+      }));
+      const hasDemo3D = models3d.some((m: any) =>
+        /демо|sample|test/i.test(`${m.title || ""} ${m.modelUrl || ""}`)
+      );
+
+      const reasons: string[] = [];
+      if (!product.isActive) reasons.push("UNPUBLISHED");
+      if (variants.length === 0) reasons.push("NO_VARIANTS");
+      if (hasTestStubOnly && availableVariantsCount === 0) reasons.push("TEST_STUB_ONLY");
+      if (a4ReadyCount === 0) reasons.push("MISSING_A4");
+      if (plotterReadyCount === 0) reasons.push("MISSING_PLOTTER");
+      if (instructionsCount === 0) reasons.push("MISSING_INSTRUCTIONS");
+      if (imagesCount === 0) reasons.push("MISSING_COVER");
+      if (hasDemo3D) reasons.push("DEMO_3D");
+
+      const guardStatus: "READY" | "BLOCKED" =
+        product.isActive && availableVariantsCount > 0 ? "READY" : "BLOCKED";
+
+      const testCandidateReasons: string[] = [];
+      if (testRegex.test(product.title || "")) testCandidateReasons.push("Тестовое название");
+      if (testRegex.test(product.slug || "")) testCandidateReasons.push("Тестовый slug");
+      if (product.category && testRegex.test(`${product.category.title || ""} ${product.category.slug || ""}`)) {
+        testCandidateReasons.push("Тестовая категория");
+      }
+      if (hasTestStubOnly) testCandidateReasons.push("Тестовая PDF-заглушка");
+
+      const isTestCandidate = testCandidateReasons.length > 0;
+      const coverImage =
+        product.images?.find((img: any) => img.isCover)?.imageUrl ||
+        product.images?.[0]?.imageUrl ||
+        null;
+
+      return {
+        id: product.id,
+        title: product.title,
+        slug: product.slug,
+        isActive: product.isActive,
+        difficultyLevel: product.difficultyLevel,
+        basePrice: prodPricing.originalPrice,
+        currentPrice: prodPricing.currentPrice,
+        discountPrice: product.discountPrice ? Number(product.discountPrice) : null,
+        discountPercent: prodPricing.discountPercent,
+        isDiscountActive: prodPricing.isDiscountActive,
+        bundlePrice: product.bundlePrice ? Number(product.bundlePrice) : null,
+        hasBundleOption: product.hasBundleOption,
+        isNew: product.isNew,
+        isBestseller: product.isBestseller,
+        isPopular: product.isPopular,
+        category: product.category,
+        coverImage,
+        createdAt: product.createdAt,
+        purchaseGuard: {
+          status: guardStatus,
+          availableVariantsCount,
+          totalVariantsCount: variants.length,
+          a4VariantsCount,
+          a4ReadyCount,
+          plotterVariantsCount,
+          plotterReadyCount,
+          instructionsCount,
+          reasons,
+          unavailableReasons: Array.from(unavailableReasons),
+        },
+        isTestCandidate,
+        testCandidateReasons,
+        assetsSummary: {
+          imagesCount,
+          images: (product.images || []).map((img: any) => ({
+            id: img.id,
+            imageUrl: img.imageUrl,
+            isCover: img.isCover,
+          })),
+          digitalFilesCount: digitalFilesList.length,
+          digitalFiles: digitalFilesList,
+          instructionsCount,
+          instructions: product.instructions || [],
+          models3dCount: models3d.length,
+          models3d,
+        },
+      };
+    });
+
+    const summary = {
+      totalAll: enriched.length,
+      publishedCount: enriched.filter((p) => p.isActive).length,
+      draftCount: enriched.filter((p) => !p.isActive).length,
+      readyCount: enriched.filter((p) => p.purchaseGuard.status === "READY").length,
+      blockedCount: enriched.filter((p) => p.purchaseGuard.status === "BLOCKED").length,
+      testCount: enriched.filter((p) => p.isTestCandidate).length,
+      realCount: enriched.filter((p) => !p.isTestCandidate).length,
+    };
+
+    const filtered = enriched.filter((p) => {
+      if (search) {
+        const hay = `${p.title} ${p.slug} ${p.category?.title || ""}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      if (categorySlug && categorySlug !== "ALL") {
+        if (p.category?.slug !== categorySlug && p.category?.id !== categorySlug) return false;
+      }
+      if (status === "ACTIVE" && !p.isActive) return false;
+      if (status === "INACTIVE" && p.isActive) return false;
+      if (readinessFilter === "READY" && p.purchaseGuard.status !== "READY") return false;
+      if (readinessFilter === "BLOCKED" && p.purchaseGuard.status !== "BLOCKED") return false;
+      if (classificationFilter === "TEST" && !p.isTestCandidate) return false;
+      if (classificationFilter === "REAL" && p.isTestCandidate) return false;
+      return true;
+    });
+
+    const totalItems = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / limit));
+    const safePage = Math.min(page, totalPages);
+    const start = (safePage - 1) * limit;
+    const items = filtered.slice(start, start + limit);
+
+    return {
+      items,
+      summary,
+      pagination: {
+        page: safePage,
+        limit,
+        totalItems,
+        totalPages,
+      },
+    };
+  }
+
+  /**
    * Получение данных для панели администратора главной страницы
    */
   async getHomepageAdminData() {
@@ -2295,9 +2654,88 @@ export class CatalogService {
       };
     });
 
+    // Read-only Hero Featured validation (does NOT mutate published config)
+    const hero = config?.heroFeatured;
+    const warnings: string[] = [];
+    let linkedProduct: { id: string; title: string; slug: string; isActive: boolean } | null = null;
+
+    if (hero?.productId) {
+      linkedProduct = await this.prisma.product.findUnique({
+        where: { id: hero.productId },
+        select: { id: true, title: true, slug: true, isActive: true },
+      });
+    } else if (hero?.buttonLink && hero.buttonLink.startsWith("/catalog/")) {
+      const slugCandidate = hero.buttonLink.replace(/^\/catalog\//, "").split(/[?#]/)[0];
+      if (slugCandidate) {
+        linkedProduct = await this.prisma.product.findUnique({
+          where: { slug: slugCandidate },
+          select: { id: true, title: true, slug: true, isActive: true },
+        });
+      }
+    }
+
+    const productExists = Boolean(linkedProduct);
+    const productIsPublished = Boolean(linkedProduct?.isActive);
+    const imageUrl = (hero?.imageUrl || "").trim();
+    const imageSpecified = Boolean(imageUrl);
+    let imageAccessible = false;
+    let imageStatusCode: number | null = null;
+
+    if (!productExists) {
+      warnings.push(
+        `Связанный товар для Hero Featured не найден в базе данных (${hero?.buttonLink || hero?.productId || "не указан"}). Ссылка ведёт на 404.`
+      );
+    } else if (!productIsPublished) {
+      warnings.push(
+        `Товар «${linkedProduct!.title}» снят с публикации (isActive: false) и недоступен покупателям.`
+      );
+    }
+
+    if (!imageSpecified) {
+      warnings.push("Изображение Hero Featured не указано.");
+    } else if (imageUrl.startsWith("/")) {
+      const localPath = path.join(process.cwd(), "frontend", "public", imageUrl.replace(/^\/+/, ""));
+      imageAccessible = fs.existsSync(localPath);
+      imageStatusCode = imageAccessible ? 200 : 404;
+      if (!imageAccessible) {
+        warnings.push(`Локальное изображение Hero не найдено на диске: ${imageUrl}`);
+      }
+    } else if (/^https?:\/\//i.test(imageUrl)) {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 3000);
+        const resp = await fetch(imageUrl, { method: "HEAD", signal: controller.signal });
+        clearTimeout(timeout);
+        imageStatusCode = resp.status;
+        imageAccessible = resp.ok;
+        if (!resp.ok) {
+          warnings.push(`Внешнее изображение Hero недоступно (HTTP ${resp.status}).`);
+        }
+      } catch {
+        imageStatusCode = 0;
+        imageAccessible = false;
+        warnings.push("Не удалось загрузить внешнее изображение Hero (ошибка сети или таймаут).");
+      }
+    } else {
+      warnings.push(`Некорректный формат URL изображения Hero: ${imageUrl}`);
+    }
+
+    const heroValidation = {
+      isValid: warnings.length === 0,
+      productExists,
+      productIsPublished,
+      linkedProductTitle: linkedProduct?.title || null,
+      linkedProductSlug: linkedProduct?.slug || null,
+      imageSpecified,
+      imageAccessible,
+      imageStatusCode,
+      warnings,
+    };
+
     return {
       config,
       products: formattedProducts,
+      heroValidation,
     };
   }
 

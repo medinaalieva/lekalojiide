@@ -7,6 +7,7 @@ import {
   Delete,
   Body,
   Param,
+  Query,
   Req,
   HttpCode,
   HttpStatus,
@@ -161,6 +162,24 @@ export class CatalogAdminController {
   // ===========================================================================
   // ВЫКРОЙКИ (ADMIN)
   // ===========================================================================
+
+  /**
+   * GET /api/v1/admin/products
+   * Полный список выкроек для админки (включая черновики, статус Purchase Guard и связанные файлы)
+   */
+  @Get("products")
+  @HttpCode(HttpStatus.OK)
+  async getProductsForAdmin(@Query() query: any, @Req() req: FastifyRequest) {
+    this.authenticateAdmin(req);
+    const result = await this.catalogService.getProductsForAdmin(query || {});
+    return {
+      success: true,
+      data: result.items,
+      summary: result.summary,
+      pagination: result.pagination,
+      meta: { timestamp: new Date().toISOString() },
+    };
+  }
 
   /**
    * POST /api/v1/admin/products

@@ -48,6 +48,13 @@ export class CabinetService {
     const entitlements = await this.prisma.purchaseEntitlement.findMany({
       where: { userId: user.sub },
       include: {
+        orderItem: {
+          select: {
+            id: true,
+            isFullBundle: true,
+            productSnapshot: true,
+          },
+        },
         variant: {
           include: {
             product: {
@@ -91,9 +98,13 @@ export class CabinetService {
 
       const currentVersion = patternFile?.currentVersion || patternFile?.versions[0];
 
+      const isFullBundle = Boolean(ent.orderItem?.isFullBundle);
       return {
         entitlementId: ent.id,
         variantId: ent.variantId,
+        productId: product.id,
+        isFullBundle,
+        bundleLabel: isFullBundle ? "Комплект ALL — все размеры и ростовки" : null,
         status: ent.status,
         productTitle: product.title,
         size: ent.variant.size.code,

@@ -20,11 +20,20 @@ const DEFAULT_ALLOWED_ORIGINS = [
   "https://lekalo-zhiide.kg",
   "https://www.lekalo-zhiide.kg",
   "https://admin.lekalo-zhiide.kg",
-  ...DEV_ORIGINS,
 ];
 
-export function getAllowedOrigins(): string[] {
-  const envOrigins = process.env.ALLOWED_ORIGINS;
+function isLocalhostOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "::1";
+  } catch {
+    return false;
+  }
+}
+
+export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  const isProd = env.NODE_ENV === "production";
+  const envOrigins = env.ALLOWED_ORIGINS;
   const origins = new Set<string>(DEFAULT_ALLOWED_ORIGINS);
 
   if (envOrigins) {
@@ -32,21 +41,33 @@ export function getAllowedOrigins(): string[] {
       .split(",")
       .map((o) => o.trim())
       .filter(Boolean)
-      .forEach((o) => origins.add(o));
+      .forEach((o) => {
+        // Запрещаем wildcard '*' при credentials: true
+        if (o === "*" || o.includes("*")) return;
+        // В production строго запрещаем localhost / 127.0.0.1 даже если они указаны в ALLOWED_ORIGINS
+        if (isProd && isLocalhostOrigin(o)) return;
+        origins.add(o);
+      });
   }
 
   // Поддержка системных доменов Vercel Deployment
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-    const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL.replace(/^https?:\/\//, "");
-    origins.add(`https://${prodHost}`);
+  if (env.VERCEL_PROJECT_PRODUCTION_URL) {
+    const prodHost = env.VERCEL_PROJECT_PRODUCTION_URL.replace(/^https?:\/\//, "");
+    const candidate = `https://${prodHost}`;
+    if (!isProd || !isLocalhostOrigin(candidate)) {
+      origins.add(candidate);
+    }
   }
-  if (process.env.VERCEL_URL) {
-    const vercelHost = process.env.VERCEL_URL.replace(/^https?:\/\//, "");
-    origins.add(`https://${vercelHost}`);
+  if (env.VERCEL_URL) {
+    const vercelHost = env.VERCEL_URL.replace(/^https?:\/\//, "");
+    const candidate = `https://${vercelHost}`;
+    if (!isProd || !isLocalhostOrigin(candidate)) {
+      origins.add(candidate);
+    }
   }
 
-  // В dev-окружении гарантируем сохранение локальных адресов разработки
-  if (process.env.NODE_ENV !== "production") {
+  // В dev-окружении разрешаем локальные адреса разработки (в production они строго исключены)
+  if (!isProd) {
     for (const devOrigin of DEV_ORIGINS) {
       origins.add(devOrigin);
     }
@@ -58,12 +79,16 @@ export function getAllowedOrigins(): string[] {
 /**
  * Проверка допустимости источника запроса (CORS и защита от CSRF)
  */
-export function isAllowedOrigin(origin?: string): boolean {
+export function isAllowedOrigin(origin?: string, env: NodeJS.ProcessEnv = process.env): boolean {
   if (!origin) return true; // Разрешаем серверные вызовы и локальные инструменты (Postman, curl) без Origin
+  if (origin === "*" || origin.includes("*")) return false;
 
   try {
     const parsedOrigin = new URL(origin).origin;
-    const allowed = getAllowedOrigins();
+    if (env.NODE_ENV === "production" && isLocalhostOrigin(parsedOrigin)) {
+      return false;
+    }
+    const allowed = getAllowedOrigins(env);
     return allowed.some((allowedOrigin) => {
       try {
         return new URL(allowedOrigin).origin === parsedOrigin;

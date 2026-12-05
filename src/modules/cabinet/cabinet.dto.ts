@@ -23,6 +23,9 @@ export const InstructionIdParamSchema = z.object({
 export interface LibraryItemResponse {
   entitlementId: string;
   variantId: string;
+  productId?: string;
+  isFullBundle?: boolean;
+  bundleLabel?: string | null;
   status: string;
   productTitle: string;
   size: string;
