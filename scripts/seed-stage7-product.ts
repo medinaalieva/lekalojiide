@@ -1,8 +1,10 @@
 import { PrismaClient, DifficultyLevel } from "@prisma/client";
+import { assertTestEnvironmentSafe } from "../src/utils/test-data-guard";
 
 const prisma = new PrismaClient();
 
 async function main() {
+  assertTestEnvironmentSafe("scripts/seed-stage7-product.ts");
   console.log("=== Seeding Stage 7 Pilot Product: Palto Cholpon ===");
 
   // 1. Category

@@ -30,6 +30,7 @@ scratch/
 *.sql
 *.dump
 !prisma/migrations/**/*.sql
+!docs/production-evidence/*.sql
 
 # OS & IDE
 .DS_Store

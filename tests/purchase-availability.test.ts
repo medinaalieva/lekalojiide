@@ -125,6 +125,21 @@ test("Stage 5.9: Purchase Guard & PDF Availability Enforcement", async (t) => {
     });
     testProdId = prod.id;
 
+    // TASK 51: Обязательная валидная инструкция по пошиву для тестирования вариантов выкроек
+    await prisma.productInstruction.create({
+      data: {
+        productId: testProdId,
+        title: "Инструкция по пошиву жакета",
+        s3Bucket: "lekalojiide-pattern-files-dev",
+        s3Key: `instructions/${testProdId}/guide-v1.pdf`,
+        fileName: "jacket-guide-v1.pdf",
+        fileSizeBytes: BigInt(25000),
+        checksumSha256: "b".repeat(64),
+        version: 1,
+        isActive: true,
+      },
+    });
+
     const sizes = await prisma.size.findMany({ take: 3, orderBy: { displayOrder: "asc" } });
     const heights = await prisma.height.findMany({ take: 2, orderBy: { displayOrder: "asc" } });
     const formats = await prisma.format.findMany({ take: 2, orderBy: { displayOrder: "asc" } });

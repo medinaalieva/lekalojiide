@@ -264,9 +264,12 @@ test("Catalog E2E: Full Catalog and Administration Flow with PostgreSQL", async 
       assert.ok(varJson.data[0].sku.startsWith("LZ-SILK-E2E"));
       assert.equal(varJson.data[0].price, 450);
       assert.equal(varJson.data[0].currency, "KGS");
-      // После Stage 5.9 варианты без прикреплённого PDF имеют isAvailable: false
+      // После Stage 5.9 + TASK 51 варианты без прикреплённого PDF и/или инструкции имеют isAvailable: false
       assert.equal(varJson.data[0].isAvailable, false);
-      assert.equal(varJson.data[0].unavailableReason, "NO_DIGITAL_FILE");
+      assert.ok(
+        ["NO_DIGITAL_FILE", "MISSING_INSTRUCTIONS"].includes(varJson.data[0].unavailableReason),
+        `Expected NO_DIGITAL_FILE or MISSING_INSTRUCTIONS, got ${varJson.data[0].unavailableReason}`
+      );
     });
 
     // -------------------------------------------------------------------------

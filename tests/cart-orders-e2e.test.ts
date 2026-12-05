@@ -121,6 +121,21 @@ test("Cart & Orders E2E: Full Shopping Cart and Checkout Flow with PostgreSQL", 
     });
     activeProductId = activeProduct.id;
 
+    // TASK 51: Обязательная валидная инструкция по пошиву для прохождения Purchase Guard
+    await prisma.productInstruction.create({
+      data: {
+        productId: activeProductId,
+        title: "Инструкция по пошиву платья",
+        s3Bucket: "lekalojiide-pattern-files-dev",
+        s3Key: `instructions/${activeProductId}/guide-v1.pdf`,
+        fileName: "dress-guide-v1.pdf",
+        fileSizeBytes: BigInt(25000),
+        checksumSha256: "c".repeat(64),
+        version: 1,
+        isActive: true,
+      },
+    });
+
     const draftProduct = await prisma.product.create({
       data: {
         title: "Неопубликованное Платье Cart E2E",
