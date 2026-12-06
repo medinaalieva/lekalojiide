@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { OrderStatus } from "@prisma/client";
+import { UnprocessableEntityError } from "../../utils/errors";
 
 /**
  * Схема валидации оформления заказа из корзины
@@ -23,9 +24,34 @@ export const CheckoutDtoSchema = z.object({
     .max(50, { message: "Телефон не может превышать 50 символов" })
     .optional()
     .nullable(),
+  acceptedLegalTerms: z
+    .boolean()
+    .optional()
+    .refine((val) => val !== false, {
+      message:
+        "Необходимо подтвердить согласие с условиями использования, политикой конфиденциальности и правилами возврата цифровых товаров",
+    }),
 });
 
 export type CheckoutDto = z.infer<typeof CheckoutDtoSchema>;
+
+/**
+ * TASK 73: Серверная проверка согласия с юридическими документами без изменения схемы БД.
+ * - Явный `acceptedLegalTerms: false` блокируется во всех окружениях.
+ * - В `NODE_ENV=production` отсутствие `acceptedLegalTerms: true` также блокируется (fail-closed).
+ */
+export function assertCheckoutLegalConsent(
+  dto: { acceptedLegalTerms?: boolean },
+  env: NodeJS.ProcessEnv = process.env
+): void {
+  const isProd = (env.NODE_ENV || "").trim().toLowerCase() === "production";
+  if (dto.acceptedLegalTerms === false || (isProd && dto.acceptedLegalTerms !== true)) {
+    throw new UnprocessableEntityError(
+      "LEGAL_CONSENT_REQUIRED",
+      "Необходимо подтвердить согласие с условиями использования, политикой конфиденциальности и правилами возврата цифровых товаров"
+    );
+  }
+}
 
 /**
  * Схема параметров фильтрации и пагинации заказов в админке

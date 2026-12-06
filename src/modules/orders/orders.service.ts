@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { PrismaService } from "../../lib/prisma.service";
 import { prisma as defaultPrisma } from "../../lib/prisma";
 import { AccessTokenPayload } from "../../utils/jwt";
-import { CheckoutDto, OrderQueryDto } from "./orders.dto";
+import { CheckoutDto, OrderQueryDto, assertCheckoutLegalConsent } from "./orders.dto";
 import { calculateEffectivePrice } from "../../utils/pricing";
 import {
   NotFoundError,
@@ -61,6 +61,7 @@ export class OrdersService {
    * Оформление заказа из корзины авторизованного покупателя с транзакционной гарантией целостности
    */
   async checkout(user: AccessTokenPayload, dto: CheckoutDto) {
+    assertCheckoutLegalConsent(dto);
     return await this.prisma.$transaction(
       async (tx) => {
       // 1. Пессимистическая блокировка строки корзины (Pessimistic Row Lock / SELECT FOR UPDATE)

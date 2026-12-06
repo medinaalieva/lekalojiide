@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useCart } from "../../lib/cart-context";
 import { useAuth } from "../../lib/auth-context";
 import { api } from "../../lib/api";
+import { LEGAL_CONFIG } from "../../config/legal";
 import { Button } from "../../components/ui/Button";
 import {
   ShieldCheck,
@@ -32,6 +33,8 @@ export default function CheckoutPage() {
   const [customerEmail, setCustomerEmail] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerNote, setCustomerNote] = useState("");
+  const [acceptedLegalTerms, setAcceptedLegalTerms] = useState(false);
+  const [consentError, setConsentError] = useState<string | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +108,15 @@ export default function CheckoutPage() {
   const handleCheckoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setConsentError(null);
+
+    if (!acceptedLegalTerms) {
+      const msg =
+        "Чтобы перейти к оплате, подтвердите согласие с условиями использования, политикой конфиденциальности и правилами возврата цифровых товаров.";
+      setConsentError(msg);
+      setError(msg);
+      return;
+    }
 
     // Client-side validations
     const trimmedName = customerName.trim();
@@ -123,15 +135,17 @@ export default function CheckoutPage() {
     setIsSubmitting(true);
 
     try {
-      // BUG-01 Fix: align field names with CheckoutDtoSchema
+      // BUG-01 Fix & TASK 73: align field names with CheckoutDtoSchema + pass acceptedLegalTerms
       const payload: {
         customerName: string;
         customerEmail: string;
         customerPhone?: string | null;
+        acceptedLegalTerms: boolean;
       } = {
         customerName: trimmedName,
         customerEmail: trimmedEmail,
         customerPhone: customerPhone.trim() || null,
+        acceptedLegalTerms: true,
       };
 
       const res = await api.post<{
@@ -652,12 +666,86 @@ export default function CheckoutPage() {
                   </div>
                 </div>
 
+                {/* TASK 73: Обязательное согласие с юридическими документами перед оплатой */}
+                <div
+                  className={`p-3.5 rounded-sm border transition-colors ${
+                    consentError
+                      ? "bg-red-50/60 border-red-300"
+                      : "bg-[#FAF8F5] border-atelier-border"
+                  }`}
+                >
+                  <label
+                    htmlFor="checkout-legal-consent"
+                    className="flex items-start gap-3 cursor-pointer select-none min-h-[44px]"
+                  >
+                    <input
+                      id="checkout-legal-consent"
+                      name="acceptedLegalTerms"
+                      type="checkbox"
+                      checked={acceptedLegalTerms}
+                      onChange={(e) => {
+                        setAcceptedLegalTerms(e.target.checked);
+                        if (e.target.checked) {
+                          setConsentError(null);
+                        }
+                      }}
+                      aria-required="true"
+                      aria-invalid={Boolean(consentError)}
+                      aria-describedby="checkout-legal-consent-hint"
+                      className="mt-0.5 h-5 w-5 shrink-0 rounded border-atelier-border text-brand-900 focus:ring-2 focus:ring-brand-900/30 cursor-pointer"
+                    />
+                    <span className="text-xs text-atelier-charcoal leading-relaxed">
+                      Я ознакомлен(а) и согласен(на) с{" "}
+                      <Link
+                        href={LEGAL_CONFIG.routes.terms}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-brand-900 underline hover:text-brand-700 font-medium"
+                      >
+                        Условиями использования
+                      </Link>
+                      ,{" "}
+                      <Link
+                        href={LEGAL_CONFIG.routes.privacy}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-brand-900 underline hover:text-brand-700 font-medium"
+                      >
+                        Политикой конфиденциальности
+                      </Link>{" "}
+                      и{" "}
+                      <Link
+                        href={LEGAL_CONFIG.routes.returns}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-brand-900 underline hover:text-brand-700 font-medium"
+                      >
+                        Правилами возврата цифровых товаров
+                      </Link>
+                      .
+                    </span>
+                  </label>
+                  <p
+                    id="checkout-legal-consent-hint"
+                    role={consentError ? "alert" : undefined}
+                    className={`mt-2 text-[11px] leading-snug ${
+                      consentError ? "text-red-700 font-medium" : "text-atelier-muted"
+                    }`}
+                  >
+                    {consentError ||
+                      (!acceptedLegalTerms
+                        ? "Отметьте согласие выше, чтобы активировать кнопку перехода к оплате."
+                        : "Согласие подтверждено — можно перейти к оплате.")}
+                  </p>
+                </div>
+
                 <Button
                   type="submit"
                   size="lg"
-                  className="w-full text-base"
+                  className="w-full text-base min-h-[48px]"
                   isLoading={isSubmitting}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !acceptedLegalTerms}
+                  aria-disabled={isSubmitting || !acceptedLegalTerms}
                 >
                   <span>Подтвердить и перейти к оплате</span>
                   <ArrowRight className="w-4 h-4 ml-2" />

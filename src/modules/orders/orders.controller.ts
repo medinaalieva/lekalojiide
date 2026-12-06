@@ -11,7 +11,7 @@ import {
 import { FastifyRequest } from "fastify";
 import { OrdersService } from "./orders.service";
 import { PaymentsService } from "../payments/payments.service";
-import { CheckoutDtoSchema } from "./orders.dto";
+import { CheckoutDtoSchema, assertCheckoutLegalConsent } from "./orders.dto";
 import { extractAuthUser } from "../auth/auth.guard";
 import { UnprocessableEntityError, ForbiddenError } from "../../utils/errors";
 import { isAllowedOrigin } from "../../config/http.config";
@@ -64,6 +64,8 @@ export class OrdersController {
         parseRes.error.format()
       );
     }
+
+    assertCheckoutLegalConsent(parseRes.data);
 
     const data = await this.ordersService.checkout(user, parseRes.data);
     return {

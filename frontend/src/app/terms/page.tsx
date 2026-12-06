@@ -1,26 +1,27 @@
 import React from "react";
 import Link from "next/link";
 import { Metadata } from "next";
+import { LEGAL_CONFIG } from "../../config/legal";
 
 export const metadata: Metadata = {
-  title: "Условия использования | LEKALOZHIYDE",
-  description: "Пользовательское соглашение и правила использования интернет-магазина цифровых выкроек LEKALOZHIYDE.",
+  title: "Условия использования",
+  description: `Пользовательское соглашение и правила использования интернет-магазина цифровых выкроек ${LEGAL_CONFIG.brandName}.`,
 };
 
 export default function TermsPage() {
   return (
     <div className="bg-[#FAF8F5] min-h-screen py-12 sm:py-16">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-white border border-[#EFECE6] rounded-xl p-8 sm:p-12 shadow-xs space-y-8">
+        <div className="bg-white border border-[#EFECE6] rounded-xl p-6 sm:p-12 shadow-xs space-y-8">
           <div className="border-b border-[#EFECE6] pb-6 space-y-2">
             <span className="text-[11px] font-mono uppercase tracking-widest text-brand-rose font-semibold">
-              Правовая информация • Кыргызская Республика
+              Правовая информация • {LEGAL_CONFIG.jurisdiction}
             </span>
             <h1 className="font-serif text-3xl sm:text-4xl font-bold text-brand-chocolate tracking-tight">
               Условия использования сервиса
             </h1>
             <p className="text-xs text-brand-graphite/70">
-              Редакция от 27 ноября 2026 года • г. Бишкек
+              Редакция от 27 ноября 2026 года • {LEGAL_CONFIG.city}
             </p>
           </div>
 
@@ -28,10 +29,18 @@ export default function TermsPage() {
             <section className="space-y-3">
               <h2 className="font-serif text-lg font-bold text-brand-chocolate">1. Общие положения</h2>
               <p>
-                Настоящее Пользовательское соглашение (далее — «Соглашение») регулирует отношения между интернет-магазином цифровых выкроек <strong>LEKALOZHIYDE</strong> (далее — «Продавец») и физическим или юридическим лицом, использующим сайт и приобретающим цифровой контент (далее — «Пользователь»).
+                Настоящее Пользовательское соглашение (далее — «Соглашение») регулирует отношения между интернет-магазином цифровых выкроек <strong>{LEGAL_CONFIG.brandName}</strong> (далее — «Продавец») и физическим или юридическим лицом, использующим сайт и приобретающим цифровой контент (далее — «Пользователь»).
               </p>
               <p>
-                Использование сайта, оформление заказов и регистрация учетной записи означают полное и безоговорочное принятие Пользователем условий настоящего Соглашения.
+                Использование сайта, оформление заказов и регистрация учетной записи означают принятие Пользователем условий настоящего Соглашения,{" "}
+                <Link href={LEGAL_CONFIG.routes.privacy} className="text-brand-rose underline hover:text-brand-chocolate">
+                  Политики конфиденциальности
+                </Link>{" "}
+                и{" "}
+                <Link href={LEGAL_CONFIG.routes.returns} className="text-brand-rose underline hover:text-brand-chocolate">
+                  Правил возврата цифровых товаров
+                </Link>
+                .
               </p>
             </section>
 
@@ -45,7 +54,7 @@ export default function TermsPage() {
             <section className="space-y-3">
               <h2 className="font-serif text-lg font-bold text-brand-chocolate">3. Интеллектуальная собственность</h2>
               <p>
-                Все лекала, чертежи, конструкции, фотографии, тексты и 3D-модели, размещенные на сайте LEKALOZHIYDE, являются объектами интеллектуальной собственности, охраняемыми законодательством Кыргызской Республики и международными соглашениями.
+                Все лекала, чертежи, конструкции, фотографии, тексты и 3D-модели, размещенные на сайте {LEGAL_CONFIG.brandName}, являются объектами интеллектуальной собственности, охраняемыми законодательством {LEGAL_CONFIG.jurisdiction} и международными соглашениями.
               </p>
               <ul className="list-disc list-inside space-y-1.5 pl-2 text-xs">
                 <li>Запрещается перепродажа, тиражирование и публичное распространение электронных PDF-файлов.</li>
@@ -54,9 +63,13 @@ export default function TermsPage() {
             </section>
 
             <section className="space-y-3">
-              <h2 className="font-serif text-lg font-bold text-brand-chocolate">4. Законодательство и юрисдикция</h2>
-              <p className="p-3 bg-amber-50/70 border border-amber-200 rounded text-xs text-amber-900">
-                <strong>Юридическая пометка для владельца (Адилет):</strong> Настоящие положения подлежат регулированию Гражданским кодексом Кыргызской Республики и Законом КР «Об электронной торговле». Споры разрешаются в судебных органах г. Бишкек.
+              <h2 className="font-serif text-lg font-bold text-brand-chocolate">4. Законодательство и реквизиты продавца</h2>
+              <p>
+                Настоящие положения регулируются законодательством {LEGAL_CONFIG.jurisdiction}. Актуальные контактные данные и сведения о продавце публикуются на странице{" "}
+                <Link href={LEGAL_CONFIG.routes.contacts} className="text-brand-rose underline hover:text-brand-chocolate">
+                  Контакты и реквизиты
+                </Link>{" "}
+                ({LEGAL_CONFIG.seller.legalName}).
               </p>
             </section>
           </div>
@@ -65,7 +78,7 @@ export default function TermsPage() {
             <Link href="/" className="text-brand-rose hover:text-brand-chocolate transition-colors font-medium">
               ← Вернуться на главную
             </Link>
-            <Link href="/privacy" className="text-brand-rose hover:text-brand-chocolate transition-colors font-medium">
+            <Link href={LEGAL_CONFIG.routes.privacy} className="text-brand-rose hover:text-brand-chocolate transition-colors font-medium">
               Политика конфиденциальности →
             </Link>
           </div>
