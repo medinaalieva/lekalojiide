@@ -3,6 +3,7 @@ import { PrismaModule } from "../../lib/prisma.module";
 import { PaymentsService } from "./payments.service";
 import { MockPaymentGateway } from "./gateways/mock-payment.gateway";
 import { FreedomPayGateway } from "./gateways/freedom-pay.gateway";
+import { OptimaBankGateway } from "./gateways/optima-bank.gateway";
 import { PAYMENT_GATEWAY, IPaymentGateway } from "./interfaces/payment-gateway.interface";
 import { PaymentWebhooksController } from "./payment-webhooks.controller";
 import { PaymentAdminController } from "./payment-admin.controller";
@@ -10,7 +11,8 @@ import { PaymentAdminController } from "./payment-admin.controller";
 export function resolvePaymentGateway(
   mockGw: MockPaymentGateway,
   fpGw: FreedomPayGateway,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  optimaGw: OptimaBankGateway = new OptimaBankGateway(env)
 ): IPaymentGateway {
   const isProd = env.NODE_ENV === "production";
   const provider = (
@@ -26,6 +28,13 @@ export function resolvePaymentGateway(
       fpGw.validateStartupConfig(env);
     }
     return fpGw;
+  }
+
+  if (provider === "OPTIMA_BANK" || provider === "OPTIMA") {
+    if (isProd) {
+      optimaGw.validateStartupConfig(env);
+    }
+    return optimaGw;
   }
 
   // TASK 54 (P0): В production MockPaymentGateway строго запрещён (fail-closed)
@@ -45,9 +54,12 @@ export function resolvePaymentGateway(
 
 const gatewayProvider: Provider = {
   provide: PAYMENT_GATEWAY,
-  useFactory: (mockGw: MockPaymentGateway, fpGw: FreedomPayGateway): IPaymentGateway =>
-    resolvePaymentGateway(mockGw, fpGw, process.env),
-  inject: [MockPaymentGateway, FreedomPayGateway],
+  useFactory: (
+    mockGw: MockPaymentGateway,
+    fpGw: FreedomPayGateway,
+    optimaGw: OptimaBankGateway
+  ): IPaymentGateway => resolvePaymentGateway(mockGw, fpGw, process.env, optimaGw),
+  inject: [MockPaymentGateway, FreedomPayGateway, OptimaBankGateway],
 };
 
 @Module({
@@ -57,8 +69,9 @@ const gatewayProvider: Provider = {
     PaymentsService,
     MockPaymentGateway,
     FreedomPayGateway,
+    OptimaBankGateway,
     gatewayProvider,
   ],
-  exports: [PaymentsService, PAYMENT_GATEWAY, FreedomPayGateway, MockPaymentGateway],
+  exports: [PaymentsService, PAYMENT_GATEWAY, FreedomPayGateway, OptimaBankGateway, MockPaymentGateway],
 })
 export class PaymentsModule {}

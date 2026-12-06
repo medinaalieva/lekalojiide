@@ -34,16 +34,23 @@ export function ClothSimulationViewer({
   projectTitle,
 }: ClothSimulationViewerProps) {
   const [viewerReady, setViewerReady] = useState(false);
+  const [viewerError, setViewerError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     import("@google/model-viewer")
       .then(() => {
-        if (active) setViewerReady(true);
+        if (active) {
+          setViewerError(null);
+          setViewerReady(true);
+        }
       })
       .catch(() => {
-        if (active) setViewerReady(false);
+        if (active) {
+          setViewerReady(false);
+          setViewerError("Не удалось инициализировать WebGL 3D Viewport.");
+        }
       });
     return () => {
       active = false;
@@ -56,12 +63,27 @@ export function ClothSimulationViewer({
       setBlobUrl(null);
       return;
     }
-    const url = base64ToBlobUrl(chosen);
-    setBlobUrl(url);
-    return () => {
-      URL.revokeObjectURL(url);
-    };
+    try {
+      const url = base64ToBlobUrl(chosen);
+      setViewerError(null);
+      setBlobUrl(url);
+      return () => {
+        URL.revokeObjectURL(url);
+      };
+    } catch {
+      setBlobUrl(null);
+      setViewerError("Повреждённые данные 3D-сцены (GLB). Повторите симуляцию.");
+    }
   }, [solidGlbBase64, strainGlbBase64, shadingMode]);
+
+  if (viewerError) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center text-center p-8 text-neutral-300">
+        <p className="text-sm font-medium text-red-300 mb-1">Ошибка 3D-вьюера</p>
+        <p className="text-xs text-neutral-400 max-w-md">{viewerError}</p>
+      </div>
+    );
+  }
 
   if (!blobUrl) {
     return (
@@ -89,7 +111,10 @@ export function ClothSimulationViewer({
           src={blobUrl}
           alt={`3D Cloth Simulation — ${projectTitle}`}
           camera-controls
+          touch-action="pan-y"
           camera-orbit={CAMERA_ORBITS[cameraAngle]}
+          min-camera-orbit="auto auto 0.8m"
+          max-camera-orbit="auto auto 5m"
           camera-target="0m 0.95m 0m"
           shadow-intensity="0.85"
           exposure="1.05"

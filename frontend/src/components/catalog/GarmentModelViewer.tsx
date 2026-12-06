@@ -42,16 +42,27 @@ interface GarmentModelViewerProps {
   initialModelIndex?: number;
 }
 
+function formatModelSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
 export default function GarmentModelViewer({
   models,
   initialModelIndex = 0,
 }: GarmentModelViewerProps) {
   const [isLoaded, setIsLoaded] = useState(false);
   const [modelViewerDefined, setModelViewerDefined] = useState(false);
+  const [viewerInitError, setViewerInitError] = useState<string | null>(null);
+  const [modelLoadError, setModelLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [activeModelIndex, setActiveModelIndex] = useState(initialModelIndex);
   const [autoRotate, setAutoRotate] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [cameraAngle, setCameraAngle] = useState<"front" | "back" | "side" | "custom">("front");
+  const [zoomPercent, setZoomPercent] = useState(105);
 
   const viewerRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -72,11 +83,15 @@ export default function GarmentModelViewer({
     import("@google/model-viewer")
       .then(() => {
         if (mounted) {
+          setViewerInitError(null);
           setModelViewerDefined(true);
         }
       })
       .catch((err) => {
         console.warn("Failed to load @google/model-viewer:", err);
+        if (mounted) {
+          setViewerInitError("Не удалось инициализировать WebGL 3D-движок в текущем браузере.");
+        }
       });
 
     return () => {
@@ -90,10 +105,15 @@ export default function GarmentModelViewer({
     if (!viewer) return;
 
     setIsLoaded(false);
+    setModelLoadError(null);
 
-    const handleLoad = () => setIsLoaded(true);
+    const handleLoad = () => {
+      setModelLoadError(null);
+      setIsLoaded(true);
+    };
     const handleError = (e: any) => {
       console.warn("model-viewer load error:", e);
+      setModelLoadError("Не удалось загрузить 3D-файл модели (GLB). Проверьте соединение или повторите попытку.");
       setIsLoaded(true);
     };
 
@@ -104,7 +124,7 @@ export default function GarmentModelViewer({
       viewer.removeEventListener("load", handleLoad);
       viewer.removeEventListener("error", handleError);
     };
-  }, [activeModel?.modelUrl, modelViewerDefined]);
+  }, [activeModel?.modelUrl, modelViewerDefined, reloadNonce]);
 
   // Handle camera presets
   const setPresetAngle = (angle: "front" | "back" | "side") => {
@@ -112,24 +132,42 @@ export default function GarmentModelViewer({
     const viewer = viewerRef.current;
     if (!viewer) return;
 
+    const dist = `${zoomPercent}%`;
     if (angle === "front") {
-      viewer.cameraOrbit = "0deg 75deg 105%";
+      viewer.cameraOrbit = `0deg 75deg ${dist}`;
     } else if (angle === "back") {
-      viewer.cameraOrbit = "180deg 75deg 105%";
+      viewer.cameraOrbit = `180deg 75deg ${dist}`;
     } else if (angle === "side") {
-      viewer.cameraOrbit = "90deg 75deg 105%";
+      viewer.cameraOrbit = `90deg 75deg ${dist}`;
     }
+    viewer.jumpCameraToGoal?.();
+  };
+
+  const adjustZoom = (delta: number) => {
+    const next = Math.min(200, Math.max(50, zoomPercent + delta));
+    setZoomPercent(next);
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const azimuth = cameraAngle === "back" ? "180deg" : cameraAngle === "side" ? "90deg" : "0deg";
+    viewer.cameraOrbit = `${azimuth} 75deg ${next}%`;
     viewer.jumpCameraToGoal?.();
   };
 
   const handleResetCamera = () => {
     setCameraAngle("front");
+    setZoomPercent(105);
     const viewer = viewerRef.current;
     if (viewer) {
       viewer.cameraOrbit = "0deg 75deg 105%";
       viewer.fieldOfView = "auto";
       viewer.jumpCameraToGoal?.();
     }
+  };
+
+  const handleRetryLoad = () => {
+    setModelLoadError(null);
+    setIsLoaded(false);
+    setReloadNonce((n) => n + 1);
   };
 
   const toggleFullscreen = () => {
@@ -246,6 +284,28 @@ export default function GarmentModelViewer({
             </button>
           </div>
 
+          {/* Zoom controls */}
+          <div className="inline-flex rounded-lg border border-[#EFECE6] bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => adjustZoom(-15)}
+              className="px-2 py-1 text-[11px] rounded text-neutral-600 hover:text-neutral-900 transition-colors"
+              title="Приблизить"
+              aria-label="Приблизить 3D-модель"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustZoom(15)}
+              className="px-2 py-1 text-[11px] rounded text-neutral-600 hover:text-neutral-900 transition-colors"
+              title="Отдалить"
+              aria-label="Отдалить 3D-модель"
+            >
+              −
+            </button>
+          </div>
+
           {/* Auto rotate toggle */}
           <button
             type="button"
@@ -296,48 +356,69 @@ export default function GarmentModelViewer({
       </div>
 
       {/* Main 3D Canvas Area */}
-      <div className={`relative flex items-center justify-center ${isFullscreen ? "flex-1 w-full" : "h-[480px] sm:h-[560px]"}`}>
-        {modelViewerDefined ? (
-          <model-viewer
-            ref={viewerRef}
-            src={activeModel.modelUrl}
-            poster={activeModel.posterUrl || undefined}
-            alt={activeModel.title || "3D-модель выкройки"}
-            camera-controls
-            touch-action="pan-y"
-            auto-rotate={autoRotate}
-            rotation-per-second="25deg"
-            camera-orbit="0deg 75deg 105%"
-            field-of-view="auto"
-            min-camera-orbit="auto auto 40%"
-            max-camera-orbit="auto auto 220%"
-            shadow-intensity="0.8"
-            shadow-softness="0.5"
-            exposure="1"
-            loading="lazy"
-            style={{ width: "100%", height: "100%", outline: "none" }}
-          >
-            {/* Custom Loading Bar Slot */}
-            {!isLoaded && (
-              <div
-                slot="poster"
-                className="absolute inset-0 flex flex-col items-center justify-center bg-[#FAF8F5] p-6 text-center"
-              >
-                {activeModel.posterUrl ? (
-                  <img
-                    src={activeModel.posterUrl}
-                    alt={activeModel.title}
-                    className="max-h-full max-w-full object-contain filter blur-sm transition-all duration-700"
-                  />
-                ) : null}
-                <div className="absolute inset-0 bg-white/60 backdrop-blur-xs flex flex-col items-center justify-center">
-                  <div className="w-9 h-9 border-2 border-[#B77D78] border-t-transparent rounded-full animate-spin mb-3" />
-                  <p className="text-xs font-medium text-neutral-800">Загрузка 3D-модели изделия...</p>
-                  <p className="text-[11px] text-neutral-500 mt-1">Формат GLB • Высокая детализация швов</p>
+      <div className={`relative flex items-center justify-center ${isFullscreen ? "flex-1 w-full" : "h-[360px] sm:h-[520px]"}`}>
+        {viewerInitError ? (
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-sm">
+            <p className="text-xs font-semibold text-neutral-800 mb-1">3D-движок недоступен</p>
+            <p className="text-[11px] text-neutral-500">{viewerInitError}</p>
+          </div>
+        ) : modelViewerDefined ? (
+          <>
+            <model-viewer
+              key={`${activeModel.id || activeModelIndex}-${reloadNonce}`}
+              ref={viewerRef}
+              src={activeModel.modelUrl}
+              poster={activeModel.posterUrl || undefined}
+              alt={activeModel.title || "3D-модель выкройки"}
+              camera-controls
+              touch-action="pan-y"
+              auto-rotate={autoRotate}
+              rotation-per-second="25deg"
+              camera-orbit="0deg 75deg 105%"
+              field-of-view="auto"
+              min-camera-orbit="auto auto 40%"
+              max-camera-orbit="auto auto 220%"
+              shadow-intensity="0.8"
+              shadow-softness="0.5"
+              exposure="1"
+              loading="eager"
+              style={{ width: "100%", height: "100%", outline: "none" }}
+            >
+              {/* Custom Loading Bar Slot */}
+              {!isLoaded && !modelLoadError && (
+                <div
+                  slot="poster"
+                  className="absolute inset-0 flex flex-col items-center justify-center bg-[#FAF8F5] p-6 text-center"
+                >
+                  {activeModel.posterUrl ? (
+                    <img
+                      src={activeModel.posterUrl}
+                      alt={activeModel.title}
+                      className="max-h-full max-w-full object-contain filter blur-sm transition-all duration-700"
+                    />
+                  ) : null}
+                  <div className="absolute inset-0 bg-white/60 backdrop-blur-xs flex flex-col items-center justify-center">
+                    <div className="w-9 h-9 border-2 border-[#B77D78] border-t-transparent rounded-full animate-spin mb-3" />
+                    <p className="text-xs font-medium text-neutral-800">Загрузка 3D-модели изделия...</p>
+                    <p className="text-[11px] text-neutral-500 mt-1">Формат GLB • Высокая детализация швов</p>
+                  </div>
                 </div>
+              )}
+            </model-viewer>
+            {modelLoadError && (
+              <div className="absolute inset-0 z-10 bg-[#FAF8F5]/95 flex flex-col items-center justify-center p-6 text-center">
+                <p className="text-xs font-semibold text-neutral-900 mb-1">Ошибка загрузки 3D-модели</p>
+                <p className="text-[11px] text-neutral-600 max-w-xs mb-3">{modelLoadError}</p>
+                <button
+                  type="button"
+                  onClick={handleRetryLoad}
+                  className="px-3 py-1.5 rounded-lg bg-neutral-900 text-white text-xs font-medium hover:bg-neutral-800 transition-colors"
+                >
+                  Повторить загрузку
+                </button>
               </div>
             )}
-          </model-viewer>
+          </>
         ) : (
           <div className="flex flex-col items-center justify-center p-8 text-center">
             <div className="w-8 h-8 border-2 border-[#B77D78] border-t-transparent rounded-full animate-spin mb-3" />
@@ -346,12 +427,15 @@ export default function GarmentModelViewer({
         )}
 
         {/* Floating Interaction Hint */}
-        <div className="absolute bottom-4 left-4 pointer-events-none bg-black/40 backdrop-blur-sm text-white px-3 py-1.5 rounded-full text-[11px] flex items-center gap-2">
-          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
-          </svg>
-          <span>Вращайте мышью • Колесо для масштаба</span>
-        </div>
+        {!modelLoadError && !viewerInitError && (
+          <div className="absolute bottom-3 left-3 pointer-events-none bg-black/45 backdrop-blur-sm text-white px-3 py-1.5 rounded-full text-[11px] flex items-center gap-2">
+            <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
+            </svg>
+            <span className="sm:hidden">Свайп — вращение • Щипок — масштаб</span>
+            <span className="hidden sm:inline">Вращайте мышью • Колесо для масштаба</span>
+          </div>
+        )}
       </div>
 
       {/* 3D Footer Disclaimer & Construction Transparency */}
@@ -386,7 +470,7 @@ export default function GarmentModelViewer({
 
         {activeModel.fileSizeBytes ? (
           <div className="text-[11px] text-neutral-400 shrink-0 self-end sm:self-center">
-            {(activeModel.fileSizeBytes / (1024 * 1024)).toFixed(1)} МБ • v{activeModel.version || 1}
+            {formatModelSize(activeModel.fileSizeBytes)} • v{activeModel.version || 1}
           </div>
         ) : null}
       </div>
