@@ -49,10 +49,11 @@ async function bootstrap(): Promise<NestFastifyApplication> {
     }
   );
 
-  // Stage 25: HTTP Security Headers (XSS, Clickjacking, MIME-sniffing, HSTS)
+  // Stage 25 / TASK 76: HTTP Security Headers (XSS, Clickjacking, MIME-sniffing, CSP, HSTS)
   fastifyInstance.addHook("onSend", async (_request: any, reply: any, payload: any) => {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("X-Frame-Options", "DENY");
+    reply.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
     reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
     reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     reply.header("X-XSS-Protection", "0");

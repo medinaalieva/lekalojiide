@@ -49,6 +49,20 @@ export interface CategoryTreeItem {
   children: CategoryTreeItem[];
 }
 
+/**
+ * TASK 76 (LOCAL-1): Production-guard для 3D-моделей.
+ * В `NODE_ENV=production` публичный каталог исключает `isDemo: true` модели,
+ * тогда как админ-панель (`isPublic = false`) продолжает видеть все демо-материалы.
+ */
+export function buildPublicModels3dWhere(
+  isPublic: boolean,
+  env: NodeJS.ProcessEnv = process.env
+): Prisma.ProductModel3DWhereInput {
+  if (!isPublic) return {};
+  const isProd = (env.NODE_ENV || "").trim().toLowerCase() === "production";
+  return isProd ? { isPublished: true, isDemo: false } : { isPublished: true };
+}
+
 @Injectable()
 export class CatalogService {
   private prisma: PrismaClient;
@@ -490,7 +504,7 @@ export class CatalogService {
           orderBy: { displayOrder: "asc" },
         },
         models3d: {
-          where: isPublic ? { isPublished: true } : {},
+          where: buildPublicModels3dWhere(isPublic),
           orderBy: { displayOrder: "asc" },
           include: {
             variant: {

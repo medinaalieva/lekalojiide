@@ -5,6 +5,7 @@ import {
   Param,
   Body,
   Req,
+  Header,
   HttpCode,
   HttpStatus,
 } from "@nestjs/common";
@@ -27,6 +28,7 @@ export class CabinetController {
    * Получение списка купленных выкроек текущего авторизованного пользователя
    */
   @Get("library")
+  @Header("Cache-Control", "private, no-store, max-age=0")
   @HttpCode(HttpStatus.OK)
   async getLibrary(@Req() req: FastifyRequest) {
     const user = extractAuthUser(req.headers.authorization);
@@ -44,6 +46,7 @@ export class CabinetController {
    * Получение временной подписанной ссылки на скачивание выкройки
    */
   @Post("files/:entitlementId/download-url")
+  @Header("Cache-Control", "private, no-store, max-age=0")
   @HttpCode(HttpStatus.OK)
   async getDownloadUrl(
     @Param("entitlementId") entitlementId: string,
@@ -96,6 +99,7 @@ export class CabinetController {
    * Получение временной ссылки на скачивание инструкции по пошиву модели
    */
   @Get("instructions/:instructionId/download-url")
+  @Header("Cache-Control", "private, no-store, max-age=0")
   @HttpCode(HttpStatus.OK)
   async getInstructionDownloadUrl(
     @Param("instructionId") instructionId: string,

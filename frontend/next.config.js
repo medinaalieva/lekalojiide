@@ -68,6 +68,10 @@ const nextConfig = {
             value: "SAMEORIGIN",
           },
           {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+          },
+          {
             key: "X-Content-Type-Options",
             value: "nosniff",
           },
