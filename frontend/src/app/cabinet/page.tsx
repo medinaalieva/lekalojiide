@@ -27,6 +27,15 @@ export default function CabinetPage() {
   const { user, logout, isLoading: authLoading } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
+  const [returnOrderNumber, setReturnOrderNumber] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const ord = params.get("orderSuccess");
+      if (ord) setReturnOrderNumber(ord.trim());
+    }
+  }, []);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -95,6 +104,35 @@ export default function CabinetPage() {
     <div className="bg-[#FAF8F5] min-h-screen py-10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <CabinetNav />
+        {returnOrderNumber && !loadingOrders && (() => {
+          const matchedOrder = orders.find((o) => o.orderNumber === returnOrderNumber);
+          const isConfirmedPaid = matchedOrder?.status === "PAID";
+          if (isConfirmedPaid) {
+            return (
+              <div className="mb-6 p-4 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-start space-x-3 text-xs">
+                  <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  <span>
+                    Оплата заказа <strong>{returnOrderNumber}</strong> подтверждена банком. Цифровые выкройки доступны в разделе «Мои выкройки».
+                  </span>
+                </div>
+                <Link href="/cabinet/library">
+                  <Button size="sm" className="text-xs whitespace-nowrap">
+                    Открыть мои выкройки &rarr;
+                  </Button>
+                </Link>
+              </div>
+            );
+          }
+          return (
+            <div className="mb-6 p-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-sm flex items-start space-x-3 text-xs">
+              <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                Ожидаем подтверждение оплаты от банка по заказу <strong>{returnOrderNumber}</strong>. Доступ к выкройкам откроется автоматически сразу после получения банковского уведомления.
+              </span>
+            </div>
+          );
+        })()}
         {user.role === "ADMIN" && (
           <div className="mb-6 p-4 bg-brand-chocolate text-white rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
             <div className="flex items-center space-x-3 text-xs">

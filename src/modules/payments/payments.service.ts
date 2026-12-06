@@ -702,6 +702,13 @@ export class PaymentsService {
     orderId: string,
     targetStatus: "SUCCEEDED" | "FAILED" | "CANCELED"
   ) {
+    if (process.env.NODE_ENV === "production") {
+      throw new ForbiddenError(
+        "PAYMENT_SIMULATION_FORBIDDEN",
+        "Эмуляция результата оплаты строго запрещена в production-окружении"
+      );
+    }
+
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: {

@@ -38,6 +38,15 @@ export default function CheckoutPage() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedOrderNumber, setFailedOrderNumber] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const failed = params.get("orderFailed");
+      if (failed) setFailedOrderNumber(failed.trim());
+    }
+  }, []);
 
   // Result of successful checkout
   const [createdOrder, setCreatedOrder] = useState<any | null>(null);
@@ -91,6 +100,17 @@ export default function CheckoutPage() {
     return (
       <div className="bg-atelier-surface min-h-[70vh] flex items-center justify-center py-16 px-4 sm:px-6">
         <div className="max-w-md w-full mx-auto text-center bg-white p-8 sm:p-10 border border-atelier-border rounded-sm shadow-sm">
+          {failedOrderNumber && (
+            <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-800 rounded-sm text-xs text-left flex items-start space-x-2.5">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Оплата заказа {failedOrderNumber} не завершена</p>
+                <p className="mt-1">
+                  Платёж был отклонён или отменён банком. Вы можете повторить оплату в личном кабинете.
+                </p>
+              </div>
+            </div>
+          )}
           <h2 className="font-serif text-2xl font-bold text-brand-950">
             В корзине нет товаров
           </h2>
