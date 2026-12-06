@@ -1,5 +1,6 @@
 import React from "react";
 import Link from "next/link";
+import { LEGAL_CONFIG } from "../../config/legal";
 
 interface LogoProps {
   variant?: "horizontal" | "mark" | "inverted" | "monochrome";
@@ -27,7 +28,7 @@ export function LogoMark({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
-      aria-label="Символ выкройки LEKALOZHIYDE: контур лекала, пунктир, игла и нить"
+      aria-label={`Символ выкройки ${LEGAL_CONFIG.brandName}: контур лекала, пунктир, игла и нить`}
     >
       {/* 1. Bodice pattern piece outline (Контур детали выкройки) */}
       <path
@@ -122,7 +123,7 @@ export function Logo({
     );
     if (!asLink) return markContent;
     return (
-      <Link href="/" aria-label="LEKALOZHIYDE — Главная" className="inline-flex">
+      <Link href="/" aria-label={`${LEGAL_CONFIG.brandName} — Главная`} className="inline-flex">
         {markContent}
       </Link>
     );
@@ -137,12 +138,12 @@ export function Logo({
 
       {/* Wordmark & Typography */}
       <div className="flex flex-col justify-center">
-        {/* LEKALOZHIYDE wordmark */}
+        {/* Brand wordmark */}
         <span
           className={`font-serif font-bold uppercase leading-none transition-colors duration-200 ${textColor} ${currentSize.title}`}
           style={{ fontFamily: "var(--font-playfair), Georgia, serif" }}
         >
-          LEKALOZHIYDE
+          {LEGAL_CONFIG.brandName}
         </span>
 
         {/* Descriptor: — В Ы К Р О Й К И   О Н Л А Й Н — */}
@@ -172,7 +173,7 @@ export function Logo({
   if (!asLink) return content;
 
   return (
-    <Link href="/" aria-label="LEKALOZHIYDE — Главная страница" className="inline-flex py-1">
+    <Link href="/" aria-label={`${LEGAL_CONFIG.brandName} — Главная страница`} className="inline-flex py-1">
       {content}
     </Link>
   );

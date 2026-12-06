@@ -5,6 +5,7 @@ import { Navbar } from "../components/layout/Navbar";
 import { Footer } from "../components/layout/Footer";
 import { AuthProvider } from "../lib/auth-context";
 import { CartProvider } from "../lib/cart-context";
+import { LEGAL_CONFIG } from "../config/legal";
 
 const playfair = Playfair_Display({
   subsets: ["latin", "cyrillic"],
@@ -31,13 +32,13 @@ const siteUrl =
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "LEKALOZHIYDE — ВЫКРОЙКИ ОНЛАЙН • Твоя идея. Твоя форма.",
-    template: "%s | LEKALOZHIYDE",
+    default: `${LEGAL_CONFIG.brandName} — ВЫКРОЙКИ ОНЛАЙН • Твоя идея. Твоя форма.`,
+    template: `%s | ${LEGAL_CONFIG.brandName}`,
   },
   description:
-    "LEKALOZHIYDE — онлайн-магазин современных выкроек одежды в PDF для самостоятельного пошива. Твоя идея. Твоя форма. Выкройки с припусками на швы, подробные инструкции, форматы A4 и плоттер. Оплата в KGS (сом).",
+    `${LEGAL_CONFIG.brandName} — онлайн-магазин современных выкроек одежды в PDF для самостоятельного пошива. Твоя идея. Твоя форма. Выкройки с припусками на швы, подробные инструкции, форматы A4 и плоттер. Оплата в KGS (сом).`,
   keywords: [
-    "LEKALOZHIYDE",
+    LEGAL_CONFIG.brandName,
     "выкройки онлайн",
     "выкройки",
     "выкройки одежды",
@@ -49,9 +50,9 @@ export const metadata: Metadata = {
     "выкройки Кыргызстан",
     "Твоя идея. Твоя форма.",
   ],
-  authors: [{ name: "LEKALOZHIYDE" }],
-  creator: "LEKALOZHIYDE",
-  publisher: "LEKALOZHIYDE",
+  authors: [{ name: LEGAL_CONFIG.brandName }],
+  creator: LEGAL_CONFIG.brandName,
+  publisher: LEGAL_CONFIG.brandName,
   formatDetection: {
     email: false,
     address: false,
@@ -61,14 +62,14 @@ export const metadata: Metadata = {
     type: "website",
     locale: "ru_RU",
     url: siteUrl,
-    siteName: "LEKALOZHIYDE",
-    title: "LEKALOZHIYDE — ВЫКРОЙКИ ОНЛАЙН • Твоя идея. Твоя форма.",
+    siteName: LEGAL_CONFIG.brandName,
+    title: `${LEGAL_CONFIG.brandName} — ВЫКРОЙКИ ОНЛАЙН • Твоя идея. Твоя форма.`,
     description:
       "Онлайн-магазин современных выкроек одежды в PDF для самостоятельного пошива. Твоя идея. Твоя форма. Точный крой, припуски на швы, форматы A4 и плоттер.",
   },
   twitter: {
     card: "summary_large_image",
-    title: "LEKALOZHIYDE — ВЫКРОЙКИ ОНЛАЙН",
+    title: `${LEGAL_CONFIG.brandName} — ВЫКРОЙКИ ОНЛАЙН`,
     description:
       "Современные выкройки одежды в PDF для самостоятельного пошива. Твоя идея. Твоя форма.",
   },

@@ -1576,7 +1576,7 @@ export default function ConstructorWorkspacePage() {
       const selectedProfile = measurementProfiles.find((p) => p.id === simMeasurementProfileId);
       const avatarName = selectedProfile
         ? `Аватар: ${selectedProfile.name}`
-        : `Аватар проекта ${project?.title || "LEKALOZHIYDE"}`;
+        : `Аватар проекта ${project?.title || "LEKALO ZHIIDE"}`;
 
       const res = await fetch("/api/v1/constructor/avatars", {
         method: "POST",

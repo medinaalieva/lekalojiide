@@ -57,7 +57,7 @@ export default function AdminDashboardPage() {
             Сводка и показатели
           </h1>
           <p className="text-xs text-atelier-muted mt-1">
-            Оперативная статистика онлайн-ателье цифровых выкроек LEKALOZHIYDE
+            Оперативная статистика онлайн-ателье цифровых выкроек LEKALO ZHIIDE
           </p>
         </div>
 

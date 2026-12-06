@@ -2,6 +2,7 @@ import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import ProductDetailView from "./ProductDetailView";
 import { Product } from "../../../types";
+import { LEGAL_CONFIG } from "../../../config/legal";
 
 interface PageProps {
   params: { slug: string };
@@ -198,11 +199,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
   if (result.kind === "success") {
     const product = result.product;
-    const title = `${product.title} — Выкройка PDF | LEKALOZHIYDE`;
+    const title = `${product.title} — Выкройка PDF`;
     const description =
       product.shortDescription ||
       product.description?.slice(0, 160) ||
-      "Электронная выкройка одежды в формате PDF для печати на бытовом принтере и плоттере от профессионального конструктора LEKALOZHIYDE.";
+      `Электронная выкройка одежды в формате PDF для печати на бытовом принтере и плоттере от профессионального конструктора ${LEGAL_CONFIG.brandName}.`;
 
     return {
       title,
@@ -214,7 +215,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
         title,
         description,
         url: `${siteUrl}/catalog/${params.slug}`,
-        siteName: "LEKALOZHIYDE",
+        siteName: LEGAL_CONFIG.brandName,
         locale: "ru_RU",
         type: "website",
       },
@@ -227,7 +228,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   }
 
   return {
-    title: "Каталог выкроек — LEKALOZHIYDE",
+    title: "Каталог выкроек",
     description: "Электронные выкройки одежды в PDF для самостоятельного пошива.",
   };
 }

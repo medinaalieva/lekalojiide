@@ -66,7 +66,7 @@ export default function AdminLayout({
               Доступ ограничен
             </h1>
             <p className="text-xs text-atelier-muted leading-relaxed">
-              Этот раздел предназначен только для администраторов LEKALOZHIYDE.
+              Этот раздел предназначен только для администраторов LEKALO ZHIIDE.
               Ваш текущий аккаунт не обладает правами администратора.
             </p>
           </div>
