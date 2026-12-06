@@ -40,7 +40,7 @@ export class ConsoleMailService implements IMailService {
 
   async sendPasswordResetEmail(to: string, resetUrl: string): Promise<void> {
     this.lastSentLinks.set(to.toLowerCase(), resetUrl);
-    this.record(to, "Восстановление пароля в LEKALOZHIYDE", "PASSWORD_RESET", { resetUrl });
+    this.record(to, "Восстановление пароля в LEKALO ZHIIDE", "PASSWORD_RESET", { resetUrl });
 
     if (process.env.NODE_ENV === "production") {
       console.log(`[MAIL] Password reset email queued for ${this.maskEmail(to)}`);
@@ -50,7 +50,7 @@ export class ConsoleMailService implements IMailService {
   }
 
   async sendRegistrationWelcomeEmail(to: string, name: string): Promise<void> {
-    this.record(to, "Добро пожаловать в LEKALOZHIYDE", "WELCOME", { name });
+    this.record(to, "Добро пожаловать в LEKALO ZHIIDE", "WELCOME", { name });
     console.log(`[MAIL] Welcome email sent to ${this.maskEmail(to)} (${name})`);
   }
 
@@ -60,7 +60,7 @@ export class ConsoleMailService implements IMailService {
     amount: number,
     items: Array<{ title: string; size: string; format: string }>
   ): Promise<void> {
-    this.record(to, `Заказ ${orderNumber} оформлен — LEKALOZHIYDE`, "ORDER_CREATED", {
+    this.record(to, `Заказ ${orderNumber} оформлен — LEKALO ZHIIDE`, "ORDER_CREATED", {
       orderNumber,
       amount,
       items,
@@ -69,7 +69,7 @@ export class ConsoleMailService implements IMailService {
   }
 
   async sendPaymentSuccessEmail(to: string, orderNumber: string, cabinetUrl: string): Promise<void> {
-    this.record(to, `Оплата заказа ${orderNumber} подтверждена — LEKALOZHIYDE`, "PAYMENT_SUCCESS", {
+    this.record(to, `Оплата заказа ${orderNumber} подтверждена — LEKALO ZHIIDE`, "PAYMENT_SUCCESS", {
       orderNumber,
       cabinetUrl,
     });
@@ -89,7 +89,7 @@ export class ConsoleMailService implements IMailService {
   }
 
   async sendPaymentFailedEmail(to: string, orderNumber: string, retryUrl: string): Promise<void> {
-    this.record(to, `Ошибка оплаты заказа ${orderNumber} — LEKALOZHIYDE`, "PAYMENT_FAILED", {
+    this.record(to, `Ошибка оплаты заказа ${orderNumber} — LEKALO ZHIIDE`, "PAYMENT_FAILED", {
       orderNumber,
       retryUrl,
     });
@@ -97,7 +97,7 @@ export class ConsoleMailService implements IMailService {
   }
 
   async sendRefundNotificationEmail(to: string, orderNumber: string, refundAmount: number): Promise<void> {
-    this.record(to, `Возврат средств по заказу ${orderNumber} — LEKALOZHIYDE`, "REFUND", {
+    this.record(to, `Возврат средств по заказу ${orderNumber} — LEKALO ZHIIDE`, "REFUND", {
       orderNumber,
       refundAmount,
     });
@@ -168,7 +168,7 @@ export class ResendMailService implements IMailService {
     this.fromAddress = (
       options?.fromAddress ??
       process.env.MAIL_FROM ??
-      "LEKALOZHIYDE <no-reply@lekalozhiyde.kg>"
+      "LEKALO ZHIIDE <no-reply@lekalozhiyde.kg>"
     ).trim();
     this.adminAlertEmail = (
       options?.adminAlertEmail ??
@@ -234,9 +234,9 @@ export class ResendMailService implements IMailService {
     const safeUrl = escapeHtml(resetUrl);
     await this.dispatch(
       to,
-      "Восстановление пароля — LEKALOZHIYDE",
-      `<p>Вы запросили сброс пароля в LEKALOZHIYDE.</p><p><a href="${safeUrl}">Сбросить пароль</a></p><p>Ссылка действительна 15 минут. Если вы не делали этот запрос, проигнорируйте письмо.</p>`,
-      `Вы запросили сброс пароля в LEKALOZHIYDE.\nПерейдите по ссылке (действует 15 минут): ${resetUrl}\nЕсли вы не делали этот запрос, проигнорируйте письмо.`,
+      "Восстановление пароля — LEKALO ZHIIDE",
+      `<p>Вы запросили сброс пароля в LEKALO ZHIIDE.</p><p><a href="${safeUrl}">Сбросить пароль</a></p><p>Ссылка действительна 15 минут. Если вы не делали этот запрос, проигнорируйте письмо.</p>`,
+      `Вы запросили сброс пароля в LEKALO ZHIIDE.\nПерейдите по ссылке (действует 15 минут): ${resetUrl}\nЕсли вы не делали этот запрос, проигнорируйте письмо.`,
       "PASSWORD_RESET"
     );
   }
@@ -244,9 +244,9 @@ export class ResendMailService implements IMailService {
   async sendRegistrationWelcomeEmail(to: string, name: string): Promise<void> {
     await this.dispatch(
       to,
-      "Добро пожаловать в LEKALOZHIYDE",
-      `<p>Здравствуйте, ${escapeHtml(name)}!</p><p>Ваш аккаунт в LEKALOZHIYDE успешно создан.</p>`,
-      `Здравствуйте, ${name}!\nВаш аккаунт в LEKALOZHIYDE успешно создан.`,
+      "Добро пожаловать в LEKALO ZHIIDE",
+      `<p>Здравствуйте, ${escapeHtml(name)}!</p><p>Ваш аккаунт в LEKALO ZHIIDE успешно создан.</p>`,
+      `Здравствуйте, ${name}!\nВаш аккаунт в LEKALO ZHIIDE успешно создан.`,
       "WELCOME"
     );
   }
@@ -261,7 +261,7 @@ export class ResendMailService implements IMailService {
     const listText = items.map((i) => `- ${i.title} (${i.size}, ${i.format})`).join("\n");
     await this.dispatch(
       to,
-      `Заказ ${orderNumber} оформлен — LEKALOZHIYDE`,
+      `Заказ ${orderNumber} оформлен — LEKALO ZHIIDE`,
       `<p>Ваш заказ <strong>${escapeHtml(orderNumber)}</strong> на сумму <strong>${amount} KGS</strong> создан.</p><ul>${listHtml}</ul>`,
       `Ваш заказ ${orderNumber} на сумму ${amount} KGS создан.\n${listText}`,
       "ORDER_CREATED"
@@ -272,7 +272,7 @@ export class ResendMailService implements IMailService {
     const safeUrl = escapeHtml(cabinetUrl);
     await this.dispatch(
       to,
-      `Оплата заказа ${orderNumber} подтверждена — LEKALOZHIYDE`,
+      `Оплата заказа ${orderNumber} подтверждена — LEKALO ZHIIDE`,
       `<p>Оплата по заказу <strong>${escapeHtml(orderNumber)}</strong> успешно получена.</p><p><a href="${safeUrl}">Открыть личный кабинет и скачать выкройки</a></p>`,
       `Оплата по заказу ${orderNumber} успешно получена.\nЛичный кабинет: ${cabinetUrl}`,
       "PAYMENT_SUCCESS"
@@ -299,7 +299,7 @@ export class ResendMailService implements IMailService {
     const safeUrl = escapeHtml(retryUrl);
     await this.dispatch(
       to,
-      `Ошибка оплаты заказа ${orderNumber} — LEKALOZHIYDE`,
+      `Ошибка оплаты заказа ${orderNumber} — LEKALO ZHIIDE`,
       `<p>Оплата по заказу <strong>${escapeHtml(orderNumber)}</strong> не прошла.</p><p><a href="${safeUrl}">Повторить оплату</a></p>`,
       `Оплата по заказу ${orderNumber} не прошла.\nПовторить оплату: ${retryUrl}`,
       "PAYMENT_FAILED"
@@ -309,7 +309,7 @@ export class ResendMailService implements IMailService {
   async sendRefundNotificationEmail(to: string, orderNumber: string, refundAmount: number): Promise<void> {
     await this.dispatch(
       to,
-      `Возврат средств по заказу ${orderNumber} — LEKALOZHIYDE`,
+      `Возврат средств по заказу ${orderNumber} — LEKALO ZHIIDE`,
       `<p>Оформлен возврат средств по заказу <strong>${escapeHtml(orderNumber)}</strong> на сумму <strong>${refundAmount} KGS</strong>.</p>`,
       `Оформлен возврат средств по заказу ${orderNumber} на сумму ${refundAmount} KGS.`,
       "REFUND"
@@ -334,7 +334,7 @@ export class ResendMailService implements IMailService {
   async sendAdminAlertEmail(subject: string, details: string): Promise<void> {
     await this.dispatch(
       this.adminAlertEmail,
-      `[LEKALOZHIYDE ALERT] ${subject}`,
+      `[LEKALO ZHIIDE ALERT] ${subject}`,
       `<pre>${escapeHtml(details)}</pre>`,
       details,
       "ADMIN_ALERT"

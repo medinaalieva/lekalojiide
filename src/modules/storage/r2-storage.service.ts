@@ -420,6 +420,13 @@ export class R2StorageService implements IStorageService {
       );
     }
 
+    if (key.trim().toLowerCase().endsWith(".pdf")) {
+      throw new ForbiddenError(
+        "PUBLIC_ACCESS_FORBIDDEN_FOR_PDF",
+        "Прямой публичный URL для PDF-файлов строго запрещен. Используйте Presigned URL с ограниченным TTL."
+      );
+    }
+
     if (this.config.publicImagesUrl) {
       const domain = this.config.publicImagesUrl.replace(/\/+$/, "");
       return `${domain}/${key}`;

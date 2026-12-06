@@ -63,6 +63,25 @@ export function buildPublicModels3dWhere(
   return isProd ? { isPublished: true, isDemo: false } : { isPublished: true };
 }
 
+/**
+ * TASK 79: Единая проверка допустимости товара в публичной витрине (каталог, карточка, главная страница).
+ * Блокирует неактивные товары, известные E2E-фикстуры и любые тестовые/демо товары в NODE_ENV=production.
+ */
+export function isProductAllowedInPublicCatalog(
+  product: { isActive: boolean; slug?: string | null; title?: string | null },
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  if (!product.isActive) return false;
+  const slugLower = (product.slug || "").toLowerCase();
+  const isKnownE2EFixture = E2E_FIXTURE_SLUG_PREFIXES.some((prefix) =>
+    slugLower.startsWith(prefix)
+  );
+  if (isKnownE2EFixture) return false;
+  const isProd = (env.NODE_ENV || "").trim().toLowerCase() === "production";
+  if (isProd && isTestOrE2EProduct(product)) return false;
+  return true;
+}
+
 @Injectable()
 export class CatalogService {
   private prisma: PrismaClient;
@@ -2261,7 +2280,7 @@ export class CatalogService {
             images: { orderBy: { displayOrder: "asc" } },
           },
         });
-        if (prod && (!isPublic || prod.isActive)) {
+        if (prod && (!isPublic || isProductAllowedInPublicCatalog(prod))) {
           const cover =
             prod.images.find((i) => i.isCover)?.imageUrl ||
             prod.images[0]?.imageUrl ||

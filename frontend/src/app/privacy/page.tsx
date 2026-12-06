@@ -17,7 +17,7 @@ export default function PrivacyPage() {
             <span className="text-[11px] font-mono uppercase tracking-widest text-brand-rose font-semibold">
               Защита данных • Закон КР «Об информации персонального характера»
             </span>
-            <h1 className="font-serif text-3xl sm:text-4xl font-bold text-brand-chocolate tracking-tight">
+            <h1 className="font-serif text-2xl sm:text-4xl font-bold text-brand-chocolate tracking-tight break-words">
               Политика конфиденциальности
             </h1>
             <p className="text-xs text-brand-graphite/70">
