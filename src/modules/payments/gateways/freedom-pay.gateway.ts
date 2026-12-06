@@ -167,7 +167,7 @@ export class FreedomPayGateway implements IPaymentGateway {
       pg_order_id: params.orderId,
       pg_amount: params.amount.toFixed(2),
       pg_currency: params.currency,
-      pg_description: `Оплата выкроек LEKALOZHIYDE (Заказ ${params.orderNumber})`,
+      pg_description: `Оплата выкроек LEKALO ZHIIDE (Заказ ${params.orderNumber})`,
       pg_testing_mode: this.isTestMode ? "1" : "0",
       pg_user_email: params.customerEmail,
       pg_user_phone: params.customerPhone || undefined,

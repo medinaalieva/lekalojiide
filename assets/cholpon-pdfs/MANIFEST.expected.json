@@ -1,0 +1,24 @@
+{
+  "productSlug": "palto-oversayz-cholpon",
+  "productTitle": "Пальто оверсайз «Чолпон» (Лимитированная серия)",
+  "notes": "Поместите 17 оригинальных PDF-файлов владельца в эту директорию (assets/cholpon-pdfs/) и запустите: npx ts-node scripts/intake-pattern-pdfs.ts. Фиктивные PDF строго запрещены.",
+  "expectedFiles": [
+    { "fileName": "palto-oversayz-cholpon_42_164-170_A4.pdf", "role": "A4", "sizeCode": "42", "heightCode": "164-170" },
+    { "fileName": "palto-oversayz-cholpon_42_170-176_A4.pdf", "role": "A4", "sizeCode": "42", "heightCode": "170-176" },
+    { "fileName": "palto-oversayz-cholpon_44_164-170_A4.pdf", "role": "A4", "sizeCode": "44", "heightCode": "164-170" },
+    { "fileName": "palto-oversayz-cholpon_44_170-176_A4.pdf", "role": "A4", "sizeCode": "44", "heightCode": "170-176" },
+    { "fileName": "palto-oversayz-cholpon_46_164-170_A4.pdf", "role": "A4", "sizeCode": "46", "heightCode": "164-170" },
+    { "fileName": "palto-oversayz-cholpon_46_170-176_A4.pdf", "role": "A4", "sizeCode": "46", "heightCode": "170-176" },
+    { "fileName": "palto-oversayz-cholpon_48_164-170_A4.pdf", "role": "A4", "sizeCode": "48", "heightCode": "164-170" },
+    { "fileName": "palto-oversayz-cholpon_48_170-176_A4.pdf", "role": "A4", "sizeCode": "48", "heightCode": "170-176" },
+    { "fileName": "palto-oversayz-cholpon_42_164-170_PLOTTER_900.pdf", "role": "PLOTTER_900", "sizeCode": "42", "heightCode": "164-170" },
+    { "fileName": "palto-oversayz-cholpon_42_170-176_PLOTTER_900.pdf", "role": "PLOTTER_900", "sizeCode": "42", "heightCode": "170-176" },
+    { "fileName": "palto-oversayz-cholpon_44_164-170_PLOTTER_900.pdf", "role": "PLOTTER_900", "sizeCode": "44", "heightCode": "164-170" },
+    { "fileName": "palto-oversayz-cholpon_44_170-176_PLOTTER_900.pdf", "role": "PLOTTER_900", "sizeCode": "44", "heightCode": "170-176" },
+    { "fileName": "palto-oversayz-cholpon_46_164-170_PLOTTER_900.pdf", "role": "PLOTTER_900", "sizeCode": "46", "heightCode": "164-170" },
+    { "fileName": "palto-oversayz-cholpon_46_170-176_PLOTTER_900.pdf", "role": "PLOTTER_900", "sizeCode": "46", "heightCode": "170-176" },
+    { "fileName": "palto-oversayz-cholpon_48_164-170_PLOTTER_900.pdf", "role": "PLOTTER_900", "sizeCode": "48", "heightCode": "164-170" },
+    { "fileName": "palto-oversayz-cholpon_48_170-176_PLOTTER_900.pdf", "role": "PLOTTER_900", "sizeCode": "48", "heightCode": "170-176" },
+    { "fileName": "palto-oversayz-cholpon_instruction.pdf", "role": "INSTRUCTION" }
+  ]
+}
