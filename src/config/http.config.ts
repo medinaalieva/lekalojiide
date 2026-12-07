@@ -65,6 +65,13 @@ export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[
       origins.add(candidate);
     }
   }
+  if (env.VERCEL_BRANCH_URL) {
+    const branchHost = env.VERCEL_BRANCH_URL.replace(/^https?:\/\//, "");
+    const candidate = `https://${branchHost}`;
+    if (!isProd || !isLocalhostOrigin(candidate)) {
+      origins.add(candidate);
+    }
+  }
 
   // В dev-окружении разрешаем локальные адреса разработки (в production они строго исключены)
   if (!isProd) {

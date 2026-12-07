@@ -14,7 +14,10 @@ export function resolvePaymentGateway(
   env: NodeJS.ProcessEnv = process.env,
   optimaGw: OptimaBankGateway = new OptimaBankGateway(env)
 ): IPaymentGateway {
-  const isProd = env.NODE_ENV === "production";
+  // TASK 103: В Vercel Preview (VERCEL_ENV=preview) Dockerfile задаёт NODE_ENV=production,
+  // но боевые платёжные ключи FreedomPay могут отсутствовать. Для реального Production
+  // (VERCEL_ENV=production или не-Vercel NODE_ENV=production) fail-closed остаётся строгим.
+  const isStrictProd = env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview";
   const provider = (
     env.PAYMENT_GATEWAY_PROVIDER ||
     env.PAYMENT_GATEWAY ||
@@ -24,21 +27,21 @@ export function resolvePaymentGateway(
     .trim();
 
   if (provider === "FREEDOM_PAY" || provider === "FREEDOMPAY" || provider === "PAYBOX") {
-    if (isProd) {
+    if (isStrictProd) {
       fpGw.validateStartupConfig(env);
     }
     return fpGw;
   }
 
   if (provider === "OPTIMA_BANK" || provider === "OPTIMA") {
-    if (isProd) {
+    if (isStrictProd) {
       optimaGw.validateStartupConfig(env);
     }
     return optimaGw;
   }
 
-  // TASK 54 (P0): В production MockPaymentGateway строго запрещён (fail-closed)
-  if (isProd) {
+  // TASK 54 (P0): В реальном production MockPaymentGateway строго запрещён (fail-closed)
+  if (isStrictProd) {
     if (provider === "MOCK") {
       throw new Error(
         "PAYMENT_MOCK_FORBIDDEN_IN_PRODUCTION: MockPaymentGateway строго запрещён в production. Настройте FreedomPay (PAYMENT_GATEWAY=FREEDOM_PAY)."

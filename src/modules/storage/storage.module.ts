@@ -15,6 +15,9 @@ export function resolveStorageService(
   env: NodeJS.ProcessEnv = process.env
 ): IStorageService {
   const rawDriver = env.STORAGE_DRIVER?.toLowerCase().trim();
+  // TASK 103: В Vercel Preview (VERCEL_ENV=preview) Dockerfile задаёт NODE_ENV=production,
+  // но R2/S3 ключи могут быть не подключены. В реальном Production fail-closed остаётся строгим.
+  const isStrictProd = env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview";
 
   // TASK 53: Fail-closed защита от неподдерживаемых драйверов (например, 'vfs', 'local')
   if (rawDriver && !(VALID_STORAGE_DRIVERS as readonly string[]).includes(rawDriver)) {
@@ -33,7 +36,7 @@ export function resolveStorageService(
 
   // Хранилище S3 / Supabase
   if (rawDriver === "s3") {
-    if (env.NODE_ENV === "production" && (!env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY)) {
+    if (isStrictProd && (!env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY)) {
       throw new Error(
         "STORAGE_S3_UNCONFIGURED_IN_PRODUCTION: При STORAGE_DRIVER=s3 в production обязательны S3_ACCESS_KEY_ID и S3_SECRET_ACCESS_KEY."
       );
@@ -41,9 +44,9 @@ export function resolveStorageService(
     return s3Storage;
   }
 
-  // Режим разработки и мок-тестирования (в production запрещён без явного флага)
+  // Режим разработки и мок-тестирования (в реальном production запрещён без явного флага)
   if (rawDriver === "mock") {
-    if (env.NODE_ENV === "production" && env.ALLOW_MOCK_STORAGE_IN_PROD !== "true") {
+    if (isStrictProd && env.ALLOW_MOCK_STORAGE_IN_PROD !== "true") {
       throw new Error(
         "STORAGE_MOCK_FORBIDDEN_IN_PRODUCTION: STORAGE_DRIVER=mock запрещён в production. Настройте Cloudflare R2 (STORAGE_DRIVER=r2)."
       );
@@ -62,8 +65,8 @@ export function resolveStorageService(
     return s3Storage;
   }
 
-  // В production запрещён неявный откат на MockStorageService
-  if (env.NODE_ENV === "production") {
+  // В реальном production запрещён неявный откат на MockStorageService
+  if (isStrictProd) {
     throw new Error(
       "STORAGE_UNCONFIGURED_IN_PRODUCTION: В production не настроено хранилище файлов (задайте STORAGE_DRIVER=r2 и ключи Cloudflare R2)."
     );
