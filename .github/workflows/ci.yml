@@ -10,6 +10,9 @@ jobs:
   audit-and-test:
     name: Build, Lint & Automated Verification
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: "postgresql://user:password@localhost:5432/lekalo_zhiide_test?schema=public"
+      DIRECT_URL: "postgresql://user:password@localhost:5432/lekalo_zhiide_test?schema=public"
 
     services:
       postgres:
