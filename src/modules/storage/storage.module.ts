@@ -52,7 +52,7 @@ export function resolveStorageService(
   }
 
   // По умолчанию, если заданы переменные R2 — используем R2
-  if (env.R2_ENDPOINT && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY) {
+  if ((env.R2_ENDPOINT || env.R2_ACCOUNT_ID) && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY) {
     r2Storage.validateStartupConfig();
     return r2Storage;
   }

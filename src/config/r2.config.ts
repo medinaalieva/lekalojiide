@@ -33,6 +33,39 @@ export function maskSecret(secret?: string): string {
 }
 
 /**
+ * Канонические имена переменных окружения Cloudflare R2 и их обратно-совместимые алиасы.
+ * Приоритет: каноническая переменная всегда имеет приоритет над алиасом, если задана (не пустая).
+ */
+export const R2_ENV_CANONICAL_ALIASES = {
+  patternBucket: {
+    canonical: "R2_PATTERN_BUCKET",
+    aliases: ["R2_BUCKET_PATTERNS"] as const,
+  },
+  imagesBucket: {
+    canonical: "R2_IMAGES_BUCKET",
+    aliases: ["R2_BUCKET_IMAGES"] as const,
+  },
+  publicImagesUrl: {
+    canonical: "R2_PUBLIC_IMAGES_URL",
+    aliases: ["R2_PUBLIC_IMAGES_BASE_URL"] as const,
+  },
+} as const;
+
+function resolveCanonicalOrAlias(
+  env: NodeJS.ProcessEnv,
+  canonical: string,
+  aliases: readonly string[]
+): string {
+  const primary = env[canonical]?.trim();
+  if (primary) return primary;
+  for (const alias of aliases) {
+    const fallback = env[alias]?.trim();
+    if (fallback) return fallback;
+  }
+  return "";
+}
+
+/**
  * Извлечение конфигурации Cloudflare R2 из переменных окружения
  */
 export function getR2Config(env: NodeJS.ProcessEnv = process.env): R2Config {
@@ -46,9 +79,24 @@ export function getR2Config(env: NodeJS.ProcessEnv = process.env): R2Config {
     endpoint = `https://${accountId}.r2.cloudflarestorage.com`;
   }
 
-  const patternBucket = env.R2_PATTERN_BUCKET?.trim() || "lekalojiide-pattern-files-dev";
-  const imagesBucket = env.R2_IMAGES_BUCKET?.trim() || "lekalojiide-product-images-dev";
-  const publicImagesUrl = env.R2_PUBLIC_IMAGES_URL?.trim() || "";
+  const rawPatternBucket = resolveCanonicalOrAlias(
+    env,
+    R2_ENV_CANONICAL_ALIASES.patternBucket.canonical,
+    R2_ENV_CANONICAL_ALIASES.patternBucket.aliases
+  );
+  const rawImagesBucket = resolveCanonicalOrAlias(
+    env,
+    R2_ENV_CANONICAL_ALIASES.imagesBucket.canonical,
+    R2_ENV_CANONICAL_ALIASES.imagesBucket.aliases
+  );
+  const publicImagesUrl = resolveCanonicalOrAlias(
+    env,
+    R2_ENV_CANONICAL_ALIASES.publicImagesUrl.canonical,
+    R2_ENV_CANONICAL_ALIASES.publicImagesUrl.aliases
+  );
+
+  const patternBucket = rawPatternBucket || "lekalojiide-pattern-files-dev";
+  const imagesBucket = rawImagesBucket || "lekalojiide-product-images-dev";
   const region = "auto"; // Cloudflare R2 всегда использует регион "auto"
 
   return {
@@ -80,14 +128,26 @@ export function validateR2Config(env: NodeJS.ProcessEnv = process.env): R2Valida
     missingFields.push("R2_SECRET_ACCESS_KEY");
   }
 
-  // Task 27: В production обязательны явные production-бакеты (запрет случайного использования -dev бакетов)
+  // Task 27 + Task 94: В production обязательны явные production-бакеты (каноническое имя или алиас),
+  // при этом -dev бакеты строго запрещены независимо от того, через какую переменную они заданы.
   if (env.NODE_ENV === "production") {
-    if (!env.R2_PATTERN_BUCKET?.trim()) {
+    const rawPatternBucket = resolveCanonicalOrAlias(
+      env,
+      R2_ENV_CANONICAL_ALIASES.patternBucket.canonical,
+      R2_ENV_CANONICAL_ALIASES.patternBucket.aliases
+    );
+    const rawImagesBucket = resolveCanonicalOrAlias(
+      env,
+      R2_ENV_CANONICAL_ALIASES.imagesBucket.canonical,
+      R2_ENV_CANONICAL_ALIASES.imagesBucket.aliases
+    );
+
+    if (!rawPatternBucket) {
       missingFields.push("R2_PATTERN_BUCKET");
     } else if (config.patternBucket.endsWith("-dev")) {
       missingFields.push("R2_PATTERN_BUCKET (dev-бакет запрещён в production)");
     }
-    if (!env.R2_IMAGES_BUCKET?.trim()) {
+    if (!rawImagesBucket) {
       missingFields.push("R2_IMAGES_BUCKET");
     } else if (config.imagesBucket.endsWith("-dev")) {
       missingFields.push("R2_IMAGES_BUCKET (dev-бакет запрещён в production)");

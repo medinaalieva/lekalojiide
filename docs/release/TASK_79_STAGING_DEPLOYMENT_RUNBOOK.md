@@ -33,9 +33,9 @@
 ## 2. Проверка Cloudflare R2 (DevOps)
 
 1. Убедиться, что:
-   - `R2_BUCKET_PATTERNS` **приватный** (Public Access = Disabled).
-   - `R2_BUCKET_IMAGES` подключён к публичному CDN (`R2_PUBLIC_IMAGES_URL`).
-   - CORS на `R2_BUCKET_PATTERNS` разрешает только `GET`/`HEAD` с доверенного origin фронтенда (или прямую загрузку браузером).
+   - `R2_PATTERN_BUCKET` (совместимый алиас: `R2_BUCKET_PATTERNS`) **приватный** (Public Access = Disabled).
+   - `R2_IMAGES_BUCKET` (совместимый алиас: `R2_BUCKET_IMAGES`) подключён к публичному CDN (`R2_PUBLIC_IMAGES_URL`, алиас `R2_PUBLIC_IMAGES_BASE_URL`).
+   - CORS на `R2_PATTERN_BUCKET` разрешает только `GET`/`HEAD` с доверенного origin фронтенда (или прямую загрузку браузером).
 2. Проверить fail-closed изоляцию:
    - Прямой `GET` на приватный объект без подписи → `403 Forbidden`.
    - `POST /api/v1/cabinet/files/:entitlementId/download-url` возвращает presigned URL с `X-Amz-Signature`, `X-Amz-Expires` в `[60..900]` и `response-cache-control=private, no-store, max-age=0`.

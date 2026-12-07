@@ -206,18 +206,34 @@ export class StorageAdminController {
 
   private getPatternBucket(): string {
     const driver = process.env.STORAGE_DRIVER?.toLowerCase().trim();
-    if (driver === "r2" || (!driver && process.env.R2_ENDPOINT && process.env.R2_ACCESS_KEY_ID)) {
+    if (
+      driver === "r2" ||
+      (!driver && (process.env.R2_ENDPOINT || process.env.R2_ACCOUNT_ID) && process.env.R2_ACCESS_KEY_ID)
+    ) {
       return getR2Config().patternBucket;
     }
-    return process.env.R2_PATTERN_BUCKET || process.env.S3_PRIVATE_BUCKET || "pattern-files";
+    return (
+      process.env.R2_PATTERN_BUCKET?.trim() ||
+      process.env.R2_BUCKET_PATTERNS?.trim() ||
+      process.env.S3_PRIVATE_BUCKET?.trim() ||
+      "pattern-files"
+    );
   }
 
   private getImagesBucket(): string {
     const driver = process.env.STORAGE_DRIVER?.toLowerCase().trim();
-    if (driver === "r2" || (!driver && process.env.R2_ENDPOINT && process.env.R2_ACCESS_KEY_ID)) {
+    if (
+      driver === "r2" ||
+      (!driver && (process.env.R2_ENDPOINT || process.env.R2_ACCOUNT_ID) && process.env.R2_ACCESS_KEY_ID)
+    ) {
       return getR2Config().imagesBucket;
     }
-    return process.env.R2_IMAGES_BUCKET || process.env.S3_PUBLIC_BUCKET || "product-images";
+    return (
+      process.env.R2_IMAGES_BUCKET?.trim() ||
+      process.env.R2_BUCKET_IMAGES?.trim() ||
+      process.env.S3_PUBLIC_BUCKET?.trim() ||
+      "product-images"
+    );
   }
 
   /**

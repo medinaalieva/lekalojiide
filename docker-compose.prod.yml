@@ -61,6 +61,14 @@ services:
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-KGS}
       PAYMENT_GATEWAY: ${PAYMENT_GATEWAY:-mock}
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-lekalo-zhiide-mock-payment-webhook-secret-key-32chars}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:?Error: STORAGE_DRIVER (r2) must be set in .env}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_PATTERN_BUCKET: ${R2_PATTERN_BUCKET:-}
+      R2_IMAGES_BUCKET: ${R2_IMAGES_BUCKET:-}
+      R2_PUBLIC_IMAGES_URL: ${R2_PUBLIC_IMAGES_URL:-}
       STORAGE_SIGNING_SECRET: ${STORAGE_SIGNING_SECRET:-lekalo-zhiide-mock-storage-signing-secret-key-32chars}
       RUN_MIGRATIONS: "true"
       RUN_SEED: "false"
