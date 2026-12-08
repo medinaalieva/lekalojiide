@@ -61,3 +61,13 @@ export class InternalServerError extends AppError {
     super(500, code, message, details);
   }
 }
+
+export class ServiceUnavailableError extends AppError {
+  constructor(
+    code = "SERVICE_UNAVAILABLE",
+    message = "Сервис временно недоступен",
+    details: unknown = null
+  ) {
+    super(503, code, message, details);
+  }
+}

@@ -10,12 +10,17 @@ import {
 } from "./interfaces/payment-gateway.interface";
 import { MockPaymentGateway } from "./gateways/mock-payment.gateway";
 import { FreedomPayGateway } from "./gateways/freedom-pay.gateway";
+import {
+  PAYMENT_DISABLED_CODE,
+  PAYMENT_DISABLED_MESSAGE,
+} from "./gateways/disabled-payment.gateway";
 import { AdminWebhookEventsQueryDto } from "./payments.dto";
 import {
   NotFoundError,
   BadRequestError,
   ForbiddenError,
   UnauthorizedError,
+  ServiceUnavailableError,
 } from "../../utils/errors";
 import { IMailService, createMailService } from "../auth/mail.service";
 
@@ -75,9 +80,17 @@ export class PaymentsService {
   }
 
   /**
+   * Проверка, отключена ли онлайн-оплата (PAYMENT_GATEWAY=DISABLED)
+   */
+  public isPaymentsDisabled(): boolean {
+    return this.gateway.gatewayName === "DISABLED";
+  }
+
+  /**
    * Разрешение адаптера по имени шлюза
    */
   public getGateway(gatewayName?: string): IPaymentGateway {
+    if (this.isPaymentsDisabled()) return this.gateway;
     if (!gatewayName) return this.gateway;
     const normalized = gatewayName.toUpperCase().replace(/[-_]/g, "");
     if (normalized === "MOCK" && process.env.NODE_ENV === "production") {
@@ -101,6 +114,10 @@ export class PaymentsService {
     isRetry = false,
     gatewayName?: string
   ): Promise<InitiatePaymentResponse> {
+    if (this.isPaymentsDisabled()) {
+      throw new ServiceUnavailableError(PAYMENT_DISABLED_CODE, PAYMENT_DISABLED_MESSAGE);
+    }
+
     // 1. Поиск заказа и истории платежей
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
@@ -281,6 +298,13 @@ export class PaymentsService {
     headers: Record<string, any>,
     rawBody: unknown
   ) {
+    if (this.isPaymentsDisabled()) {
+      console.warn(
+        `[PAYMENTS] Incoming webhook for gateway "${gatewayName}" rejected: PAYMENT_GATEWAY=DISABLED`
+      );
+      throw new ServiceUnavailableError(PAYMENT_DISABLED_CODE, PAYMENT_DISABLED_MESSAGE);
+    }
+
     // 1. Первичное протоколирование сырого вебхука в БД
     const webhookEvent = await this.prisma.paymentWebhookEvent.create({
       data: {
@@ -776,6 +800,10 @@ export class PaymentsService {
     orderId: string,
     targetStatus: "SUCCEEDED" | "FAILED" | "CANCELED"
   ) {
+    if (this.isPaymentsDisabled()) {
+      throw new ServiceUnavailableError(PAYMENT_DISABLED_CODE, PAYMENT_DISABLED_MESSAGE);
+    }
+
     if (process.env.NODE_ENV === "production") {
       throw new ForbiddenError(
         "PAYMENT_SIMULATION_FORBIDDEN",
