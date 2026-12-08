@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
-import { Product, Category } from "../types";
+import { Product } from "../types";
 import { api } from "../lib/api";
 import { ProductCard } from "../components/catalog/ProductCard";
 import { Button } from "../components/ui/Button";
@@ -11,7 +11,6 @@ import {
   Scissors,
   Printer,
   Check,
-  Layers,
   Ruler,
   Sparkles,
   Box,
@@ -21,175 +20,44 @@ import {
   FileCheck,
 } from "lucide-react";
 
-const FALLBACK_PRODUCTS: Product[] = [
-  {
-    id: "eea36d83-a7b8-4466-a855-699b7455aeae",
-    title: "Пальто оверсайз «Чолпон» (Лимитированная серия)",
-    slug: "palto-oversayz-cholpon",
-    description:
-      "Двубортное пальто свободного кроя с цельнокроеным воротником, спущенной линией плеча и глубокими карманами в швах. Лекала включают припуски 1 см и подробный гид по дублированию шерстяных тканей.",
-    basePrice: 550,
-    currentPrice: 550,
-    bundlePrice: 1400,
-    isNew: true,
-    isBestseller: true,
-    difficulty: "INTERMEDIATE",
-    category: {
-      id: "c-1",
-      name: "Жакеты и верхняя одежда",
-      title: "Жакеты и пальто",
-      slug: "zhakety-verkhnyaya-odezhda",
-    } as any,
-    coverImage: "/images/products/palto-oversayz-cholpon-cover.jpg",
-    images: [
-      "/images/products/palto-oversayz-cholpon-cover.jpg",
-      "/images/products/palto-oversayz-cholpon-detail.jpg",
-      "/images/products/palto-oversayz-cholpon-tech.jpg",
-    ],
-  },
-  {
-    id: "6bcf552c-626b-47fc-8202-b11932739a74",
-    title: "Рубашка оверсайз «Basic»",
-    slug: "rubashka-oversajz-basic",
-    description:
-      "Универсальная хлопковая рубашка свободного силуэта со спущенным плечом, классическим воротником на стойке и удлиненной спинкой.",
-    basePrice: 400,
-    currentPrice: 400,
-    bundlePrice: 1100,
-    isNew: true,
-    difficulty: "BEGINNER",
-    category: {
-      id: "c-2",
-      name: "Блузы и топы",
-      title: "Блузки и топы",
-      slug: "bluzy",
-    } as any,
-    coverImage: "/images/products/rubashka-oversajz-basic.jpg",
-    images: ["/images/products/rubashka-oversajz-basic.jpg"],
-  },
-  {
-    id: "f52d0cc9-07aa-48ee-bd2d-ce34cd8a413f",
-    title: "Блузка с запахом «Шёлк»",
-    slug: "bluzka-s-zapakhom-shyolk",
-    description:
-      "Женственная блуза с V-образным вырезом, мягкими драпировками по талии и удлиненным поясом для завязывания.",
-    basePrice: 420,
-    currentPrice: 420,
-    bundlePrice: 1150,
-    isPopular: true,
-    difficulty: "INTERMEDIATE",
-    category: {
-      id: "c-2",
-      name: "Блузы и топы",
-      title: "Блузки и топы",
-      slug: "bluzy",
-    } as any,
-    coverImage: "/images/products/bluzka-s-zapakhom-shyolk.jpg",
-    images: ["/images/products/bluzka-s-zapakhom-shyolk.jpg"],
-  },
-  {
-    id: "3001916a-33c6-4e51-942a-a09a53839033",
-    title: "Жакет «Шанель»",
-    slug: "zhaket-shanel",
-    description:
-      "Прямой укороченный жакет из твида с круглым вырезом без воротника, накладными карманами и отделкой тесьмой.",
-    basePrice: 500,
-    currentPrice: 500,
-    bundlePrice: 1300,
-    isBestseller: true,
-    difficulty: "ADVANCED",
-    category: {
-      id: "c-1",
-      name: "Жакеты и верхняя одежда",
-      title: "Жакеты и пальто",
-      slug: "zhakety-verkhnyaya-odezhda",
-    } as any,
-    coverImage: "/images/products/zhaket-shanel.jpg",
-    images: ["/images/products/zhaket-shanel.jpg"],
-  },
-  {
-    id: "3cbd43fb-389a-4042-a6ff-799bac0c7c09",
-    title: "Домашнее платье «Нежность»",
-    slug: "domashnee-plate-nezhnost",
-    description:
-      "Лаконичное платье в бельевом стиле на тонких регулируемых бретелях. Идеальный крой по косой обеспечивает мягкое облегание фигуры.",
-    basePrice: 380,
-    currentPrice: 380,
-    bundlePrice: 950,
-    isNew: true,
-    difficulty: "BEGINNER",
-    category: {
-      id: "c-3",
-      name: "Платья и сарафаны",
-      title: "Платья и сарафаны",
-      slug: "platya",
-    } as any,
-    coverImage: "/images/products/domashnee-plate-nezhnost.jpg",
-    images: ["/images/products/domashnee-plate-nezhnost.jpg"],
-  },
-  {
-    id: "0519553a-6fe1-47f4-91f3-73ffd02701e1",
-    title: "Тренч «Классик»",
-    slug: "trench-klassik",
-    description:
-      "Двубортный плащ с отлетной кокеткой, погонами, поясом с пряжкой и глубокими карманами с листочкой.",
-    basePrice: 580,
-    currentPrice: 580,
-    bundlePrice: 1500,
-    isBestseller: true,
-    difficulty: "ADVANCED",
-    category: {
-      id: "c-1",
-      name: "Жакеты и верхняя одежда",
-      title: "Жакеты и пальто",
-      slug: "zhakety-verkhnyaya-odezhda",
-    } as any,
-    coverImage: "/images/products/trench-klassik.jpg",
-    images: ["/images/products/trench-klassik.jpg"],
-  },
-  {
-    id: "d43bf382-9871-4617-8b5a-40135bd65980",
-    title: "Пижамный комплект «Комфорт»",
-    slug: "pizhamnyj-komplekt-komfort",
-    description:
-      "Уютный комплект из рубашки свободного силуэта на пуговицах с контрастным кантом и прямых брюк на эластичном поясе.",
-    basePrice: 450,
-    currentPrice: 450,
-    bundlePrice: 1200,
-    isPopular: true,
-    difficulty: "BEGINNER",
-    category: {
-      id: "c-4",
-      name: "Домашняя и спортивная одежда",
-      title: "Домашняя одежда",
-      slug: "domashnyaya-sportivnaya-odezhda",
-    } as any,
-    coverImage: "/images/products/pizhamnyj-komplekt-komfort.jpg",
-    images: ["/images/products/pizhamnyj-komplekt-komfort.jpg"],
-  },
-  {
-    id: "e96e6550-6f1d-4894-b192-6198a826c92c",
-    title: "Спортивный костюм «Active»",
-    slug: "sportivnyj-kostyum-active",
-    description:
-      "Костюм из плотного трикотажа: худи свободного кроя с двойным капюшоном и карманом-кенгуру, джоггеры с высокой посадкой.",
-    basePrice: 480,
-    currentPrice: 480,
-    bundlePrice: 1250,
-    isNew: true,
-    difficulty: "BEGINNER",
-    category: {
-      id: "c-4",
-      name: "Домашняя и спортивная одежда",
-      title: "Спортивная одежда",
-      slug: "domashnyaya-sportivnaya-odezhda",
-    } as any,
-    coverImage: "/images/products/sportivnyj-kostyum-active.jpg",
-    images: ["/images/products/sportivnyj-kostyum-active.jpg"],
-  },
-];
+function collectUniqueImageUrls(items: Array<unknown>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
 
-interface HomepageConfigState {
+  const pushUrl = (val: unknown) => {
+    const raw =
+      typeof val === "string"
+        ? val
+        : val && typeof val === "object" && typeof (val as any).imageUrl === "string"
+        ? (val as any).imageUrl
+        : "";
+    const trimmed = raw.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  };
+
+  for (const item of items) {
+    if (Array.isArray(item)) {
+      // Prioritize cover images inside arrays first, then preserve order
+      for (const entry of item) {
+        if (entry && typeof entry === "object" && (entry as any).isCover) {
+          pushUrl(entry);
+        }
+      }
+      for (const entry of item) {
+        pushUrl(entry);
+      }
+    } else {
+      pushUrl(item);
+    }
+  }
+
+  return result;
+}
+
+export interface HomepageConfigState {
   heroFeatured?: {
     isEnabled: boolean;
     isVisible: boolean;
@@ -297,21 +165,51 @@ const PLATFORM_CAPABILITIES = [
   },
 ];
 
-export function HomeView() {
-  const [products, setProducts] = useState<Product[]>(FALLBACK_PRODUCTS);
-  const [homepageConfig, setHomepageConfig] = useState<HomepageConfigState | null>(null);
+interface HomeViewProps {
+  initialProducts?: Product[] | null;
+  initialHomepageConfig?: HomepageConfigState | null;
+}
+
+export function HomeView({
+  initialProducts = null,
+  initialHomepageConfig = null,
+}: HomeViewProps) {
+  const hasInitialProducts = Array.isArray(initialProducts);
+  const [products, setProducts] = useState<Product[]>(
+    hasInitialProducts ? initialProducts : []
+  );
+  const [homepageConfig, setHomepageConfig] = useState<HomepageConfigState | null>(
+    initialHomepageConfig ?? null
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(!hasInitialProducts);
   const [activeTab, setActiveTab] = useState<"all" | "dresses" | "bottoms" | "new">("all");
-  const [heroImgError, setHeroImgError] = useState(false);
+  const [heroImgState, setHeroImgState] = useState<{ key: string; index: number }>({
+    key: "",
+    index: 0,
+  });
 
   useEffect(() => {
+    // Если SSR уже передал и каталог, и конфигурацию главной — не перезаписываем экран повторно
+    if (hasInitialProducts && initialHomepageConfig) {
+      return;
+    }
+
+    let cancelled = false;
+
     async function loadData() {
       try {
         const [prodRes, homeRes] = await Promise.allSettled([
-          api.get<{ success: boolean; data: Product[] }>("/api/v1/catalog/products?limit=24"),
-          api.get<{ success: boolean; data: HomepageConfigState }>("/api/v1/catalog/homepage"),
+          hasInitialProducts
+            ? Promise.resolve(null)
+            : api.get<{ success: boolean; data: Product[] }>("/api/v1/catalog/products?limit=24"),
+          initialHomepageConfig
+            ? Promise.resolve(null)
+            : api.get<{ success: boolean; data: HomepageConfigState }>("/api/v1/catalog/homepage"),
         ]);
 
-        if (prodRes.status === "fulfilled" && prodRes.value) {
+        if (cancelled) return;
+
+        if (!hasInitialProducts && prodRes.status === "fulfilled" && prodRes.value) {
           const rawProds: Product[] = Array.isArray(prodRes.value.data)
             ? prodRes.value.data
             : Array.isArray((prodRes.value as any)?.items)
@@ -319,23 +217,28 @@ export function HomeView() {
             : Array.isArray(prodRes.value)
             ? (prodRes.value as any)
             : [];
-          if (rawProds.length > 0) {
-            setProducts(rawProds);
-          }
+          setProducts(rawProds);
         }
-        if (homeRes.status === "fulfilled" && homeRes.value.data) {
+        if (!initialHomepageConfig && homeRes.status === "fulfilled" && homeRes.value?.data) {
           setHomepageConfig(homeRes.value.data);
         }
       } catch (err) {
-        console.warn("Using verified local fallback products:", err);
+        console.warn("Failed to load homepage catalog data:", err);
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       }
     }
 
     loadData();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [hasInitialProducts, initialHomepageConfig]);
 
   const tabProducts = useMemo(() => {
-    const list = products.length ? products : FALLBACK_PRODUCTS;
+    const list = products;
     if (activeTab === "dresses") {
       return list
         .filter((p) => {
@@ -372,19 +275,28 @@ export function HomeView() {
   const heroFeatured = homepageConfig?.heroFeatured;
   const hasValidHeroConfig = Boolean(heroFeatured?.isEnabled && heroFeatured?.product?.slug);
   const firstProductWithCover =
-    products.find((p) => Boolean(p.coverImage)) || products[0] || FALLBACK_PRODUCTS[0];
+    products.find((p) => Boolean(p.coverImage)) || products[0] || null;
   const featuredProduct = hasValidHeroConfig ? heroFeatured!.product! : firstProductWithCover;
 
-  const heroImageUrl = hasValidHeroConfig
-    ? heroFeatured?.imageUrl || featuredProduct?.coverImage || ""
-    : featuredProduct?.coverImage ||
-      (Array.isArray(featuredProduct?.images) && featuredProduct.images.length > 0
-        ? typeof featuredProduct.images[0] === "string"
-          ? featuredProduct.images[0]
-          : (featuredProduct.images[0] as any)?.imageUrl
-        : "");
+  const heroImageUrls = useMemo(() => {
+    if (hasValidHeroConfig) {
+      return collectUniqueImageUrls([
+        heroFeatured?.imageUrl,
+        featuredProduct?.coverImage,
+        featuredProduct?.images,
+      ]);
+    }
+    return collectUniqueImageUrls([
+      featuredProduct?.coverImage,
+      featuredProduct?.images,
+    ]);
+  }, [hasValidHeroConfig, heroFeatured?.imageUrl, featuredProduct]);
+
+  const heroImageStateKey = `${featuredProduct?.id || "hero"}::${heroImageUrls.join("|")}`;
+  const activeHeroImgIdx = heroImgState.key === heroImageStateKey ? heroImgState.index : 0;
+  const currentHeroImageUrl = heroImageUrls[activeHeroImgIdx] || "";
   const heroProductLink = hasValidHeroConfig
-    ? heroFeatured?.buttonLink || `/catalog/${featuredProduct.slug}`
+    ? heroFeatured?.buttonLink || `/catalog/${featuredProduct!.slug}`
     : featuredProduct?.slug
     ? `/catalog/${featuredProduct.slug}`
     : "/catalog";
@@ -458,11 +370,19 @@ export function HomeView() {
                 className="group block bg-white rounded-xl border border-[#EAE4DC] p-3 sm:p-4 shadow-sm hover:shadow-md transition-all duration-300"
               >
                 <div className="relative aspect-[4/5] rounded-lg overflow-hidden bg-[#F5EFE7]">
-                  {heroImageUrl && !heroImgError ? (
+                  {isLoading && !currentHeroImageUrl ? (
+                    <div className="w-full h-full animate-pulse bg-[#EFE8DE]" />
+                  ) : currentHeroImageUrl ? (
                     <img
-                      src={heroImageUrl}
+                      key={currentHeroImageUrl}
+                      src={currentHeroImageUrl}
                       alt={heroProductTitle}
-                      onError={() => setHeroImgError(true)}
+                      onError={() =>
+                        setHeroImgState((prev) => ({
+                          key: heroImageStateKey,
+                          index: (prev.key === heroImageStateKey ? prev.index : 0) + 1,
+                        }))
+                      }
                       className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-500"
                     />
                   ) : (
@@ -589,7 +509,17 @@ export function HomeView() {
             </div>
           </div>
 
-          {tabProducts.length > 0 ? (
+          {isLoading ? (
+            <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+              {[0, 1, 2, 3].map((idx) => (
+                <div key={idx} className="flex flex-col">
+                  <div className="aspect-[3/4] rounded-lg bg-[#F6F2EC] border border-[#EFEAE3] animate-pulse" />
+                  <div className="h-4 w-3/4 bg-[#F1EBE2] rounded mt-3 animate-pulse" />
+                  <div className="h-3.5 w-1/3 bg-[#F1EBE2] rounded mt-2 animate-pulse" />
+                </div>
+              ))}
+            </div>
+          ) : tabProducts.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
               {tabProducts.map((product, index) => (
                 <ProductCard key={product.id} product={product} priority={index < 4} />

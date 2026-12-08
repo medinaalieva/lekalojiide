@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Product } from "../../types";
 import { ArrowUpRight } from "lucide-react";
@@ -14,8 +14,52 @@ const DIFFICULTY_SHORT: Record<string, string> = {
   ADVANCED: "Продвинутый",
 };
 
+function resolveProductImageCandidates(product: Product): string[] {
+  const seen = new Set<string>();
+  const urls: string[] = [];
+
+  const pushUrl = (val: unknown) => {
+    const raw =
+      typeof val === "string"
+        ? val
+        : val && typeof val === "object" && typeof (val as any).imageUrl === "string"
+        ? (val as any).imageUrl
+        : "";
+    const trimmed = raw.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      urls.push(trimmed);
+    }
+  };
+
+  pushUrl(product.coverImage);
+
+  if (Array.isArray(product.images)) {
+    for (const img of product.images as any[]) {
+      if (img && typeof img === "object" && img.isCover) {
+        pushUrl(img);
+      }
+    }
+    for (const img of product.images as any[]) {
+      pushUrl(img);
+    }
+  }
+
+  return urls;
+}
+
 export function ProductCard({ product, priority = false }: ProductCardProps) {
-  const [imgError, setImgError] = useState(false);
+  const imageCandidates = useMemo(() => resolveProductImageCandidates(product), [product]);
+  const imageStateKey = `${product.id}::${imageCandidates.join("|")}`;
+  const [imageState, setImageState] = useState<{ key: string; index: number }>({
+    key: imageStateKey,
+    index: 0,
+  });
+
+  // Синхронный сброс индекса при смене product.id или списка URL (без кадра со старым фото)
+  const activeImageIndex = imageState.key === imageStateKey ? imageState.index : 0;
+  const coverImageUrl = imageCandidates[activeImageIndex];
+
   const basePrice = product.basePrice ?? product.priceFromKgs ?? 0;
   const currentPrice =
     product.currentPrice ??
@@ -30,23 +74,6 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
   const categoryName = (product.category as any)?.title || product.category?.name;
   const difficultyKey = product.difficulty || (product as any)?.difficultyLevel;
   const difficultyLabel = difficultyKey ? DIFFICULTY_SHORT[difficultyKey] : null;
-
-  // Resolve cover image safely
-  let coverImageUrl: string | undefined =
-    typeof product.coverImage === "string"
-      ? product.coverImage
-      : (product.coverImage as any)?.imageUrl;
-  if (!coverImageUrl && product.images && product.images.length > 0) {
-    const coverObj = (product.images as any[]).find(
-      (img) => typeof img === "object" && img?.isCover
-    );
-    const firstImg = product.images[0];
-    coverImageUrl = coverObj
-      ? coverObj.imageUrl || coverObj
-      : typeof firstImg === "string"
-      ? firstImg
-      : firstImg?.imageUrl;
-  }
 
   // Single refined badge
   let singleBadgeText: string | null = null;
@@ -70,13 +97,19 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
     >
       {/* 1. Image container (aspect 3:4) */}
       <div className="relative aspect-[3/4] bg-[#F6F2EC] rounded-lg overflow-hidden border border-[#EFEAE3] group-hover:border-[#DCD3C7] transition-colors">
-        {coverImageUrl && !imgError ? (
+        {coverImageUrl ? (
           <img
+            key={`${product.id}:${coverImageUrl}`}
             src={coverImageUrl}
             alt={product.title}
             className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-500 ease-out"
             loading={priority ? "eager" : "lazy"}
-            onError={() => setImgError(true)}
+            onError={() =>
+              setImageState((prev) => ({
+                key: imageStateKey,
+                index: (prev.key === imageStateKey ? prev.index : 0) + 1,
+              }))
+            }
           />
         ) : (
           <div className="flex flex-col items-center justify-center p-6 text-[#A58E80] w-full h-full">
