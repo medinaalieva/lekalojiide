@@ -1,6 +1,15 @@
 import * as crypto from "node:crypto";
 import { PrismaClient, Role, User, UserSession } from "@prisma/client";
-import { RegisterDto, RegisterDtoSchema, LoginDto, LoginDtoSchema, sanitizeUser, SafeUser } from "./auth.dto";
+import {
+  RegisterDto,
+  RegisterDtoSchema,
+  LoginDto,
+  LoginDtoSchema,
+  UpdateProfileDtoSchema,
+  sanitizeUser,
+  SafeUser,
+} from "./auth.dto";
+import { IMailService } from "./mail.service";
 import { hashPassword, verifyPassword, generateSecureToken, hashToken } from "../../utils/crypto";
 import { signAccessToken } from "../../utils/jwt";
 import { ConflictError, UnauthorizedError, ForbiddenError, NotFoundError, UnprocessableEntityError } from "../../utils/errors";
@@ -22,10 +31,16 @@ export interface AuthResult {
 export class AuthService {
   private prisma: PrismaClient;
   private rateLimiter: InMemoryRateLimiter;
+  private mailService?: IMailService;
 
-  constructor(prismaClient?: PrismaClient, rateLimiter?: InMemoryRateLimiter) {
+  constructor(
+    prismaClient?: PrismaClient,
+    rateLimiter?: InMemoryRateLimiter,
+    mailService?: IMailService
+  ) {
     this.prisma = prismaClient || defaultPrisma;
     this.rateLimiter = rateLimiter || new InMemoryRateLimiter();
+    this.mailService = mailService;
   }
 
   /**
@@ -52,8 +67,9 @@ export class AuthService {
     const passwordHash = await hashPassword(dto.password);
 
     // Транзакционное создание пользователя и первой сессии для атомарности
+    let authResult: AuthResult;
     if (typeof this.prisma.$transaction === "function") {
-      return this.prisma.$transaction(async (tx) => {
+      authResult = await this.prisma.$transaction(async (tx) => {
         const user = await tx.user.create({
           data: {
             email: dto.email,
@@ -69,23 +85,37 @@ export class AuthService {
 
         return this.createSession(user.id, user.email, user.role, metadata, sanitizeUser(user), tx as unknown as PrismaClient);
       });
+    } else {
+      // Создание пользователя без транзакции (для простых mock-окружений)
+      const user = await this.prisma.user.create({
+        data: {
+          email: dto.email,
+          passwordHash,
+          firstName: dto.firstName,
+          lastName: dto.lastName,
+          phone: dto.phone,
+          role: Role.CUSTOMER,
+          isEmailVerified: false,
+          isActive: true,
+        },
+      });
+
+      authResult = await this.createSession(user.id, user.email, user.role, metadata, sanitizeUser(user));
     }
 
-    // Создание пользователя без транзакции (для простых mock-окружений)
-    const user = await this.prisma.user.create({
-      data: {
-        email: dto.email,
-        passwordHash,
-        firstName: dto.firstName,
-        lastName: dto.lastName,
-        phone: dto.phone,
-        role: Role.CUSTOMER,
-        isEmailVerified: false,
-        isActive: true,
-      },
-    });
+    // Неблокирующая отправка приветственного письма после успешной регистрации
+    if (this.mailService) {
+      const displayName =
+        [authResult.user.firstName, authResult.user.lastName].filter(Boolean).join(" ").trim() ||
+        "Покупатель";
+      try {
+        await this.mailService.sendRegistrationWelcomeEmail(authResult.user.email, displayName);
+      } catch (mailErr: any) {
+        console.warn("[AUTH] Welcome email delivery skipped/failed:", mailErr?.message || mailErr);
+      }
+    }
 
-    return this.createSession(user.id, user.email, user.role, metadata, sanitizeUser(user));
+    return authResult;
   }
 
   /**
@@ -311,6 +341,52 @@ export class AuthService {
     }
 
     return sanitizeUser(user);
+  }
+
+  /**
+   * Обновление контактных данных профиля текущего пользователя
+   */
+  async updateProfile(userId: string, rawDto: unknown): Promise<SafeUser> {
+    const parseResult = UpdateProfileDtoSchema.safeParse(rawDto);
+    if (!parseResult.success) {
+      throw new UnprocessableEntityError(
+        "VALIDATION_ERROR",
+        "Ошибка валидации данных профиля",
+        parseResult.error.format()
+      );
+    }
+
+    const dto = parseResult.data;
+    const existing = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!existing) {
+      throw new NotFoundError("USER_NOT_FOUND", "Пользователь не найден");
+    }
+
+    const updateData: {
+      firstName?: string | null;
+      lastName?: string | null;
+      phone?: string | null;
+    } = {};
+
+    if (dto.firstName !== undefined) {
+      updateData.firstName = dto.firstName === "" ? null : dto.firstName;
+    }
+    if (dto.lastName !== undefined) {
+      updateData.lastName = dto.lastName === "" ? null : dto.lastName;
+    }
+    if (dto.phone !== undefined) {
+      updateData.phone = dto.phone === "" ? null : dto.phone;
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: updateData,
+    });
+
+    return sanitizeUser(updated);
   }
 
   /**

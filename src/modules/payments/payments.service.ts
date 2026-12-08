@@ -17,6 +17,7 @@ import {
   ForbiddenError,
   UnauthorizedError,
 } from "../../utils/errors";
+import { IMailService, createMailService } from "../auth/mail.service";
 
 export interface InitiatePaymentResponse {
   paymentId: string;
@@ -52,12 +53,14 @@ export class PaymentsService {
   private prisma: PrismaClient;
   private gateway: IPaymentGateway;
   private freedomPayGateway: FreedomPayGateway;
+  private mailService: IMailService;
 
   constructor(
     @Optional() @Inject(PAYMENT_GATEWAY) gateway?: IPaymentGateway,
     @Optional() prismaService?: PrismaService,
     @Optional() customPrisma?: PrismaClient,
-    @Optional() freedomPayGateway?: FreedomPayGateway
+    @Optional() freedomPayGateway?: FreedomPayGateway,
+    @Optional() mailService?: IMailService
   ) {
     this.gateway = gateway || new MockPaymentGateway();
     this.freedomPayGateway = freedomPayGateway || new FreedomPayGateway();
@@ -68,6 +71,7 @@ export class PaymentsService {
     } else {
       this.prisma = defaultPrisma;
     }
+    this.mailService = mailService || createMailService();
   }
 
   /**
@@ -310,7 +314,21 @@ export class PaymentsService {
     const parsed = gateway.parseWebhookPayload(rawBody);
 
     // 4. Атомарное обновление в рамках транзакции PostgreSQL
-    return await this.prisma.$transaction(async (tx) => {
+    let postCommitNotification:
+      | {
+          type: "PAID";
+          email: string;
+          orderNumber: string;
+          items: Array<{ title: string; size: string }>;
+        }
+      | {
+          type: "FAILED";
+          email: string;
+          orderNumber: string;
+        }
+      | null = null;
+
+    const txResult = await this.prisma.$transaction(async (tx) => {
       // Ищем заказ
       const order = await tx.order.findUnique({
         where: { id: parsed.orderId },
@@ -601,6 +619,22 @@ export class PaymentsService {
           },
         });
 
+        if (order.customerEmail) {
+          postCommitNotification = {
+            type: "PAID",
+            email: order.customerEmail,
+            orderNumber: order.orderNumber,
+            items: (order.items || []).map((item: any) => ({
+              title: item.productSnapshot?.title || "Цифровая выкройка",
+              size:
+                item.productSnapshot?.size?.label ||
+                item.productSnapshot?.size?.code ||
+                item.variant?.size?.code ||
+                "—",
+            })),
+          };
+        }
+
         return { received: true, orderId: order.id, status: OrderStatus.PAID };
       } else if (
         parsed.status === PaymentStatus.FAILED ||
@@ -624,6 +658,14 @@ export class PaymentsService {
           },
         });
 
+        if (order.customerEmail) {
+          postCommitNotification = {
+            type: "FAILED",
+            email: order.customerEmail,
+            orderNumber: order.orderNumber,
+          };
+        }
+
         return { received: true, orderId: order.id, status: parsed.status };
       }
 
@@ -639,6 +681,38 @@ export class PaymentsService {
       return { received: true, status: "IGNORED" };
     },
     { maxWait: 15000, timeout: 25000 });
+
+    // 5. Неблокирующая отправка транзакционных писем после фиксации транзакции БД
+    if (postCommitNotification) {
+      const notif = postCommitNotification as
+        | { type: "PAID"; email: string; orderNumber: string; items: Array<{ title: string; size: string }> }
+        | { type: "FAILED"; email: string; orderNumber: string };
+      const frontendBase = (process.env.FRONTEND_URL || "https://lekalojiide.vercel.app").replace(/\/+$/, "");
+      try {
+        if (notif.type === "PAID") {
+          await this.mailService.sendPaymentSuccessEmail(
+            notif.email,
+            notif.orderNumber,
+            `${frontendBase}/cabinet/library`
+          );
+          await this.mailService.sendDigitalDeliveryEmail(
+            notif.email,
+            notif.orderNumber,
+            notif.items
+          );
+        } else {
+          await this.mailService.sendPaymentFailedEmail(
+            notif.email,
+            notif.orderNumber,
+            `${frontendBase}/cabinet`
+          );
+        }
+      } catch (mailErr: any) {
+        console.warn("[PAYMENTS] Post-webhook email delivery skipped/failed:", mailErr?.message || mailErr);
+      }
+    }
+
+    return txResult;
   }
 
   /**

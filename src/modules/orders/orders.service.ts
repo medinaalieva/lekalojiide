@@ -13,6 +13,19 @@ import {
   UnprocessableEntityError,
 } from "../../utils/errors";
 import { assertPatternAvailable, checkFullBundleAvailability } from "../../utils/pattern-availability";
+import { IMailService, createMailService } from "../auth/mail.service";
+
+export interface OrderPaymentSummary {
+  id: string;
+  paymentGateway: string;
+  status: string;
+  amount: number;
+  currency: string;
+  externalId: string | null;
+  idempotencyKey: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface OrderItemResponse {
   id: string;
@@ -30,12 +43,14 @@ export interface OrderDetailResponse {
   status: OrderStatus;
   totalAmount: number;
   currency: string;
+  userId?: string | null;
   customerEmail: string;
   customerName: string;
   customerPhone: string | null;
   itemsCount: number;
   items: OrderItemResponse[];
-  user?: { id: string; email: string; firstName: string | null; lastName: string | null } | null;
+  payments?: OrderPaymentSummary[];
+  user?: { id: string; email: string; firstName: string | null; lastName: string | null; phone?: string | null } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -43,10 +58,12 @@ export interface OrderDetailResponse {
 @Injectable()
 export class OrdersService {
   private prisma: PrismaClient;
+  private mailService: IMailService;
 
   constructor(
     @Optional() prismaService?: PrismaService,
-    @Optional() customPrisma?: PrismaClient
+    @Optional() customPrisma?: PrismaClient,
+    @Optional() mailService?: IMailService
   ) {
     if (customPrisma) {
       this.prisma = customPrisma;
@@ -55,6 +72,7 @@ export class OrdersService {
     } else {
       this.prisma = defaultPrisma;
     }
+    this.mailService = mailService || createMailService();
   }
 
   /**
@@ -62,7 +80,7 @@ export class OrdersService {
    */
   async checkout(user: AccessTokenPayload, dto: CheckoutDto) {
     assertCheckoutLegalConsent(dto);
-    return await this.prisma.$transaction(
+    const createdResult = await this.prisma.$transaction(
       async (tx) => {
       // 1. Пессимистическая блокировка строки корзины (Pessimistic Row Lock / SELECT FOR UPDATE)
       // для гарантированной защиты от race condition при параллельных конкурентных кликах чекаута
@@ -340,9 +358,31 @@ export class OrdersService {
         customerPhone: order.customerPhone,
         itemsCount: order.items.length,
         createdAt: order.createdAt.toISOString(),
+        _emailItems: orderItemsData.map((it) => ({
+          title: it.productSnapshot?.title || "Цифровая выкройка",
+          size: it.productSnapshot?.size?.label || it.productSnapshot?.size?.code || "—",
+          format: it.productSnapshot?.format?.label || it.productSnapshot?.format?.code || "PDF",
+        })),
       };
     },
     { maxWait: 15000, timeout: 25000 });
+
+    // 9. Неблокирующее письмо подтверждения оформления заказа
+    const { _emailItems, ...publicResult } = createdResult;
+    if (publicResult.customerEmail) {
+      try {
+        await this.mailService.sendOrderCreatedEmail(
+          publicResult.customerEmail,
+          publicResult.orderNumber,
+          publicResult.totalAmount,
+          _emailItems
+        );
+      } catch (mailErr: any) {
+        console.warn("[ORDERS] Order created email delivery skipped/failed:", mailErr?.message || mailErr);
+      }
+    }
+
+    return publicResult;
   }
 
   /**
@@ -438,11 +478,22 @@ export class OrdersService {
     if (query.status) {
       where.status = query.status;
     }
-    if (query.customerEmail) {
-      where.customerEmail = {
-        contains: query.customerEmail.trim(),
-        mode: "insensitive",
-      };
+    const searchTerm = (query.customerEmail || query.email || query.search || "").trim();
+    if (searchTerm) {
+      where.OR = [
+        {
+          customerEmail: {
+            contains: searchTerm,
+            mode: "insensitive",
+          },
+        },
+        {
+          orderNumber: {
+            contains: searchTerm,
+            mode: "insensitive",
+          },
+        },
+      ];
     }
 
     const [totalItems, orders] = await Promise.all([
@@ -495,6 +546,9 @@ export class OrdersService {
         items: {
           orderBy: { createdAt: "asc" },
         },
+        payments: {
+          orderBy: { createdAt: "desc" },
+        },
         user: {
           select: { id: true, email: true, firstName: true, lastName: true, phone: true },
         },
@@ -511,6 +565,7 @@ export class OrdersService {
       status: order.status,
       totalAmount: Number(order.totalAmount),
       currency: order.currency,
+      userId: order.userId,
       customerEmail: order.customerEmail,
       customerName: order.customerName,
       customerPhone: order.customerPhone,
@@ -519,9 +574,22 @@ export class OrdersService {
       items: order.items.map((item) => ({
         id: item.id,
         variantId: item.productVariantId,
+        productId: item.productId,
+        isFullBundle: item.isFullBundle,
         priceAtPurchase: Number(item.priceAtPurchase),
         productSnapshot: item.productSnapshot,
         createdAt: item.createdAt.toISOString(),
+      })),
+      payments: order.payments.map((p) => ({
+        id: p.id,
+        paymentGateway: p.paymentGateway,
+        status: p.status,
+        amount: Number(p.amount),
+        currency: p.currency,
+        externalId: p.externalId,
+        idempotencyKey: p.idempotencyKey,
+        createdAt: p.createdAt.toISOString(),
+        updatedAt: p.updatedAt.toISOString(),
       })),
       createdAt: order.createdAt.toISOString(),
       updatedAt: order.updatedAt.toISOString(),

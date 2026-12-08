@@ -77,6 +77,14 @@ export const ResetPasswordDtoSchema = z
 
 export type ResetPasswordDto = z.infer<typeof ResetPasswordDtoSchema>;
 
+export const UpdateProfileDtoSchema = z.object({
+  firstName: z.string().trim().max(100, { message: "Имя не может превышать 100 символов" }).optional().nullable(),
+  lastName: z.string().trim().max(100, { message: "Фамилия не может превышать 100 символов" }).optional().nullable(),
+  phone: z.string().trim().max(50, { message: "Телефон не может превышать 50 символов" }).optional().nullable(),
+});
+
+export type UpdateProfileDto = z.infer<typeof UpdateProfileDtoSchema>;
+
 /**
  * Публичное представление пользователя без утечки passwordHash
  */

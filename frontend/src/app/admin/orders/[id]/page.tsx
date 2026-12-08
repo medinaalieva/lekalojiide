@@ -144,30 +144,51 @@ export default function AdminOrderDetailPage() {
 
             <div className="divide-y divide-atelier-border">
               {order.items?.map((item: any, idx: number) => {
-                const snapshot = item.snapshot || {};
+                const snapshot = item.productSnapshot || item.snapshot || {};
+                const rawSize = snapshot.size ?? item.size;
+                const sizeLabel =
+                  typeof rawSize === "object" && rawSize !== null
+                    ? rawSize.label || rawSize.code || "—"
+                    : rawSize || "—";
+                const rawHeight = snapshot.height ?? item.height;
+                const heightLabel =
+                  typeof rawHeight === "object" && rawHeight !== null
+                    ? rawHeight.label || rawHeight.code || "—"
+                    : rawHeight || "—";
+                const rawFormat = snapshot.format ?? item.format;
+                const formatLabel =
+                  typeof rawFormat === "object" && rawFormat !== null
+                    ? rawFormat.label || rawFormat.code || "PDF"
+                    : rawFormat || "PDF";
+                const itemPrice = Number(
+                  item.priceAtPurchase ?? item.priceKgs ?? item.price ?? 0
+                );
+
                 return (
                   <div key={item.id || idx} className="py-3 flex items-start justify-between">
                     <div>
                       <div className="font-semibold text-brand-950 text-xs">
-                        {snapshot.productTitle || item.product?.title || "Цифровая выкройка"}
+                        {snapshot.title || snapshot.productTitle || item.product?.title || "Цифровая выкройка"}
                       </div>
                       <div className="text-[11px] text-atelier-muted mt-1 space-x-3">
                         <span>
                           Размер:{" "}
                           <strong className="text-brand-950 font-mono">
-                            {snapshot.size || item.size || "—"}
+                            {sizeLabel}
                           </strong>
                         </span>
                         <span>
                           Рост:{" "}
                           <strong className="text-brand-950 font-mono">
-                            {snapshot.height || item.height || "—"} см
+                            {String(heightLabel).includes("см") || heightLabel === "—"
+                              ? heightLabel
+                              : `${heightLabel} см`}
                           </strong>
                         </span>
                         <span>
                           Формат:{" "}
                           <strong className="text-brand-950 font-mono">
-                            {snapshot.format || item.format || "PDF"}
+                            {formatLabel}
                           </strong>
                         </span>
                       </div>
@@ -175,8 +196,7 @@ export default function AdminOrderDetailPage() {
 
                     <div className="text-right">
                       <div className="font-semibold text-xs text-brand-950">
-                        {Number(item.priceKgs || item.price || 0).toLocaleString("ru-RU")}{" "}
-                        KGS
+                        {itemPrice.toLocaleString("ru-RU")} KGS
                       </div>
                       <div className="text-[10px] text-atelier-muted">
                         Кол-во: {item.quantity || 1} шт.
@@ -214,17 +234,17 @@ export default function AdminOrderDetailPage() {
                   <div key={p.id} className="py-2.5 flex items-center justify-between text-xs">
                     <div>
                       <div className="font-medium text-brand-950">
-                        Шлюз: {p.gateway || "Freedom Pay / MBank"}
+                        Шлюз: {p.paymentGateway || p.gateway || "Optima Bank"}
                       </div>
                       <div className="text-[11px] text-atelier-muted font-mono">
-                        ID: {p.externalPaymentId || p.id}
+                        ID: {p.externalId || p.externalPaymentId || p.id}
                       </div>
                     </div>
 
                     <div className="text-right">
                       <Badge
                         variant={
-                          p.status === "PAID"
+                          p.status === "SUCCEEDED" || p.status === "PAID"
                             ? "success"
                             : p.status === "PENDING"
                             ? "warning"
@@ -234,7 +254,7 @@ export default function AdminOrderDetailPage() {
                         {p.status}
                       </Badge>
                       <div className="text-[10px] text-atelier-muted mt-1">
-                        {new Date(p.createdAt).toLocaleTimeString("ru-RU")}
+                        {new Date(p.createdAt).toLocaleString("ru-RU")}
                       </div>
                     </div>
                   </div>
@@ -253,6 +273,17 @@ export default function AdminOrderDetailPage() {
             </h2>
 
             <div className="space-y-3 text-xs">
+              {order.customerName && (
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-atelier-muted block">
+                    Имя покупателя
+                  </span>
+                  <span className="font-medium text-brand-950">
+                    {order.customerName}
+                  </span>
+                </div>
+              )}
+
               <div>
                 <span className="text-[10px] uppercase tracking-wider text-atelier-muted block">
                   Email покупателя
@@ -276,12 +307,12 @@ export default function AdminOrderDetailPage() {
                   Привязка к профилю
                 </span>
                 <span className="text-atelier-charcoal font-mono text-[11px]">
-                  {order.userId ? (
+                  {(order.userId || order.user?.id) ? (
                     <Link
                       href={`/admin/users`}
                       className="text-brand-700 hover:underline"
                     >
-                      {order.userId}
+                      {order.user?.email || order.userId || order.user?.id}
                     </Link>
                   ) : (
                     "Гостевой заказ"

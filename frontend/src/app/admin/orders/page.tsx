@@ -37,18 +37,26 @@ export default function AdminOrdersPage() {
         url += `&status=${statusFilter}`;
       }
       if (search.trim()) {
-        url += `&email=${encodeURIComponent(search.trim())}`;
+        url += `&customerEmail=${encodeURIComponent(search.trim())}`;
       }
 
       const res = await api.get<{
         success: boolean;
-        data: { orders: Order[]; total: number; page: number; limit: number };
+        data: {
+          items?: Order[];
+          orders?: Order[];
+          meta?: { page: number; limit: number; totalItems: number; totalPages: number };
+          total?: number;
+          page?: number;
+          limit?: number;
+        };
       }>(url);
 
       if (res.success && res.data) {
-        setOrders(res.data.orders || []);
-        setTotal(res.data.total || 0);
-        setPage(res.data.page || 1);
+        const list = res.data.items ?? res.data.orders ?? [];
+        setOrders(list);
+        setTotal(res.data.meta?.totalItems ?? res.data.total ?? list.length);
+        setPage(res.data.meta?.page ?? res.data.page ?? pageNum);
       }
     } catch (err: any) {
       setError(err?.message || "Не удалось загрузить заказы клиентов");
@@ -200,7 +208,7 @@ export default function AdminOrdersPage() {
                     </td>
 
                     <td className="py-3 px-4 text-atelier-charcoal">
-                      {o.items?.length || (o as any)._count?.items || 1} шт.
+                      {(o as any).itemsCount ?? o.items?.length ?? (o as any)._count?.items ?? 0} шт.
                     </td>
 
                     <td className="py-3 px-4 font-semibold text-brand-950">

@@ -47,13 +47,26 @@ export default function AdminPaymentsPage() {
 
       const res = await api.get<{
         success: boolean;
-        data: { events: AdminPaymentWebhookEvent[]; total: number; page: number; limit: number };
+        data: {
+          items?: any[];
+          events?: AdminPaymentWebhookEvent[];
+          meta?: { page: number; limit: number; totalItems: number; totalPages: number };
+          total?: number;
+          page?: number;
+          limit?: number;
+        };
       }>(url);
 
       if (res.success && res.data) {
-        setEvents(res.data.events || []);
-        setTotal(res.data.total || 0);
-        setPage(res.data.page || 1);
+        const rawList = res.data.items ?? res.data.events ?? [];
+        const normalized: AdminPaymentWebhookEvent[] = rawList.map((evt: any) => ({
+          ...evt,
+          gateway: evt.paymentGateway || evt.gateway || "UNKNOWN",
+          externalPaymentId: evt.externalEventId || evt.externalPaymentId || evt.paymentId || "",
+        }));
+        setEvents(normalized);
+        setTotal(res.data.meta?.totalItems ?? res.data.total ?? normalized.length);
+        setPage(res.data.meta?.page ?? res.data.page ?? pageNum);
       }
     } catch (err: any) {
       setError(err?.message || "Не удалось загрузить журнал событий платежей");
@@ -80,7 +93,7 @@ export default function AdminPaymentsPage() {
             События платежей (Вебхуки)
           </h1>
           <p className="text-xs text-atelier-muted mt-1">
-            Журнал входящих уведомлений платёжных шлюзов (Freedom Pay, MBank, Demir Bank)
+            Журнал входящих уведомлений платёжных шлюзов (Optima Bank / тестовый шлюз)
           </p>
         </div>
 
@@ -123,10 +136,8 @@ export default function AdminPaymentsPage() {
               className="px-2.5 py-1.5 border border-atelier-border rounded-sm bg-white focus:outline-none focus:border-brand-900"
             >
               <option value="ALL">Все платёжные шлюзы</option>
-              <option value="FREEDOM_PAY">Freedom Pay</option>
-              <option value="MBANK">MBank (QR / ЭЛСОМ)</option>
-              <option value="DEMIR">Demir Bank</option>
-              <option value="OPTIMA">Optima Bank</option>
+              <option value="OPTIMA_BANK">Optima Bank</option>
+              <option value="mock">Тестовый шлюз (Mock)</option>
             </select>
           </div>
 

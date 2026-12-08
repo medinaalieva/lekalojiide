@@ -61,6 +61,8 @@ export const OrderQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).optional().default(20),
   status: z.nativeEnum(OrderStatus).optional(),
   customerEmail: z.string().trim().optional(),
+  email: z.string().trim().optional(),
+  search: z.string().trim().optional(),
 });
 
 export type OrderQueryDto = z.infer<typeof OrderQuerySchema>;

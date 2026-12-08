@@ -18,7 +18,7 @@ import { PrismaService } from "../../lib/prisma.service";
     {
       provide: AuthService,
       useFactory: (prismaService: PrismaService) => {
-        return new AuthService(prismaService.client);
+        return new AuthService(prismaService.client, undefined, createMailService());
       },
       inject: [PrismaService],
     },

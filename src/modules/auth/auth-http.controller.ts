@@ -2,6 +2,7 @@ import {
   Controller,
   Post,
   Get,
+  Patch,
   Delete,
   Body,
   Req,
@@ -226,6 +227,24 @@ export class AuthHttpController {
   async getMe(@Req() req: FastifyRequest) {
     const authUser = extractAuthUser(req.headers["authorization"]);
     const user = await this.authService.getMe(authUser.sub);
+
+    return {
+      success: true,
+      data: user,
+      meta: { timestamp: new Date().toISOString() },
+    };
+  }
+
+  /**
+   * PATCH /api/v1/auth/me
+   * Обновление имени, фамилии и телефона текущего авторизованного пользователя
+   */
+  @Patch("me")
+  @HttpCode(HttpStatus.OK)
+  async updateMe(@Body() body: unknown, @Req() req: FastifyRequest) {
+    this.checkOrigin(req);
+    const authUser = extractAuthUser(req.headers["authorization"]);
+    const user = await this.authService.updateProfile(authUser.sub, body);
 
     return {
       success: true,

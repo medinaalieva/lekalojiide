@@ -20,14 +20,87 @@ import {
   ExternalLink,
   LogOut,
   ShieldCheck,
+  Edit3,
+  Check,
+  X,
 } from "lucide-react";
 
 export default function CabinetPage() {
   const router = useRouter();
-  const { user, logout, isLoading: authLoading } = useAuth();
+  const { user, logout, refreshUser, isLoading: authLoading } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
   const [returnOrderNumber, setReturnOrderNumber] = useState<string | null>(null);
+
+  // Profile editing state
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileMessage, setProfileMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  // Order payment retry state
+  const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
+  const [orderActionError, setOrderActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      setFirstName(user.firstName || "");
+      setLastName(user.lastName || "");
+      setPhone(user.phone || "");
+    }
+  }, [user]);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    setProfileMessage(null);
+    try {
+      await api.patch("/api/v1/auth/me", {
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        phone: phone.trim(),
+      });
+      await refreshUser();
+      setIsEditingProfile(false);
+      setProfileMessage({ type: "success", text: "Контактные данные профиля обновлены." });
+    } catch (err: any) {
+      setProfileMessage({
+        type: "error",
+        text: err?.message || "Не удалось обновить профиль. Проверьте введённые данные.",
+      });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleRetryPayment = async (orderId: string) => {
+    setPayingOrderId(orderId);
+    setOrderActionError(null);
+    try {
+      const res = await api.post<{
+        success: boolean;
+        data: { paymentUrl?: string; idempotencyKey?: string };
+      }>(`/api/v1/orders/${orderId}/payment`, { isRetry: true });
+
+      const paymentUrl = res.data?.paymentUrl;
+      if (paymentUrl) {
+        if (paymentUrl.includes("mock-gateway.example.kg")) {
+          const key = res.data?.idempotencyKey || orderId;
+          router.push(`/payment/mock/${encodeURIComponent(key)}?orderId=${encodeURIComponent(orderId)}`);
+          return;
+        }
+        window.location.href = paymentUrl;
+      }
+    } catch (err: any) {
+      setOrderActionError(
+        err?.message || "Онлайн-оплата временно недоступна. Попробуйте позже."
+      );
+    } finally {
+      setPayingOrderId(null);
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -150,39 +223,134 @@ export default function CabinetPage() {
         )}
 
         {/* Profile Header */}
-        <div className="bg-white p-6 sm:p-8 border border-atelier-border rounded-sm shadow-sm mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-center space-x-4">
-            <div className="w-14 h-14 bg-brand-100 rounded-full flex items-center justify-center text-brand-900">
-              <User className="w-7 h-7 stroke-[1.5]" />
+        <div className="bg-white p-6 sm:p-8 border border-atelier-border rounded-sm shadow-sm mb-8 space-y-5">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-center space-x-4">
+              <div className="w-14 h-14 bg-brand-100 rounded-full flex items-center justify-center text-brand-900">
+                <User className="w-7 h-7 stroke-[1.5]" />
+              </div>
+              <div>
+                <h1 className="font-serif text-2xl font-bold text-brand-950">
+                  {user.firstName ? `${user.firstName} ${user.lastName || ""}` : "Покупатель"}
+                </h1>
+                <p className="text-xs text-atelier-muted">{user.email}</p>
+                {user.phone && <p className="text-xs text-atelier-muted">{user.phone}</p>}
+              </div>
             </div>
-            <div>
-              <h1 className="font-serif text-2xl font-bold text-brand-950">
-                {user.firstName ? `${user.firstName} ${user.lastName || ""}` : "Покупатель"}
-              </h1>
-              <p className="text-xs text-atelier-muted">{user.email}</p>
-              {user.phone && <p className="text-xs text-atelier-muted">{user.phone}</p>}
+
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setIsEditingProfile((prev) => !prev);
+                  setProfileMessage(null);
+                }}
+              >
+                <Edit3 className="w-3.5 h-3.5 mr-1.5" />
+                {isEditingProfile ? "Скрыть форму" : "Профиль"}
+              </Button>
+              <Link href="/cabinet/library">
+                <Button size="sm">
+                  <BookOpen className="w-4 h-4 mr-1.5" />
+                  Мои выкройки
+                </Button>
+              </Link>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  logout();
+                  router.push("/");
+                }}
+              >
+                <LogOut className="w-4 h-4 mr-1.5 text-red-600" />
+                Выйти
+              </Button>
             </div>
           </div>
 
-          <div className="flex items-center space-x-3 w-full sm:w-auto">
-            <Link href="/cabinet/library">
-              <Button size="sm">
-                <BookOpen className="w-4 h-4 mr-1.5" />
-                Мои выкройки
-              </Button>
-            </Link>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                logout();
-                router.push("/");
-              }}
+          {profileMessage && (
+            <div
+              className={`p-3 rounded-sm text-xs flex items-center space-x-2 border ${
+                profileMessage.type === "success"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : "bg-red-50 border-red-200 text-red-800"
+              }`}
             >
-              <LogOut className="w-4 h-4 mr-1.5 text-red-600" />
-              Выйти
-            </Button>
-          </div>
+              {profileMessage.type === "success" ? (
+                <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              )}
+              <span>{profileMessage.text}</span>
+            </div>
+          )}
+
+          {isEditingProfile && (
+            <form
+              onSubmit={handleSaveProfile}
+              className="pt-4 border-t border-atelier-border/70 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
+            >
+              <div>
+                <label className="block text-[11px] font-medium text-brand-950 mb-1">
+                  Имя
+                </label>
+                <input
+                  type="text"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  placeholder="Имя"
+                  maxLength={100}
+                  className="w-full px-3 py-2 text-xs border border-atelier-border rounded-sm focus:outline-none focus:border-brand-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-brand-950 mb-1">
+                  Фамилия
+                </label>
+                <input
+                  type="text"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  placeholder="Фамилия"
+                  maxLength={100}
+                  className="w-full px-3 py-2 text-xs border border-atelier-border rounded-sm focus:outline-none focus:border-brand-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-brand-950 mb-1">
+                  Телефон
+                </label>
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+996 555 000 000"
+                  maxLength={50}
+                  className="w-full px-3 py-2 text-xs border border-atelier-border rounded-sm focus:outline-none focus:border-brand-900"
+                />
+              </div>
+              <div className="sm:col-span-3 flex items-center justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setIsEditingProfile(false);
+                    setFirstName(user.firstName || "");
+                    setLastName(user.lastName || "");
+                    setPhone(user.phone || "");
+                  }}
+                >
+                  <X className="w-3.5 h-3.5 mr-1" /> Отмена
+                </Button>
+                <Button type="submit" size="sm" isLoading={savingProfile} disabled={savingProfile}>
+                  <Check className="w-3.5 h-3.5 mr-1" /> Сохранить изменения
+                </Button>
+              </div>
+            </form>
+          )}
         </div>
 
         {/* Quick Nav Cards */}
@@ -237,6 +405,13 @@ export default function CabinetPage() {
               Список всех ваших заказов и их текущий платежный статус
             </p>
           </div>
+
+          {orderActionError && (
+            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-sm text-xs text-red-800 flex items-center space-x-2">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{orderActionError}</span>
+            </div>
+          )}
 
           {loadingOrders ? (
             <div className="space-y-4">
@@ -335,6 +510,19 @@ export default function CabinetPage() {
                           Скачать выкройки
                         </Button>
                       </Link>
+                    </div>
+                  )}
+                  {order.status === "PENDING" && (
+                    <div className="mt-4 pt-3 border-t border-atelier-border/50 flex justify-end">
+                      <Button
+                        size="sm"
+                        isLoading={payingOrderId === order.id}
+                        disabled={payingOrderId === order.id}
+                        onClick={() => handleRetryPayment(order.id)}
+                      >
+                        <CreditCard className="w-3.5 h-3.5 mr-1.5" />
+                        Перейти к оплате
+                      </Button>
                     </div>
                   )}
                 </div>
