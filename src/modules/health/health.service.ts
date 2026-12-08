@@ -52,9 +52,15 @@ export class HealthService {
     const timestamp = new Date().toISOString();
     const startMs = Date.now();
     const infrastructure = {
-      storageDriver: (process.env.STORAGE_DRIVER || "mock").toLowerCase(),
+      storageDriver: (
+        process.env.APP_STORAGE_DRIVER?.trim() ||
+        process.env.STORAGE_DRIVER?.trim() ||
+        "mock"
+      ).toLowerCase(),
       r2Configured: Boolean(
-        process.env.R2_ENDPOINT && process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY
+        (process.env.R2_ENDPOINT || process.env.R2_ACCOUNT_ID) &&
+          process.env.R2_ACCESS_KEY_ID &&
+          process.env.R2_SECRET_ACCESS_KEY
       ),
       paymentProvider: (
         process.env.PAYMENT_GATEWAY_PROVIDER ||

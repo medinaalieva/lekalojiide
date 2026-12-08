@@ -8,13 +8,25 @@ import { PrismaService } from "../../lib/prisma.service";
 
 const VALID_STORAGE_DRIVERS = ["r2", "s3", "mock"] as const;
 
+/**
+ * Разрешение имени драйвера хранилища с приоритетом APP_STORAGE_DRIVER
+ * (исключает коллизию с системной переменной STORAGE_DRIVER в Vercel/Buildah)
+ * и обратной совместимостью с STORAGE_DRIVER.
+ */
+export function resolveStorageDriverName(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const appDriver = env.APP_STORAGE_DRIVER?.toLowerCase().trim();
+  if (appDriver) return appDriver;
+  const legacyDriver = env.STORAGE_DRIVER?.toLowerCase().trim();
+  return legacyDriver || undefined;
+}
+
 export function resolveStorageService(
   mockStorage: MockStorageService,
   s3Storage: S3StorageService,
   r2Storage: R2StorageService,
   env: NodeJS.ProcessEnv = process.env
 ): IStorageService {
-  const rawDriver = env.STORAGE_DRIVER?.toLowerCase().trim();
+  const rawDriver = resolveStorageDriverName(env);
   // TASK 103: В Vercel Preview (VERCEL_ENV=preview) Dockerfile задаёт NODE_ENV=production,
   // но R2/S3 ключи могут быть не подключены. В реальном Production fail-closed остаётся строгим.
   const isStrictProd = env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview";
@@ -22,7 +34,7 @@ export function resolveStorageService(
   // TASK 53: Fail-closed защита от неподдерживаемых драйверов (например, 'vfs', 'local')
   if (rawDriver && !(VALID_STORAGE_DRIVERS as readonly string[]).includes(rawDriver)) {
     throw new Error(
-      `STORAGE_DRIVER_INVALID: Неподдерживаемое значение STORAGE_DRIVER="${rawDriver}". Разрешены: ${VALID_STORAGE_DRIVERS.join(", ")}.`
+      `STORAGE_DRIVER_INVALID: Неподдерживаемое значение APP_STORAGE_DRIVER/STORAGE_DRIVER="${rawDriver}". Разрешены: ${VALID_STORAGE_DRIVERS.join(", ")}.`
     );
   }
 

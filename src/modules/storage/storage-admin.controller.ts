@@ -205,7 +205,11 @@ export class StorageAdminController {
   }
 
   private getPatternBucket(): string {
-    const driver = process.env.STORAGE_DRIVER?.toLowerCase().trim();
+    const driver = (
+      process.env.APP_STORAGE_DRIVER?.trim() ||
+      process.env.STORAGE_DRIVER?.trim() ||
+      ""
+    ).toLowerCase();
     if (
       driver === "r2" ||
       (!driver && (process.env.R2_ENDPOINT || process.env.R2_ACCOUNT_ID) && process.env.R2_ACCESS_KEY_ID)
@@ -221,7 +225,11 @@ export class StorageAdminController {
   }
 
   private getImagesBucket(): string {
-    const driver = process.env.STORAGE_DRIVER?.toLowerCase().trim();
+    const driver = (
+      process.env.APP_STORAGE_DRIVER?.trim() ||
+      process.env.STORAGE_DRIVER?.trim() ||
+      ""
+    ).toLowerCase();
     if (
       driver === "r2" ||
       (!driver && (process.env.R2_ENDPOINT || process.env.R2_ACCOUNT_ID) && process.env.R2_ACCESS_KEY_ID)

@@ -1,41 +1,49 @@
 -- ============================================================================
 -- LEKALO ZHIIDE — STAGES 6 TO 15 RECONCILIATION (HomepageConfig + CAD Constructor)
 -- Generated via prisma migrate diff against Stage 15.5 schema (commit a6a4125)
--- with password_reset_tokens preservation (zero destructive table drops).
+-- with password_reset_tokens preservation (zero destructive table/column drops).
+-- TASK 109 (R-02): Hardened to be 100% idempotent on both fresh DBs and
+-- existing Production DBs (origin/main) that already have homepage_config,
+-- products promo/bundle columns, and updated purchase_entitlements indexes.
 -- ============================================================================
 
--- CreateEnum
-CREATE TYPE "ProjectStatus" AS ENUM ('DRAFT', 'IN_PROGRESS', 'NEEDS_REVIEW', 'APPROVED', 'PUBLISHED', 'ARCHIVED');
+-- CreateEnum (idempotent)
+DO $$
+BEGIN
+    CREATE TYPE "ProjectStatus" AS ENUM ('DRAFT', 'IN_PROGRESS', 'NEEDS_REVIEW', 'APPROVED', 'PUBLISHED', 'ARCHIVED');
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END
+$$;
 
--- AlterEnum
-ALTER TYPE "Role" ADD VALUE 'CONSTRUCTOR';
+-- AlterEnum (idempotent)
+ALTER TYPE "Role" ADD VALUE IF NOT EXISTS 'CONSTRUCTOR';
 
+-- DropForeignKey (idempotent)
+ALTER TABLE "product_models_3d" DROP CONSTRAINT IF EXISTS "product_models_3d_product_id_fkey";
 
--- DropForeignKey
-ALTER TABLE "product_models_3d" DROP CONSTRAINT "product_models_3d_product_id_fkey";
+-- DropForeignKey (idempotent)
+ALTER TABLE "product_models_3d" DROP CONSTRAINT IF EXISTS "product_models_3d_variant_id_fkey";
 
--- DropForeignKey
-ALTER TABLE "product_models_3d" DROP CONSTRAINT "product_models_3d_variant_id_fkey";
+-- DropForeignKey (idempotent)
+ALTER TABLE "product_technical_drawing_versions" DROP CONSTRAINT IF EXISTS "product_technical_drawing_versions_drawing_id_fkey";
 
--- DropForeignKey
-ALTER TABLE "product_technical_drawing_versions" DROP CONSTRAINT "product_technical_drawing_versions_drawing_id_fkey";
+-- DropForeignKey (idempotent)
+ALTER TABLE "product_technical_drawings" DROP CONSTRAINT IF EXISTS "product_technical_drawings_product_id_fkey";
 
--- DropForeignKey
-ALTER TABLE "product_technical_drawings" DROP CONSTRAINT "product_technical_drawings_product_id_fkey";
+-- DropIndex (idempotent)
+DROP INDEX IF EXISTS "idx_models_3d_product_id";
 
--- DropIndex
-DROP INDEX "idx_models_3d_product_id";
+-- DropIndex (idempotent)
+DROP INDEX IF EXISTS "idx_models_3d_variant_id";
 
--- DropIndex
-DROP INDEX "idx_models_3d_variant_id";
+-- DropIndex (idempotent)
+DROP INDEX IF EXISTS "idx_tech_drawings_product_id";
 
--- DropIndex
-DROP INDEX "idx_tech_drawings_product_id";
+-- DropIndex (idempotent — already replaced on origin/main)
+DROP INDEX IF EXISTS "purchase_entitlements_order_item_id_key";
 
--- DropIndex
-DROP INDEX "purchase_entitlements_order_item_id_key";
-
--- AlterTable
+-- AlterTable (DROP DEFAULT is natively idempotent in PostgreSQL)
 ALTER TABLE "product_models_3d" ALTER COLUMN "id" DROP DEFAULT;
 
 -- AlterTable
@@ -44,20 +52,20 @@ ALTER TABLE "product_technical_drawing_versions" ALTER COLUMN "id" DROP DEFAULT;
 -- AlterTable
 ALTER TABLE "product_technical_drawings" ALTER COLUMN "id" DROP DEFAULT;
 
--- AlterTable
-ALTER TABLE "products" ADD COLUMN     "bundle_price" DECIMAL(12,2),
-ADD COLUMN     "discount_price" DECIMAL(12,2),
-ADD COLUMN     "discount_until" TIMESTAMPTZ,
-ADD COLUMN     "has_bundle_option" BOOLEAN NOT NULL DEFAULT true,
-ADD COLUMN     "is_bestseller" BOOLEAN NOT NULL DEFAULT false,
-ADD COLUMN     "is_new" BOOLEAN NOT NULL DEFAULT false,
-ADD COLUMN     "is_popular" BOOLEAN NOT NULL DEFAULT false,
-ADD COLUMN     "technical_drawing_url" VARCHAR(1000),
-ADD COLUMN     "video_url" VARCHAR(1000);
+-- AlterTable (idempotent — all 9 columns may already exist on origin/main Production DB)
+ALTER TABLE "products"
+ADD COLUMN IF NOT EXISTS "bundle_price" DECIMAL(12,2),
+ADD COLUMN IF NOT EXISTS "discount_price" DECIMAL(12,2),
+ADD COLUMN IF NOT EXISTS "discount_until" TIMESTAMPTZ,
+ADD COLUMN IF NOT EXISTS "has_bundle_option" BOOLEAN NOT NULL DEFAULT true,
+ADD COLUMN IF NOT EXISTS "is_bestseller" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN IF NOT EXISTS "is_new" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN IF NOT EXISTS "is_popular" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN IF NOT EXISTS "technical_drawing_url" VARCHAR(1000),
+ADD COLUMN IF NOT EXISTS "video_url" VARCHAR(1000);
 
-
--- CreateTable
-CREATE TABLE "homepage_config" (
+-- CreateTable (idempotent — preserves existing rows in Production homepage_config)
+CREATE TABLE IF NOT EXISTS "homepage_config" (
     "id" VARCHAR(50) NOT NULL,
     "data" JSONB NOT NULL,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -67,7 +75,7 @@ CREATE TABLE "homepage_config" (
 );
 
 -- CreateTable
-CREATE TABLE "garment_projects" (
+CREATE TABLE IF NOT EXISTS "garment_projects" (
     "id" UUID NOT NULL,
     "title" VARCHAR(255) NOT NULL,
     "slug" VARCHAR(255) NOT NULL,
@@ -88,7 +96,7 @@ CREATE TABLE "garment_projects" (
 );
 
 -- CreateTable
-CREATE TABLE "pattern_pieces" (
+CREATE TABLE IF NOT EXISTS "pattern_pieces" (
     "id" UUID NOT NULL,
     "project_id" UUID NOT NULL,
     "name" VARCHAR(150) NOT NULL,
@@ -108,7 +116,7 @@ CREATE TABLE "pattern_pieces" (
 );
 
 -- CreateTable
-CREATE TABLE "pattern_templates" (
+CREATE TABLE IF NOT EXISTS "pattern_templates" (
     "id" UUID NOT NULL,
     "title" VARCHAR(255) NOT NULL,
     "category" VARCHAR(100) NOT NULL,
@@ -125,7 +133,7 @@ CREATE TABLE "pattern_templates" (
 );
 
 -- CreateTable
-CREATE TABLE "seam_connections" (
+CREATE TABLE IF NOT EXISTS "seam_connections" (
     "id" UUID NOT NULL,
     "project_id" UUID NOT NULL,
     "name" VARCHAR(150) NOT NULL,
@@ -148,7 +156,7 @@ CREATE TABLE "seam_connections" (
 );
 
 -- CreateTable
-CREATE TABLE "grading_rules" (
+CREATE TABLE IF NOT EXISTS "grading_rules" (
     "id" UUID NOT NULL,
     "project_id" UUID NOT NULL,
     "piece_id" UUID NOT NULL,
@@ -173,7 +181,7 @@ CREATE TABLE "grading_rules" (
 );
 
 -- CreateTable
-CREATE TABLE "graded_piece_revisions" (
+CREATE TABLE IF NOT EXISTS "graded_piece_revisions" (
     "id" UUID NOT NULL,
     "project_id" UUID NOT NULL,
     "piece_id" UUID NOT NULL,
@@ -196,7 +204,7 @@ CREATE TABLE "graded_piece_revisions" (
 );
 
 -- CreateTable
-CREATE TABLE "raw_pattern_assets" (
+CREATE TABLE IF NOT EXISTS "raw_pattern_assets" (
     "id" UUID NOT NULL,
     "project_id" UUID NOT NULL,
     "original_file_name" VARCHAR(255) NOT NULL,
@@ -219,7 +227,7 @@ CREATE TABLE "raw_pattern_assets" (
 );
 
 -- CreateTable
-CREATE TABLE "physical_calibration_records" (
+CREATE TABLE IF NOT EXISTS "physical_calibration_records" (
     "id" UUID NOT NULL,
     "project_id" UUID NOT NULL,
     "variant_id" UUID,
@@ -241,7 +249,7 @@ CREATE TABLE "physical_calibration_records" (
 );
 
 -- CreateTable
-CREATE TABLE "fabric_materials" (
+CREATE TABLE IF NOT EXISTS "fabric_materials" (
     "id" UUID NOT NULL,
     "name" VARCHAR(150) NOT NULL,
     "composition" VARCHAR(255),
@@ -261,7 +269,7 @@ CREATE TABLE "fabric_materials" (
 );
 
 -- CreateTable
-CREATE TABLE "avatar_profiles" (
+CREATE TABLE IF NOT EXISTS "avatar_profiles" (
     "id" UUID NOT NULL,
     "name" VARCHAR(150) NOT NULL,
     "gender" VARCHAR(30) NOT NULL DEFAULT 'FEMALE',
@@ -279,7 +287,7 @@ CREATE TABLE "avatar_profiles" (
 );
 
 -- CreateTable
-CREATE TABLE "simulation_runs" (
+CREATE TABLE IF NOT EXISTS "simulation_runs" (
     "id" UUID NOT NULL,
     "project_id" UUID NOT NULL,
     "status" VARCHAR(50) NOT NULL DEFAULT 'PENDING',
@@ -301,7 +309,7 @@ CREATE TABLE "simulation_runs" (
 );
 
 -- CreateTable
-CREATE TABLE "constructor_audit_logs" (
+CREATE TABLE IF NOT EXISTS "constructor_audit_logs" (
     "id" UUID NOT NULL,
     "project_id" UUID NOT NULL,
     "user_id" UUID,
@@ -312,66 +320,71 @@ CREATE TABLE "constructor_audit_logs" (
     CONSTRAINT "constructor_audit_logs_pkey" PRIMARY KEY ("id")
 );
 
--- CreateIndex
-CREATE UNIQUE INDEX "garment_projects_slug_key" ON "garment_projects"("slug");
+-- CreateIndex (idempotent)
+CREATE UNIQUE INDEX IF NOT EXISTS "garment_projects_slug_key" ON "garment_projects"("slug");
 
--- CreateIndex
-CREATE UNIQUE INDEX "graded_piece_revisions_piece_id_size_code_height_code_key" ON "graded_piece_revisions"("piece_id", "size_code", "height_code");
+-- CreateIndex (idempotent)
+CREATE UNIQUE INDEX IF NOT EXISTS "graded_piece_revisions_piece_id_size_code_height_code_key" ON "graded_piece_revisions"("piece_id", "size_code", "height_code");
 
--- CreateIndex
-CREATE UNIQUE INDEX "fabric_materials_name_key" ON "fabric_materials"("name");
+-- CreateIndex (idempotent)
+CREATE UNIQUE INDEX IF NOT EXISTS "fabric_materials_name_key" ON "fabric_materials"("name");
 
--- CreateIndex
-CREATE INDEX "purchase_entitlements_order_item_id_idx" ON "purchase_entitlements"("order_item_id");
+-- CreateIndex (idempotent — may already exist on origin/main)
+CREATE INDEX IF NOT EXISTS "purchase_entitlements_order_item_id_idx" ON "purchase_entitlements"("order_item_id");
 
--- CreateIndex
-CREATE UNIQUE INDEX "purchase_entitlements_user_id_variant_id_key" ON "purchase_entitlements"("user_id", "variant_id");
+-- CreateIndex (idempotent — may already exist on origin/main)
+CREATE UNIQUE INDEX IF NOT EXISTS "purchase_entitlements_user_id_variant_id_key" ON "purchase_entitlements"("user_id", "variant_id");
 
--- AddForeignKey
-ALTER TABLE "product_technical_drawings" ADD CONSTRAINT "product_technical_drawings_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "product_technical_drawing_versions" ADD CONSTRAINT "product_technical_drawing_versions_drawing_id_fkey" FOREIGN KEY ("drawing_id") REFERENCES "product_technical_drawings"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "product_models_3d" ADD CONSTRAINT "product_models_3d_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "product_models_3d" ADD CONSTRAINT "product_models_3d_variant_id_fkey" FOREIGN KEY ("variant_id") REFERENCES "product_variants"("id") ON DELETE SET NULL ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "garment_projects" ADD CONSTRAINT "garment_projects_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE SET NULL ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "garment_projects" ADD CONSTRAINT "garment_projects_author_id_fkey" FOREIGN KEY ("author_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "pattern_pieces" ADD CONSTRAINT "pattern_pieces_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "seam_connections" ADD CONSTRAINT "seam_connections_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "grading_rules" ADD CONSTRAINT "grading_rules_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "grading_rules" ADD CONSTRAINT "grading_rules_piece_id_fkey" FOREIGN KEY ("piece_id") REFERENCES "pattern_pieces"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "graded_piece_revisions" ADD CONSTRAINT "graded_piece_revisions_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "graded_piece_revisions" ADD CONSTRAINT "graded_piece_revisions_piece_id_fkey" FOREIGN KEY ("piece_id") REFERENCES "pattern_pieces"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "raw_pattern_assets" ADD CONSTRAINT "raw_pattern_assets_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "physical_calibration_records" ADD CONSTRAINT "physical_calibration_records_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "simulation_runs" ADD CONSTRAINT "simulation_runs_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "constructor_audit_logs" ADD CONSTRAINT "constructor_audit_logs_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
+-- AddForeignKey (idempotent, schema-scoped)
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'product_technical_drawings_product_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "product_technical_drawings" ADD CONSTRAINT "product_technical_drawings_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'product_technical_drawing_versions_drawing_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "product_technical_drawing_versions" ADD CONSTRAINT "product_technical_drawing_versions_drawing_id_fkey" FOREIGN KEY ("drawing_id") REFERENCES "product_technical_drawings"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'product_models_3d_product_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "product_models_3d" ADD CONSTRAINT "product_models_3d_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'product_models_3d_variant_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "product_models_3d" ADD CONSTRAINT "product_models_3d_variant_id_fkey" FOREIGN KEY ("variant_id") REFERENCES "product_variants"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'garment_projects_product_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "garment_projects" ADD CONSTRAINT "garment_projects_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'garment_projects_author_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "garment_projects" ADD CONSTRAINT "garment_projects_author_id_fkey" FOREIGN KEY ("author_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pattern_pieces_project_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "pattern_pieces" ADD CONSTRAINT "pattern_pieces_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'seam_connections_project_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "seam_connections" ADD CONSTRAINT "seam_connections_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'grading_rules_project_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "grading_rules" ADD CONSTRAINT "grading_rules_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'grading_rules_piece_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "grading_rules" ADD CONSTRAINT "grading_rules_piece_id_fkey" FOREIGN KEY ("piece_id") REFERENCES "pattern_pieces"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'graded_piece_revisions_project_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "graded_piece_revisions" ADD CONSTRAINT "graded_piece_revisions_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'graded_piece_revisions_piece_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "graded_piece_revisions" ADD CONSTRAINT "graded_piece_revisions_piece_id_fkey" FOREIGN KEY ("piece_id") REFERENCES "pattern_pieces"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'raw_pattern_assets_project_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "raw_pattern_assets" ADD CONSTRAINT "raw_pattern_assets_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'physical_calibration_records_project_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "physical_calibration_records" ADD CONSTRAINT "physical_calibration_records_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'simulation_runs_project_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "simulation_runs" ADD CONSTRAINT "simulation_runs_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'constructor_audit_logs_project_id_fkey' AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE "constructor_audit_logs" ADD CONSTRAINT "constructor_audit_logs_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "garment_projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+END
+$$;

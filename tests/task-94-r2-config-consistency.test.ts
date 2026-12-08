@@ -6,7 +6,11 @@ import {
   validateR2Config,
   R2_ENV_CANONICAL_ALIASES,
 } from "../src/config/r2.config";
-import { resolveStorageService } from "../src/modules/storage/storage.module";
+import {
+  resolveStorageDriverName,
+  resolveStorageService,
+} from "../src/modules/storage/storage.module";
+import { StorageAdminController } from "../src/modules/storage/storage-admin.controller";
 import { MockStorageService } from "../src/modules/storage/mock-storage.service";
 import { S3StorageService } from "../src/modules/storage/s3-storage.service";
 import { R2StorageService } from "../src/modules/storage/r2-storage.service";
@@ -210,6 +214,84 @@ async function main() {
             false,
             `${filename} must not assign legacy R2_BUCKET_IMAGES= as active key`
           );
+        }
+      },
+    },
+    {
+      name: "8. R-01: APP_STORAGE_DRIVER takes priority over STORAGE_DRIVER, avoids Buildah collision, and preserves fallback",
+      fn: () => {
+        // Priority: APP_STORAGE_DRIVER overrides legacy STORAGE_DRIVER (including Buildah 'vfs')
+        assert.equal(
+          resolveStorageDriverName({ APP_STORAGE_DRIVER: "r2", STORAGE_DRIVER: "vfs" }),
+          "r2"
+        );
+        assert.equal(
+          resolveStorageDriverName({ APP_STORAGE_DRIVER: "  R2  ", STORAGE_DRIVER: "s3" }),
+          "r2"
+        );
+        // Blank APP_STORAGE_DRIVER falls back to STORAGE_DRIVER
+        assert.equal(
+          resolveStorageDriverName({ APP_STORAGE_DRIVER: "   ", STORAGE_DRIVER: "s3" }),
+          "s3"
+        );
+        // Unset both returns undefined
+        assert.equal(resolveStorageDriverName({}), undefined);
+
+        // Production R2 works with APP_STORAGE_DRIVER=r2 alone (STORAGE_DRIVER unset)
+        const prodR2Env: NodeJS.ProcessEnv = {
+          NODE_ENV: "production",
+          APP_STORAGE_DRIVER: "r2",
+          R2_ENDPOINT: "https://acc123.r2.cloudflarestorage.com",
+          R2_ACCESS_KEY_ID: "prod_key",
+          R2_SECRET_ACCESS_KEY: "prod_secret",
+          R2_PATTERN_BUCKET: "lekalo-patterns-prod",
+          R2_IMAGES_BUCKET: "lekalo-images-prod",
+          R2_PUBLIC_IMAGES_URL: "https://cdn.lekalozhiide.kg",
+        };
+        const fakeR2 = {
+          validateStartupConfig: () => {
+            const v = validateR2Config(prodR2Env);
+            if (!v.isValid) throw new Error("R2_CONFIG_INVALID");
+          },
+        } as any;
+        assert.equal(resolveStorageService(mockStorage, s3Storage, fakeR2, prodR2Env), fakeR2);
+
+        // Production R2 also succeeds if APP_STORAGE_DRIVER=r2 even when Buildah sets STORAGE_DRIVER=vfs
+        const mixedEnv: NodeJS.ProcessEnv = { ...prodR2Env, STORAGE_DRIVER: "vfs" };
+        assert.equal(resolveStorageService(mockStorage, s3Storage, fakeR2, mixedEnv), fakeR2);
+
+        // Fail-closed: invalid APP_STORAGE_DRIVER throws STORAGE_DRIVER_INVALID
+        assert.throws(
+          () =>
+            resolveStorageService(mockStorage, s3Storage, r2Storage, {
+              NODE_ENV: "production",
+              APP_STORAGE_DRIVER: "vfs",
+            }),
+          /STORAGE_DRIVER_INVALID/
+        );
+
+        // StorageAdminController honors APP_STORAGE_DRIVER over STORAGE_DRIVER
+        const ctrl = new StorageAdminController(mockStorage, { client: {} } as any);
+        const prevApp = process.env.APP_STORAGE_DRIVER;
+        const prevLegacy = process.env.STORAGE_DRIVER;
+        const prevPat = process.env.R2_PATTERN_BUCKET;
+        const prevImg = process.env.R2_IMAGES_BUCKET;
+        try {
+          process.env.APP_STORAGE_DRIVER = "r2";
+          process.env.STORAGE_DRIVER = "s3";
+          process.env.R2_PATTERN_BUCKET = "prod-r2-patterns";
+          process.env.R2_IMAGES_BUCKET = "prod-r2-images";
+          assert.equal((ctrl as any).getPatternBucket(), "prod-r2-patterns");
+          assert.equal((ctrl as any).getImagesBucket(), "prod-r2-images");
+        } finally {
+          if (prevApp === undefined) delete process.env.APP_STORAGE_DRIVER;
+          else process.env.APP_STORAGE_DRIVER = prevApp;
+          if (prevLegacy === undefined) delete process.env.STORAGE_DRIVER;
+          else process.env.STORAGE_DRIVER = prevLegacy;
+          if (prevPat === undefined) delete process.env.R2_PATTERN_BUCKET;
+          else process.env.R2_PATTERN_BUCKET = prevPat;
+          if (prevImg === undefined) delete process.env.R2_IMAGES_BUCKET;
+          else process.env.R2_IMAGES_BUCKET = prevImg;
         }
       },
     },
