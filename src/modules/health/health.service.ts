@@ -105,18 +105,4 @@ export class HealthService {
       };
     }
   }
-
-  /**
-   * Временная read-only диагностика имени текущей БД (используется только в Vercel Preview).
-   * Выполняет исключительно SELECT current_database() и возвращает только databaseName.
-   */
-  async getCurrentDatabaseName(): Promise<{ databaseName: string }> {
-    const rows = await this.prismaService.client.$queryRaw<
-      Array<{ database_name: string }>
-    >`SELECT current_database() AS database_name`;
-
-    return {
-      databaseName: rows[0]?.database_name || "unknown",
-    };
-  }
 }
