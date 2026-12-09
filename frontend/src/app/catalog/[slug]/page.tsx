@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import ProductDetailView from "./ProductDetailView";
 import { Product } from "../../../types";
 import { LEGAL_CONFIG } from "../../../config/legal";
+import { resolvePublicSiteUrl } from "../../../lib/site-url";
 
 export const dynamic = "force-dynamic";
 
@@ -72,13 +73,7 @@ async function getProduct(slug: string): Promise<ProductFetchResult> {
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    (process.env.VERCEL_PROJECT_PRODUCTION_URL
-      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-      : process.env.VERCEL_URL
-      ? `https://${process.env.VERCEL_URL}`
-      : "https://lekalojiide.vercel.app");
+  const siteUrl = resolvePublicSiteUrl();
 
   const result = await getProduct(params.slug);
 
@@ -89,6 +84,18 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       product.shortDescription ||
       product.description?.slice(0, 160) ||
       `Электронная выкройка одежды в формате PDF для печати на бытовом принтере и плоттере от профессионального конструктора ${LEGAL_CONFIG.brandName}.`;
+    const coverObj = product.images?.find(
+      (img) => typeof img !== "string" && Boolean(img.isCover)
+    );
+    const firstImg = product.images?.[0];
+    const coverImage =
+      product.coverImage ||
+      (coverObj && typeof coverObj !== "string" ? coverObj.imageUrl : undefined) ||
+      (typeof firstImg === "string" ? firstImg : firstImg?.imageUrl);
+    const ogImages =
+      coverImage && /^https:\/\//i.test(coverImage)
+        ? [{ url: coverImage, alt: product.title }]
+        : undefined;
 
     return {
       title,
@@ -103,11 +110,13 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
         siteName: LEGAL_CONFIG.brandName,
         locale: "ru_RU",
         type: "website",
+        ...(ogImages ? { images: ogImages } : {}),
       },
       twitter: {
         card: "summary_large_image",
         title,
         description,
+        ...(ogImages ? { images: ogImages.map((i) => i.url) } : {}),
       },
     };
   }

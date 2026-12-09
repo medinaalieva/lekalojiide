@@ -32,9 +32,10 @@
 1. **Автоматический CORS/CSRF для собственного домена (`src/config/http.config.ts`):**
    - `getAllowedOrigins()` теперь автоматически подхватывает домены из `FRONTEND_URL`, `NEXT_PUBLIC_SITE_URL` и `VERCEL_PROJECT_PRODUCTION_URL`.
    - Для любого собственного HTTPS-домена автоматически разрешается парная связка `apex ↔ www` (`https://<домен>` и `https://www.<домен>`), сохраняя строгий запрет `*` и `localhost`/`127.0.0.1` в `NODE_ENV=production`.
-2. **Единый канонический URL фронтенда (`frontend/src/lib/site-url.ts`):**
-   - Подключён в `frontend/src/app/layout.tsx` (`metadataBase`, `openGraph.url`), `frontend/src/app/robots.ts` (`sitemap`) и `frontend/src/app/sitemap.ts`.
+2. **Единый канонический URL фронтенда и OpenGraph (`frontend/src/lib/site-url.ts`):**
+   - Подключён в `frontend/src/app/layout.tsx` (`metadataBase`, `openGraph.url`), `frontend/src/app/robots.ts` (`sitemap`), `frontend/src/app/sitemap.ts` и `frontend/src/app/catalog/[slug]/page.tsx` (включая `alternates.canonical` и `openGraph.images` с обложкой товара).
    - Нормализует протокол `https://`, удаляет завершающие `/` (устраняя риск `//sitemap.xml`) и блокирует `localhost` в production/Vercel.
+   - Добавлен брендированный React Error Boundary (`frontend/src/app/error.tsx`) на русском языке без утечки stack trace — при любом клиентском сбое пользователь видит аккуратный экран с кнопками «Повторить попытку» и «На главную» (в паре с `not-found.tsx`).
 3. **Заголовки безопасности (`frontend/next.config.js`):** доменно-независимые (`HSTS`, `frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`) — дополнительных правок при смене домена не требуют.
 4. **Фактический статус в Vercel (read-only):** сейчас подключён только `lekalojiide.vercel.app`. После покупки/выбора домена владелице достаточно добавить его в Vercel (`Settings → Domains`), прописать DNS у регистратора (`A` / `CNAME` по инструкции Vercel) и задать `NEXT_PUBLIC_SITE_URL=https://<домен>` и `FRONTEND_URL=https://<домен>`.
 
@@ -143,9 +144,20 @@ Production, Production DB, Production Environment Variables, ветка `main` (
 
 ---
 
-## 9. ВЕТКА, КОММИТ И PREVIEW
+## 9. ВЕТКА, КОММИТ, PREVIEW И ГОТОВНОСТЬ К ПУБЛИКАЦИИ
 
 - **Рабочая ветка:** `adilet/site-design`
 - **Production `origin/main` (не изменялась):** `11856e2f6f5c09e1019bb8bea7bc68672e4a0e87`
 - **Preview URL:** https://lekalojiide-git-adilet-site-design-medinaalievait-1908.vercel.app
-- *(Точный SHA финального коммита и ID нового Preview Deployment со статусом `Ready` и флагом `mailCustomDomainConfigured` подтверждаются сразу после push.)*
+- **Статус публикации Production:** **ОЖИДАЕТ ПОДТВЕРЖДЕНИЯ ВЛАДЕЛИЦЫ** *(сайт НЕ опубликован в Production; публикация, миграции Production DB, обновление Production Env и merge PR #1 выполнятся только после явного подтверждения владелицы).*
+
+### Чёткая последовательность безопасного переноса в Production (после подтверждения)
+1. **Резервная копия Neon (`empty-recipe-19118790`):** создать страховочную ветку `backup-pre-prod-launch-20261209` от `production` (дополнительно к 6-часовому PITR тарифа Free).
+2. **Миграции `production → neondb`:** read-only предпроверка (`duplicate_entitlement_groups = 0`), при необходимости `prisma migrate resolve --applied 0_init`, затем однократный `prisma migrate deploy` (11/11 аддитивных миграций без `DROP`) и проверка сохранности данных.
+3. **Production Environment Variables (Vercel — только недостающие, существующие секреты БД/JWT/S3 не меняются):**
+   - `APP_STORAGE_DRIVER=s3`
+   - `PAYMENT_GATEWAY=DISABLED` *(обязательно для запуска бэкенда в строгом Production без подключения банка — без этой переменной контейнер завершит старт fail-closed с `PAYMENT_GATEWAY_UNCONFIGURED_IN_PRODUCTION`; платёжный код не меняется)*
+   - *(опционально при желании сразу включить почту)* `RESEND_API_KEY`, `MAIL_FROM`, `FRONTEND_URL=https://lekalojiide.vercel.app`
+4. **Merge PR #1 (`adilet/site-design` → `main`) и Production Deploy** в Vercel до статуса `Ready`.
+5. **Пост-деплой проверка Production (`https://lekalojiide.vercel.app`):** `/health/ready`, `/`, `/catalog`, `/catalog/plat-e-midi-aida-s-zapakhom`, фото, `/login`, `/register`, `/cabinet`, `/contacts`, `/robots.txt`, `/sitemap.xml`, `0` ошибок консоли и `0` HTTP `5xx`.
+6. **План отката:** Instant Rollback в Vercel на `11856e2` + при необходимости восстановление Neon из `backup-pre-prod-launch-20261209` (потеря данных = 0).
