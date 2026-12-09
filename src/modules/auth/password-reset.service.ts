@@ -17,7 +17,74 @@ import {
   ForbiddenError,
   UnprocessableEntityError,
 } from "../../utils/errors";
+import { isAllowedOrigin } from "../../config/http.config";
 import { prisma as defaultPrisma } from "../../lib/prisma";
+
+function isLocalhostUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
+function normalizeHttpOrigin(raw?: string): string | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Разрешение корректного базового URL фронтенда для ссылки сброса пароля.
+ * В Preview/Production никогда не откатывается на http://localhost:3001.
+ */
+export function resolvePasswordResetBaseUrl(
+  requestOrigin?: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const isProd = env.NODE_ENV === "production";
+
+  for (const explicit of [env.FRONTEND_URL, env.NEXT_PUBLIC_SITE_URL]) {
+    const normalized = normalizeHttpOrigin(explicit);
+    if (normalized && (!isProd || !isLocalhostUrl(normalized))) {
+      return normalized;
+    }
+  }
+
+  const normalizedOrigin = normalizeHttpOrigin(requestOrigin);
+  if (normalizedOrigin && isAllowedOrigin(normalizedOrigin, env)) {
+    return normalizedOrigin;
+  }
+
+  if (env.VERCEL_ENV === "preview") {
+    const previewHost = (env.VERCEL_BRANCH_URL || env.VERCEL_URL || "")
+      .trim()
+      .replace(/^https?:\/\//, "")
+      .replace(/\/+$/, "");
+    if (previewHost) {
+      return `https://${previewHost}`;
+    }
+  }
+
+  const vercelHost = (env.VERCEL_PROJECT_PRODUCTION_URL || env.VERCEL_URL || "")
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  if (vercelHost) {
+    return `https://${vercelHost}`;
+  }
+
+  return isProd ? "https://lekalojiide.vercel.app" : "http://localhost:3001";
+}
 
 export interface PasswordResetTokenRecord {
   id: string;
@@ -63,7 +130,8 @@ export class PasswordResetService {
    */
   async requestReset(
     rawDto: unknown,
-    ipAddress?: string
+    ipAddress?: string,
+    requestOrigin?: string
   ): Promise<{ message: string; debugToken?: string }> {
     const parseRes = ForgotPasswordDtoSchema.safeParse(rawDto);
     if (!parseRes.success) {
@@ -133,16 +201,26 @@ export class PasswordResetService {
       // Игнорируем ошибку, если таблица еще не создана миграцией
     }
 
-    // Формирование защищённой frontend-ссылки для сброса (FRONTEND_URL > NEXT_PUBLIC_SITE_URL)
-    const baseUrl = (
-      process.env.FRONTEND_URL ||
-      process.env.NEXT_PUBLIC_SITE_URL ||
-      "http://localhost:3001"
-    ).replace(/\/+$/, "");
+    // Формирование защищённой frontend-ссылки для сброса (без отката на localhost в Preview/Production)
+    const baseUrl = resolvePasswordResetBaseUrl(requestOrigin);
     const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
 
     // Отправка письма (в production через ResendMailService, в dev/test через ConsoleMailService)
-    await this.mailService.sendPasswordResetEmail(user.email, resetUrl);
+    try {
+      await this.mailService.sendPasswordResetEmail(user.email, resetUrl);
+    } catch (mailErr) {
+      // Откатываем неотправленный токен, чтобы при сбое почтового сервиса не копились "висящие" токены
+      this.tokenStore.delete(tokenHash);
+      try {
+        await (this.prisma as any).$executeRawUnsafe(
+          `DELETE FROM password_reset_tokens WHERE token_hash = $1`,
+          tokenHash
+        );
+      } catch {
+        // Игнорируем ошибку очистки при отсутствии таблицы
+      }
+      throw mailErr;
+    }
 
     return {
       message: standardSuccessMessage,
@@ -226,6 +304,38 @@ export class PasswordResetService {
       );
     }
 
+    // Атомарная пометка токена как использованного (защита от гонки и повторного использования)
+    let consumedInDb = false;
+    try {
+      const updatedCount: number = await (this.prisma as any).$executeRawUnsafe(
+        `UPDATE password_reset_tokens
+         SET is_used = true
+         WHERE token_hash = $1 AND is_used = false AND expires_at > NOW()`,
+        tokenHash
+      );
+      consumedInDb = true;
+      if (typeof updatedCount === "number" && updatedCount === 0 && !this.tokenStore.has(tokenHash)) {
+        throw new BadRequestError(
+          "TOKEN_ALREADY_USED",
+          "Эта ссылка для сброса пароля уже была использована или устарела"
+        );
+      }
+    } catch (dbErr) {
+      if (dbErr instanceof BadRequestError) {
+        throw dbErr;
+      }
+      // Таблица еще не существует в локальном mock-окружении
+    }
+
+    if (tokenRecord.isUsed && !consumedInDb) {
+      throw new BadRequestError(
+        "TOKEN_ALREADY_USED",
+        "Эта ссылка для сброса пароля уже была использована"
+      );
+    }
+    tokenRecord.isUsed = true;
+    this.tokenStore.set(tokenHash, tokenRecord);
+
     // Хэширование нового пароля с помощью Argon2id
     const newPasswordHash = await hashPassword(newPassword);
 
@@ -237,19 +347,6 @@ export class PasswordResetService {
         updatedAt: new Date(),
       },
     });
-
-    // Пометка токена как использованного (одноразовость)
-    tokenRecord.isUsed = true;
-    this.tokenStore.set(tokenHash, tokenRecord);
-
-    try {
-      await (this.prisma as any).$executeRawUnsafe(
-        `UPDATE password_reset_tokens SET is_used = true WHERE token_hash = $1`,
-        tokenHash
-      );
-    } catch {
-      // Игнорируем
-    }
 
     // Обязательная инвалидация всех существующих сессий и Refresh-токенов
     await this.authService.logoutAll(user.id);

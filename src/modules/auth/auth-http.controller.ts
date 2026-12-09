@@ -50,7 +50,8 @@ export class AuthHttpController {
     @Req() req: FastifyRequest
   ) {
     this.checkOrigin(req);
-    const result = await this.resetService.requestReset(body, this.getIp(req));
+    const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    const result = await this.resetService.requestReset(body, this.getIp(req), requestOrigin);
     return {
       success: true,
       data: result,
