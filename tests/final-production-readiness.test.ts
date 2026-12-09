@@ -255,3 +255,37 @@ test("5. CatalogService.getProducts: excludes test/E2E ghost products in public 
     else process.env.NODE_ENV = prevNodeEnv;
   }
 });
+
+test("6. CatalogService.getProducts: resolves legacy category slug aliases (platya -> plate, bluzy -> bluzki-i-rubashki)", async () => {
+  const capturedWhere: any[] = [];
+  const fakePrisma: any = {
+    category: {
+      findUnique: async () => null,
+      findMany: async ({ where }: any) => {
+        const slugs: string[] = where?.slug?.in || [];
+        if (slugs.includes("plate")) {
+          return [{ id: "cat-plate-id", children: [{ id: "cat-plate-child" }] }];
+        }
+        if (slugs.includes("bluzki-i-rubashki")) {
+          return [{ id: "cat-bluzki-id", children: [] }];
+        }
+        return [];
+      },
+      findFirst: async () => null,
+    },
+    product: {
+      count: async ({ where }: any) => {
+        capturedWhere.push(where);
+        return 0;
+      },
+      findMany: async () => [],
+    },
+  };
+
+  const service = new CatalogService(undefined, fakePrisma);
+  await service.getProducts({ page: 1, limit: 12, sort: "newest", categorySlug: "platya" }, false);
+  await service.getProducts({ page: 1, limit: 12, sort: "newest", categorySlug: "bluzy" }, false);
+
+  assert.deepEqual(capturedWhere[0]?.categoryId?.in, ["cat-plate-id", "cat-plate-child"]);
+  assert.deepEqual(capturedWhere[1]?.categoryId?.in, ["cat-bluzki-id"]);
+});

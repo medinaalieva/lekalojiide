@@ -96,12 +96,12 @@ export interface HomepageConfigState {
 }
 
 const CATEGORIES_SHOWCASE = [
-  { title: "Платья и сарафаны", subtitle: "Базовые и вечерние силуэты", slug: "platya" },
+  { title: "Платья и сарафаны", subtitle: "Базовые и вечерние силуэты", slug: "plate" },
   { title: "Юбки", subtitle: "Прямые, трапеция, с запахом", slug: "yubki" },
-  { title: "Брюки и шорты", subtitle: "Точная посадка по талии", slug: "bryuki-shorty" },
-  { title: "Блузки и топы", subtitle: "Шёлк, хлопок и лён", slug: "bluzy" },
-  { title: "Жакеты и пальто", subtitle: "Верхняя одежда с подкладкой", slug: "zhakety-verkhnyaya-odezhda" },
-  { title: "Дом и спорт", subtitle: "Комфортные капсульные комплекты", slug: "domashnyaya-sportivnaya-odezhda" },
+  { title: "Брюки", subtitle: "Точная посадка по талии", slug: "bryuki" },
+  { title: "Блузки и рубашки", subtitle: "Шёлк, хлопок и лён", slug: "bluzki-i-rubashki" },
+  { title: "Жакеты и верхняя одежда", subtitle: "Верхняя одежда с подкладкой", slug: "zhakety-i-zhilety" },
+  { title: "Домашняя одежда", subtitle: "Комфортные капсульные комплекты", slug: "domashnyaya-odezhda" },
 ];
 
 const JOURNEY_STEPS = [

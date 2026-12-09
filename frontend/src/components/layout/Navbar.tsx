@@ -105,7 +105,7 @@ export function Navbar() {
 
   const navLinks = [
     { href: "/catalog", label: "Каталог", testId: "nav-catalog" },
-    { href: "/catalog?categorySlug=platya", label: "Платья", testId: "nav-dresses" },
+    { href: "/catalog?categorySlug=plate", label: "Платья", testId: "nav-dresses" },
     { href: "/catalog?isNew=true", label: "Новинки", testId: "nav-new" },
     { href: "/catalog?isBestseller=true", label: "Бестселлеры", testId: "nav-bestsellers" },
     { href: "/#how-it-works", label: "Как это работает", testId: "nav-how-it-works" },

@@ -231,28 +231,44 @@ export class CatalogService {
       }
     }
 
-    // 2. Фильтрация по категории
+    // 2. Фильтрация по категории (с поддержкой обратно-совместимых алиасов слагов)
     const catSlug = query.categorySlug || (query as any).category;
     if (catSlug) {
-      let category = await this.prisma.category.findUnique({
+      const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
+        platya: ["plate", "platya", "dresses"],
+        plate: ["plate", "platya", "dresses"],
+        "bryuki-shorty": ["bryuki", "shorty", "bryuki-shorty"],
+        bluzy: ["bluzki-i-rubashki", "topy", "bluzy"],
+        "zhakety-verkhnyaya-odezhda": ["zhakety-i-zhilety", "verkhnyaya-odezhda", "zhakety-verkhnyaya-odezhda"],
+        "domashnyaya-sportivnaya-odezhda": ["domashnyaya-odezhda", "sportivnaya-odezhda", "domashnyaya-sportivnaya-odezhda"],
+      };
+
+      const directCategory = await this.prisma.category.findUnique({
         where: { slug: catSlug },
         include: { children: { select: { id: true } } },
       });
 
-      // Alias fallback for dresses (platya <-> plate) or fuzzy title match
-      if (!category && (catSlug === "platya" || catSlug === "plate")) {
-        category = await this.prisma.category.findFirst({
-          where: {
-            OR: [
-              { slug: { in: ["platya", "plate", "dresses"] } },
-              { title: { contains: "плать", mode: "insensitive" } },
-            ],
-          },
-          include: { children: { select: { id: true } } },
-        });
+      let matchedCategories: Array<{ id: string; children: Array<{ id: string }> }> =
+        directCategory ? [directCategory] : [];
+
+      if (matchedCategories.length === 0) {
+        const aliasSlugs = CATEGORY_SLUG_ALIASES[catSlug];
+        if (aliasSlugs) {
+          matchedCategories = await this.prisma.category.findMany({
+            where: { slug: { in: aliasSlugs } },
+            include: { children: { select: { id: true } } },
+          });
+        }
+        if (matchedCategories.length === 0 && (catSlug === "platya" || catSlug === "plate")) {
+          const fuzzy = await this.prisma.category.findFirst({
+            where: { title: { contains: "плать", mode: "insensitive" } },
+            include: { children: { select: { id: true } } },
+          });
+          if (fuzzy) matchedCategories = [fuzzy];
+        }
       }
 
-      if (!category) {
+      if (matchedCategories.length === 0) {
         return {
           items: [],
           meta: {
@@ -266,7 +282,11 @@ export class CatalogService {
         };
       }
 
-      const categoryIds = [category.id, ...category.children.map((c: { id: string }) => c.id)];
+      const categoryIds = Array.from(
+        new Set(
+          matchedCategories.flatMap((c) => [c.id, ...c.children.map((ch: { id: string }) => ch.id)])
+        )
+      );
       where.categoryId = { in: categoryIds };
     } else if (query.categoryId) {
       const category = await this.prisma.category.findUnique({

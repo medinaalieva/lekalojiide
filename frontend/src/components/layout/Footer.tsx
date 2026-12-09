@@ -92,7 +92,7 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/catalog?categorySlug=platya" className="hover:text-brand-chocolate transition-colors">
+                <Link href="/catalog?categorySlug=plate" className="hover:text-brand-chocolate transition-colors">
                   Платья и сарафаны
                 </Link>
               </li>
@@ -102,18 +102,18 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/catalog?categorySlug=bryuki-shorty" className="hover:text-brand-chocolate transition-colors">
-                  Брюки и шорты
+                <Link href="/catalog?categorySlug=bryuki" className="hover:text-brand-chocolate transition-colors">
+                  Брюки
                 </Link>
               </li>
               <li>
-                <Link href="/catalog?categorySlug=bluzy" className="hover:text-brand-chocolate transition-colors">
-                  Блузки и топы
+                <Link href="/catalog?categorySlug=bluzki-i-rubashki" className="hover:text-brand-chocolate transition-colors">
+                  Блузки и рубашки
                 </Link>
               </li>
               <li>
-                <Link href="/catalog?categorySlug=zhakety-verkhnyaya-odezhda" className="hover:text-brand-chocolate transition-colors">
-                  Жакеты и пальто
+                <Link href="/catalog?categorySlug=zhakety-i-zhilety" className="hover:text-brand-chocolate transition-colors">
+                  Жакеты и жилеты
                 </Link>
               </li>
             </ul>

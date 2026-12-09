@@ -21,164 +21,77 @@ import {
   ChevronRight,
 } from "lucide-react";
 
-// Real genuine fallback products for offline/dev preview
-const FALLBACK_PRODUCTS: Product[] = [
-  {
-    id: "eea36d83-a7b8-4466-a855-699b7455aeae",
-    title: "Пальто оверсайз «Чолпон» (Лимитированная серия)",
-    slug: "palto-oversayz-cholpon",
-    description: "Двубортное пальто свободного кроя с цельнокроеным воротником, спущенной линией плеча и глубокими карманами в швах. Лекала включают припуски 1 см.",
-    basePrice: 550,
-    currentPrice: 550,
-    bundlePrice: 1400,
-    isNew: true,
-    isBestseller: true,
-    difficulty: "INTERMEDIATE",
-    category: { id: "c-1", name: "Жакеты и верхняя одежда", title: "Жакеты и пальто", slug: "zhakety-verkhnyaya-odezhda" } as any,
-    coverImage: "/images/products/palto-oversayz-cholpon-cover.jpg",
-    images: ["/images/products/palto-oversayz-cholpon-cover.jpg"],
-  },
-  {
-    id: "6bcf552c-626b-47fc-8202-b11932739a74",
-    title: "Рубашка оверсайз «Basic»",
-    slug: "rubashka-oversajz-basic",
-    description: "Универсальная хлопковая рубашка свободного силуэта со спущенным плечом и классическим воротником на стойке.",
-    basePrice: 400,
-    currentPrice: 400,
-    bundlePrice: 1100,
-    isNew: true,
-    difficulty: "BEGINNER",
-    category: { id: "c-2", name: "Блузы и топы", title: "Блузки и топы", slug: "bluzy" } as any,
-    coverImage: "/images/products/rubashka-oversajz-basic.jpg",
-    images: ["/images/products/rubashka-oversajz-basic.jpg"],
-  },
-  {
-    id: "f52d0cc9-07aa-48ee-bd2d-ce34cd8a413f",
-    title: "Блузка с запахом «Шёлк»",
-    slug: "bluzka-s-zapakhom-shyolk",
-    description: "Женственная блуза с V-образным вырезом, мягкими драпировками по талии и удлиненным поясом для завязывания.",
-    basePrice: 420,
-    currentPrice: 420,
-    bundlePrice: 1150,
-    isPopular: true,
-    difficulty: "INTERMEDIATE",
-    category: { id: "c-2", name: "Блузы и топы", title: "Блузки и топы", slug: "bluzy" } as any,
-    coverImage: "/images/products/bluzka-s-zapakhom-shyolk.jpg",
-    images: ["/images/products/bluzka-s-zapakhom-shyolk.jpg"],
-  },
-  {
-    id: "3001916a-33c6-4e51-942a-a09a53839033",
-    title: "Жакет «Шанель»",
-    slug: "zhaket-shanel",
-    description: "Прямой укороченный жакет из твида с круглым вырезом без воротника, накладными карманами и отделкой тесьмой.",
-    basePrice: 500,
-    currentPrice: 500,
-    bundlePrice: 1300,
-    isBestseller: true,
-    difficulty: "ADVANCED",
-    category: { id: "c-1", name: "Жакеты и верхняя одежда", title: "Жакеты и пальто", slug: "zhakety-verkhnyaya-odezhda" } as any,
-    coverImage: "/images/products/zhaket-shanel.jpg",
-    images: ["/images/products/zhaket-shanel.jpg"],
-  },
-  {
-    id: "3cbd43fb-389a-4042-a6ff-799bac0c7c09",
-    title: "Домашнее платье «Нежность»",
-    slug: "domashnee-plate-nezhnost",
-    description: "Лаконичное платье в бельевом стиле на тонких регулируемых бретелях. Идеальный крой по косой.",
-    basePrice: 380,
-    currentPrice: 380,
-    bundlePrice: 950,
-    isNew: true,
-    difficulty: "BEGINNER",
-    category: { id: "c-3", name: "Платья и сарафаны", title: "Платья и сарафаны", slug: "platya" } as any,
-    coverImage: "/images/products/domashnee-plate-nezhnost.jpg",
-    images: ["/images/products/domashnee-plate-nezhnost.jpg"],
-  },
-  {
-    id: "0519553a-6fe1-47f4-91f3-73ffd02701e1",
-    title: "Тренч «Классик»",
-    slug: "trench-klassik",
-    description: "Двубортный плащ с отлетной кокеткой, погонами, поясом с пряжкой и глубокими карманами с листочкой.",
-    basePrice: 580,
-    currentPrice: 580,
-    bundlePrice: 1500,
-    isBestseller: true,
-    difficulty: "ADVANCED",
-    category: { id: "c-1", name: "Жакеты и верхняя одежда", title: "Жакеты и пальто", slug: "zhakety-verkhnyaya-odezhda" } as any,
-    coverImage: "/images/products/trench-klassik.jpg",
-    images: ["/images/products/trench-klassik.jpg"],
-  },
-  {
-    id: "d43bf382-9871-4617-8b5a-40135bd65980",
-    title: "Пижамный комплект «Комфорт»",
-    slug: "pizhamnyj-komplekt-komfort",
-    description: "Уютный комплект из рубашки свободного силуэта на пуговицах с контрастным кантом и прямых брюк на эластичном поясе.",
-    basePrice: 450,
-    currentPrice: 450,
-    bundlePrice: 1200,
-    isPopular: true,
-    difficulty: "BEGINNER",
-    category: { id: "c-4", name: "Домашняя и спортивная одежда", title: "Домашняя одежда", slug: "domashnyaya-sportivnaya-odezhda" } as any,
-    coverImage: "/images/products/pizhamnyj-komplekt-komfort.jpg",
-    images: ["/images/products/pizhamnyj-komplekt-komfort.jpg"],
-  },
-  {
-    id: "e96e6550-6f1d-4894-b192-6198a826c92c",
-    title: "Спортивный костюм «Active»",
-    slug: "sportivnyj-kostyum-active",
-    description: "Костюм из плотного трикотажа: худи свободного кроя с двойным капюшоном и карманом-кенгуру, джоггеры с высокой посадкой.",
-    basePrice: 480,
-    currentPrice: 480,
-    bundlePrice: 1250,
-    isNew: true,
-    difficulty: "BEGINNER",
-    category: { id: "c-4", name: "Домашняя и спортивная одежда", title: "Спортивная одежда", slug: "domashnyaya-sportivnaya-odezhda" } as any,
-    coverImage: "/images/products/sportivnyj-kostyum-active.jpg",
-    images: ["/images/products/sportivnyj-kostyum-active.jpg"],
-  },
-];
-
 const DIFFICULTY_LABELS: Record<string, string> = {
   BEGINNER: "Для начинающих",
   INTERMEDIATE: "Средняя сложность",
   ADVANCED: "Продвинутый",
 };
 
+function parseCsvParam(val: string | null): string[] {
+  if (!val) return [];
+  return val
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parsePositivePage(val: string | null): number {
+  const n = parseInt(val || "1", 10);
+  return !isNaN(n) && n > 0 ? n : 1;
+}
+
 function CatalogContent() {
   const searchParams = useSearchParams();
 
-  // State
-  const [products, setProducts] = useState<Product[]>(FALLBACK_PRODUCTS);
+  // State — start empty/loading (no hardcoded demo FALLBACK_PRODUCTS flicker)
+  const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [filterMeta, setFilterMeta] = useState<FiltersType | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Search input with debounce
-  const [searchInput, setSearchInput] = useState<string>("");
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  // Initialize filters synchronously from URL searchParams to prevent an initial unfiltered race fetch
+  const initialSearch = searchParams?.get("search") || "";
+  const [searchInput, setSearchInput] = useState<string>(initialSearch);
+  const [searchQuery, setSearchQuery] = useState<string>(initialSearch);
 
-  // Filters state
-  const [selectedCategorySlug, setSelectedCategorySlug] = useState<string>("");
-  const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
-  const [selectedHeights, setSelectedHeights] = useState<string[]>([]);
-  const [selectedFormats, setSelectedFormats] = useState<string[]>([]);
-  const [selectedDifficulties, setSelectedDifficulties] = useState<string[]>([]);
-  const [isNewOnly, setIsNewOnly] = useState<boolean>(false);
-  const [isBestsellerOnly, setIsBestsellerOnly] = useState<boolean>(false);
-  const [hasDiscountOnly, setHasDiscountOnly] = useState<boolean>(false);
+  const [selectedCategorySlug, setSelectedCategorySlug] = useState<string>(
+    () => searchParams?.get("categorySlug") || searchParams?.get("category") || ""
+  );
+  const [selectedSizes, setSelectedSizes] = useState<string[]>(() =>
+    parseCsvParam(searchParams?.get("sizes") || searchParams?.get("size") || null)
+  );
+  const [selectedHeights, setSelectedHeights] = useState<string[]>(() =>
+    parseCsvParam(searchParams?.get("heights") || searchParams?.get("height") || null)
+  );
+  const [selectedFormats, setSelectedFormats] = useState<string[]>(() =>
+    parseCsvParam(searchParams?.get("formats") || searchParams?.get("format") || null)
+  );
+  const [selectedDifficulties, setSelectedDifficulties] = useState<string[]>(() =>
+    parseCsvParam(searchParams?.get("difficulty") || null)
+  );
+  const [isNewOnly, setIsNewOnly] = useState<boolean>(
+    () => searchParams?.get("isNew") === "true"
+  );
+  const [isBestsellerOnly, setIsBestsellerOnly] = useState<boolean>(
+    () => searchParams?.get("isBestseller") === "true"
+  );
+  const [hasDiscountOnly, setHasDiscountOnly] = useState<boolean>(
+    () => searchParams?.get("hasDiscount") === "true"
+  );
 
   // Sorting and pagination
-  const [sort, setSort] = useState<string>("newest");
-  const [page, setPage] = useState<number>(1);
+  const [sort, setSort] = useState<string>(() => searchParams?.get("sort") || "newest");
+  const [page, setPage] = useState<number>(() => parsePositivePage(searchParams?.get("page") || null));
   const [totalPages, setTotalPages] = useState<number>(1);
-  const [totalCount, setTotalCount] = useState<number>(FALLBACK_PRODUCTS.length);
+  const [totalCount, setTotalCount] = useState<number>(0);
 
   // Mobile drawer state
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
-  // Track last synchronized query string
-  const lastSyncedQsRef = useRef<string | null>(null);
+  // Track last synchronized query string & monotonic fetch sequence (prevents stale responses overwriting newer filters)
+  const lastSyncedQsRef = useRef<string | null>(searchParams?.toString() || "");
+  const fetchSeqRef = useRef<number>(0);
 
   // Synchronize URL searchParams
   useEffect(() => {
@@ -322,8 +235,9 @@ function CatalogContent() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
-  // Fetch products from backend or local fallback
+  // Fetch real products from backend (race-safe via monotonic fetchSeqRef; no fake fallback products)
   const fetchProducts = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -353,6 +267,8 @@ function CatalogContent() {
         };
       }>(`/api/v1/catalog/products?${params.toString()}`);
 
+      if (seq !== fetchSeqRef.current) return;
+
       if (res.success && Array.isArray(res.data)) {
         setProducts(res.data);
         setTotalPages(res.pagination?.totalPages || 1);
@@ -363,23 +279,15 @@ function CatalogContent() {
         setTotalPages(1);
       }
     } catch (err: any) {
-      console.warn("Backend offline, presenting verified local product collection:", err);
-      let filtered = [...FALLBACK_PRODUCTS];
-      if (selectedCategorySlug) {
-        filtered = filtered.filter((p) => {
-          const cat = (p.category as any)?.slug || "";
-          return cat.includes(selectedCategorySlug) || selectedCategorySlug.includes(cat);
-        });
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        filtered = filtered.filter((p) => p.title.toLowerCase().includes(q));
-      }
-      setProducts(filtered);
-      setTotalCount(filtered.length);
+      if (seq !== fetchSeqRef.current) return;
+      setError(err?.message || "Не удалось загрузить каталог выкроек. Попробуйте обновить страницу.");
+      setProducts([]);
+      setTotalCount(0);
       setTotalPages(1);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     page,
