@@ -143,7 +143,7 @@ test("TASK 79 — Production Catalog Safety, R2 Private PDF Guard, Resend Mail &
       assert.ok(prodMail instanceof ResendMailService);
       await assert.rejects(
         () => prodMail.sendPaymentSuccessEmail("buyer@test.local", "LZ-1001", "https://example.com/cabinet"),
-        /MAIL_PROVIDER_UNCONFIGURED/
+        (err: any) => err?.code === "MAIL_PROVIDER_UNCONFIGURED" && err?.statusCode === 503
       );
     } finally {
       if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
