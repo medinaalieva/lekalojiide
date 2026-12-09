@@ -99,7 +99,7 @@ export default function CabinetLibraryPage() {
         window.open(res.data.downloadUrl, "_blank");
       }
     } catch (err: any) {
-      alert(err.message || "Не удалось скачать инструкцию.");
+      setDownloadError(err.message || "Не удалось скачать инструкцию.");
     }
   };
 

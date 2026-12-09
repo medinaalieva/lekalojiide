@@ -1,3 +1,5 @@
+import { ServiceUnavailableError } from "../../utils/errors";
+
 /**
  * Интерфейс сервиса отправки электронных писем и транзакционных уведомлений
  */
@@ -185,11 +187,16 @@ export class ResendMailService implements IMailService {
     template: string
   ): Promise<void> {
     if (!this.apiKey) {
-      throw new Error(`MAIL_PROVIDER_UNCONFIGURED: RESEND_API_KEY не задан для отправки шаблона ${template}`);
+      throw new ServiceUnavailableError(
+        "MAIL_PROVIDER_UNCONFIGURED",
+        `Сервис отправки писем временно недоступен (RESEND_API_KEY не задан для шаблона ${template})`
+      );
     }
 
     let lastError: Error | null = null;
     for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
       try {
         const res = await fetch("https://api.resend.com/emails", {
           method: "POST",
@@ -204,7 +211,7 @@ export class ResendMailService implements IMailService {
             html,
             text,
           }),
-          signal: AbortSignal.timeout(8000),
+          signal: controller.signal,
         });
 
         if (res.ok) {
@@ -219,6 +226,8 @@ export class ResendMailService implements IMailService {
         }
       } catch (err: any) {
         lastError = err instanceof Error ? err : new Error(String(err));
+      } finally {
+        clearTimeout(timeoutId);
       }
 
       if (attempt < this.maxRetries) {

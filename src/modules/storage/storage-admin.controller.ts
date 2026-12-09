@@ -207,6 +207,21 @@ export class StorageAdminController {
     return user;
   }
 
+  private assertPersistentStorageConfigured(purpose: string): void {
+    const isMockStorage = this.storageService instanceof MockStorageService;
+    const isDeployedEnv =
+      process.env.NODE_ENV === "production" ||
+      process.env.VERCEL_ENV === "preview" ||
+      process.env.VERCEL_ENV === "production";
+
+    if (isMockStorage && isDeployedEnv) {
+      throw new ServiceUnavailableError(
+        "STORAGE_NOT_CONFIGURED",
+        `Облачное хранилище не подключено (активен mock-режим). Загрузка ${purpose} временно недоступна.`
+      );
+    }
+  }
+
   private getPatternBucket(): string {
     const driver = (
       process.env.APP_STORAGE_DRIVER?.trim() ||
@@ -311,18 +326,7 @@ export class StorageAdminController {
 
     // В Preview/Production запрещаем загрузку фотографий через MockStorageService,
     // чтобы в БД никогда не попадали фиктивные URL storage.lekalozhiide.local
-    const isMockStorage = this.storageService instanceof MockStorageService;
-    const isDeployedEnv =
-      process.env.NODE_ENV === "production" ||
-      process.env.VERCEL_ENV === "preview" ||
-      process.env.VERCEL_ENV === "production";
-
-    if (isMockStorage && isDeployedEnv) {
-      throw new ServiceUnavailableError(
-        "STORAGE_NOT_CONFIGURED",
-        "Облачное хранилище фотографий не подключено (активен mock-режим). Загрузка фотографий временно недоступна."
-      );
-    }
+    this.assertPersistentStorageConfigured("фотографий");
 
     // Формируем уникальный ключ S3
     const ext = path.extname(originalName) || (contentType === "image/png" ? ".png" : contentType === "image/webp" ? ".webp" : ".jpg");
@@ -418,6 +422,7 @@ export class StorageAdminController {
   @HttpCode(HttpStatus.CREATED)
   async uploadPattern(@Body() body: unknown, @Req() req: FastifyRequest) {
     this.authenticateAdmin(req);
+    this.assertPersistentStorageConfigured("PDF-выкроек");
 
     const parseRes = UploadPatternSchema.safeParse(body);
     if (!parseRes.success) {
@@ -611,6 +616,7 @@ export class StorageAdminController {
   @HttpCode(HttpStatus.OK)
   async uploadPatternsBulk(@Body() body: unknown, @Req() req: FastifyRequest) {
     this.authenticateAdmin(req);
+    this.assertPersistentStorageConfigured("PDF-выкроек");
 
     const parseRes = UploadPatternsBulkSchema.safeParse(body);
     if (!parseRes.success) {
@@ -1625,6 +1631,7 @@ export class StorageAdminController {
   @HttpCode(HttpStatus.CREATED)
   async uploadInstruction(@Body() body: unknown, @Req() req: FastifyRequest) {
     this.authenticateAdmin(req);
+    this.assertPersistentStorageConfigured("инструкций по пошиву");
 
     const parseRes = UploadInstructionSchema.safeParse(body);
     if (!parseRes.success) {

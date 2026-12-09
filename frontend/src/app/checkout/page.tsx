@@ -51,10 +51,33 @@ export default function CheckoutPage() {
   // Result of successful checkout
   const [createdOrder, setCreatedOrder] = useState<any | null>(null);
   const [paymentInfo, setPaymentInfo] = useState<any | null>(null);
+  const [paymentProvider, setPaymentProvider] = useState<string>("DISABLED");
+  const [paymentUnavailableMessage, setPaymentUnavailableMessage] = useState<string | null>(null);
 
-  // In-place Payment Sandbox Simulation
+  // In-place Payment Sandbox Simulation (только для локального MOCK-режима)
   const [isSimulating, setIsSimulating] = useState(false);
   const [simulationStatus, setSimulationStatus] = useState<"SUCCEEDED" | "FAILED" | "CANCELED" | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/health/ready", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled) return;
+        const provider = String(json?.infrastructure?.paymentProvider || "DISABLED")
+          .toUpperCase()
+          .trim();
+        setPaymentProvider(provider || "DISABLED");
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPaymentProvider("DISABLED");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (user) {
@@ -178,8 +201,9 @@ export default function CheckoutPage() {
         setCreatedOrder(orderData);
         await refreshCart();
 
-        // Auto-initiate payment to get active payment details
+        // Auto-initiate payment to get active payment details (unless payments are disabled)
         const orderId = orderData.orderId || orderData.id;
+        setPaymentUnavailableMessage(null);
         if (orderId) {
           try {
             const payRes = await api.post<{
@@ -195,8 +219,17 @@ export default function CheckoutPage() {
             if (payRes.success && payRes.data) {
               setPaymentInfo(payRes.data);
             }
-          } catch (payErr) {
-            console.warn("Could not auto-initiate payment:", payErr);
+          } catch (payErr: any) {
+            if (payErr?.status === 503 || payErr?.code === "PAYMENT_GATEWAY_DISABLED") {
+              setPaymentProvider("DISABLED");
+              setPaymentUnavailableMessage(
+                payErr?.message || "Онлайн-оплата временно недоступна"
+              );
+            } else {
+              setPaymentUnavailableMessage(
+                payErr?.message || "Не удалось открыть платёжный шлюз. Попробуйте оплатить заказ в личном кабинете."
+              );
+            }
           }
         }
       }
@@ -335,82 +368,139 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* Test Payment Sandbox Panel */}
-            <div className="p-6 bg-brand-50/60 border border-brand-200/60 rounded-sm text-left space-y-4">
-              <div className="flex items-center justify-between border-b border-brand-200/60 pb-3">
-                <div className="flex items-center space-x-2 text-xs font-semibold uppercase tracking-wider text-brand-950">
-                  <CreditCard className="w-4 h-4 text-brand-800" />
-                  <span>Тестовый платежный шлюз (KGS Sandbox)</span>
+            {/* Payment Action Panel: строгий режим по активному paymentProvider */}
+            {paymentProvider === "DISABLED" || paymentUnavailableMessage ? (
+              <div className="p-6 bg-amber-50/70 border border-amber-200 rounded-sm text-left space-y-4">
+                <div className="flex items-center justify-between border-b border-amber-200/80 pb-3">
+                  <div className="flex items-center space-x-2 text-xs font-semibold uppercase tracking-wider text-amber-950">
+                    <CreditCard className="w-4 h-4 text-amber-700" />
+                    <span>Онлайн-оплата (Optima Bank)</span>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-amber-100 text-amber-900 rounded-sm">
+                    Временно недоступна
+                  </span>
                 </div>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-sm">
-                  Активен
-                </span>
+                <p className="text-xs text-amber-950 leading-relaxed">
+                  <strong>{paymentUnavailableMessage || "Онлайн-оплата временно недоступна."}</strong>{" "}
+                  Ваш заказ № <strong>{createdOrder.orderNumber}</strong> успешно сохранён в личном кабинете. Как только подключится интернет-эквайринг Optima Bank, вы сможете оплатить заказ и мгновенно скачать PDF-выкройки.
+                </p>
+                <div className="pt-1">
+                  <Link href="/cabinet" className="block">
+                    <Button size="md" className="w-full justify-center">
+                      <span>Перейти к моим заказам в личном кабинете</span>
+                      <ArrowRight className="w-4 h-4 ml-2" />
+                    </Button>
+                  </Link>
+                </div>
               </div>
-
-              <p className="text-xs text-atelier-charcoal leading-relaxed">
-                В тестовом окружении выберите сценарий для проверки сквозной обработки платежа через защищенный вебхук:
-              </p>
-
-              {/* Scenario buttons */}
-              {!isPaid ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                  <Button
-                    size="md"
-                    className="bg-emerald-700 hover:bg-emerald-800 text-white font-medium text-xs justify-center"
-                    isLoading={isSimulating}
-                    disabled={isSimulating}
-                    onClick={() => handleSimulatePayment("SUCCEEDED")}
-                  >
-                    <span>✅ Оплатить (Успех)</span>
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    size="md"
-                    className="border-red-300 text-red-700 hover:bg-red-50 font-medium text-xs justify-center"
-                    isLoading={isSimulating}
-                    disabled={isSimulating}
-                    onClick={() => handleSimulatePayment("FAILED")}
-                  >
-                    <span>❌ Отказ банка</span>
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    size="md"
-                    className="border-atelier-border text-atelier-charcoal hover:bg-atelier-subtle font-medium text-xs justify-center"
-                    isLoading={isSimulating}
-                    disabled={isSimulating}
-                    onClick={() => handleSimulatePayment("CANCELED")}
-                  >
-                    <span>↩️ Отмена</span>
-                  </Button>
+            ) : paymentProvider === "MOCK" ? (
+              <div className="p-6 bg-brand-50/60 border border-brand-200/60 rounded-sm text-left space-y-4">
+                <div className="flex items-center justify-between border-b border-brand-200/60 pb-3">
+                  <div className="flex items-center space-x-2 text-xs font-semibold uppercase tracking-wider text-brand-950">
+                    <CreditCard className="w-4 h-4 text-brand-800" />
+                    <span>Тестовый платежный шлюз (KGS Sandbox)</span>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-sm">
+                    Тестовый режим
+                  </span>
                 </div>
-              ) : (
-                <div className="pt-2">
+
+                <p className="text-xs text-atelier-charcoal leading-relaxed">
+                  В локальном тестовом окружении выберите сценарий для проверки сквозной обработки платежа через защищенный вебхук:
+                </p>
+
+                {!isPaid ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                    <Button
+                      size="md"
+                      className="bg-emerald-700 hover:bg-emerald-800 text-white font-medium text-xs justify-center"
+                      isLoading={isSimulating}
+                      disabled={isSimulating}
+                      onClick={() => handleSimulatePayment("SUCCEEDED")}
+                    >
+                      <span>✅ Оплатить (Успех)</span>
+                    </Button>
+
+                    <Button
+                      variant="outline"
+                      size="md"
+                      className="border-red-300 text-red-700 hover:bg-red-50 font-medium text-xs justify-center"
+                      isLoading={isSimulating}
+                      disabled={isSimulating}
+                      onClick={() => handleSimulatePayment("FAILED")}
+                    >
+                      <span>❌ Отказ банка</span>
+                    </Button>
+
+                    <Button
+                      variant="outline"
+                      size="md"
+                      className="border-atelier-border text-atelier-charcoal hover:bg-atelier-subtle font-medium text-xs justify-center"
+                      isLoading={isSimulating}
+                      disabled={isSimulating}
+                      onClick={() => handleSimulatePayment("CANCELED")}
+                    >
+                      <span>↩️ Отмена</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="pt-2">
+                    <Link href="/cabinet/library" className="block">
+                      <Button size="lg" className="w-full text-base bg-emerald-700 hover:bg-emerald-800">
+                        <span>Перейти в Мои выкройки (Скачать PDF)</span>
+                        <ArrowRight className="w-4 h-4 ml-2" />
+                      </Button>
+                    </Link>
+                  </div>
+                )}
+
+                <div className="pt-3 border-t border-brand-200/50 flex flex-col sm:flex-row items-center justify-between text-xs text-atelier-muted gap-2">
+                  <span>Отдельная страница эмулятора:</span>
+                  <Link
+                    href={`/payment/mock/${idempotencyKey}?orderId=${orderId}&order=${encodeURIComponent(
+                      createdOrder.orderNumber
+                    )}&amount=${createdOrder.totalAmount ?? 0}&currency=KGS`}
+                    className="text-brand-800 hover:text-brand-950 font-medium inline-flex items-center space-x-1 underline"
+                  >
+                    <span>Открыть шлюз в отдельном окне</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div className="p-6 bg-brand-50/60 border border-brand-200/60 rounded-sm text-left space-y-4">
+                <div className="flex items-center justify-between border-b border-brand-200/60 pb-3">
+                  <div className="flex items-center space-x-2 text-xs font-semibold uppercase tracking-wider text-brand-950">
+                    <CreditCard className="w-4 h-4 text-brand-800" />
+                    <span>Онлайн-оплата картой ({paymentProvider})</span>
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-sm">
+                    Защищённое соединение
+                  </span>
+                </div>
+                {paymentInfo?.paymentUrl && !isPaid ? (
+                  <a href={paymentInfo.paymentUrl} className="block">
+                    <Button size="lg" className="w-full text-base justify-center">
+                      <span>Перейти к оплате в банке</span>
+                      <ExternalLink className="w-4 h-4 ml-2" />
+                    </Button>
+                  </a>
+                ) : isPaid ? (
                   <Link href="/cabinet/library" className="block">
                     <Button size="lg" className="w-full text-base bg-emerald-700 hover:bg-emerald-800">
                       <span>Перейти в Мои выкройки (Скачать PDF)</span>
                       <ArrowRight className="w-4 h-4 ml-2" />
                     </Button>
                   </Link>
-                </div>
-              )}
-
-              {/* Link to dedicated mock payment page */}
-              <div className="pt-3 border-t border-brand-200/50 flex flex-col sm:flex-row items-center justify-between text-xs text-atelier-muted gap-2">
-                <span>Отдельная страница эмулятора:</span>
-                <Link
-                  href={`/payment/mock/${idempotencyKey}?orderId=${orderId}&order=${encodeURIComponent(
-                    createdOrder.orderNumber
-                  )}&amount=${createdOrder.totalAmount ?? 0}&currency=KGS`}
-                  className="text-brand-800 hover:text-brand-950 font-medium inline-flex items-center space-x-1 underline"
-                >
-                  <span>Открыть шлюз в отдельном окне</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </Link>
+                ) : (
+                  <Link href="/cabinet" className="block">
+                    <Button variant="outline" size="md" className="w-full justify-center">
+                      <span>Проверить статус заказа в кабинете</span>
+                    </Button>
+                  </Link>
+                )}
               </div>
-            </div>
+            )}
 
             {/* Navigation links */}
             <div className="pt-2 flex flex-wrap justify-center gap-6 text-xs">
@@ -553,54 +643,104 @@ export default function CheckoutPage() {
                   </span>
                 </div>
 
-                {/* Active Test/Sandbox Method */}
-                <div className="p-4 border-2 border-brand-800 bg-brand-50/40 rounded-sm flex items-start justify-between">
-                  <div className="flex items-start space-x-3">
-                    <div className="mt-0.5">
-                      <input
-                        type="radio"
-                        id="payment-mock"
-                        name="payment-method"
-                        checked
-                        readOnly
-                        className="text-brand-800 focus:ring-brand-500"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="payment-mock"
-                        className="text-xs font-bold text-brand-950 cursor-pointer block"
-                      >
-                        Тестовый платежный шлюз (KGS Sandbox)
-                      </label>
-                      <p className="text-[11px] text-atelier-charcoal mt-0.5 leading-relaxed">
-                        Безопасная онлайн-оплата в сомах с моментальным подтверждением и открытием доступа к файлам в личном кабинете.
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-sm shrink-0 ml-2">
-                    Активен
-                  </span>
-                </div>
-
-                {/* Disabled Real Processors Under Integration */}
-                <div className="space-y-2 pt-2">
-                  <div className="p-3 border border-atelier-border/70 bg-atelier-subtle/50 rounded-sm flex items-center justify-between opacity-60 cursor-not-allowed">
-                    <div className="flex items-center space-x-3">
-                      <CreditCard className="w-4 h-4 text-atelier-muted" />
+                {/* Active Payment Method Card */}
+                {paymentProvider === "DISABLED" ? (
+                  <div className="p-4 border border-amber-300 bg-amber-50/70 rounded-sm flex items-start justify-between gap-3">
+                    <div className="flex items-start space-x-3">
+                      <CreditCard className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
                       <div>
-                        <span className="text-xs font-medium text-atelier-charcoal">
-                          Банковские карты КР (Элкарт, Visa, MasterCard)
+                        <span className="text-xs font-bold text-amber-950 block">
+                          Онлайн-оплата временно недоступна
                         </span>
-                        <span className="block text-[10px] text-atelier-muted">
-                          Прямой эквайринг коммерческих банков КР
-                        </span>
+                        <p className="text-[11px] text-amber-900 mt-0.5 leading-relaxed">
+                          Сейчас выполняется подключение интернет-эквайринга Optima Bank. Вы можете оформить и сохранить заказ в личном кабинете, а оплатить его сразу после активации банковского шлюза.
+                        </p>
                       </div>
                     </div>
-                    <span className="text-[9px] uppercase font-semibold tracking-wider px-2 py-0.5 bg-atelier-subtle border border-atelier-border text-atelier-muted rounded-sm">
-                      В процессе подключения
+                    <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 bg-amber-100 text-amber-900 rounded-sm shrink-0">
+                      Подключается
                     </span>
                   </div>
+                ) : paymentProvider === "MOCK" ? (
+                  <div className="p-4 border-2 border-brand-800 bg-brand-50/40 rounded-sm flex items-start justify-between">
+                    <div className="flex items-start space-x-3">
+                      <div className="mt-0.5">
+                        <input
+                          type="radio"
+                          id="payment-mock"
+                          name="payment-method"
+                          checked
+                          readOnly
+                          className="text-brand-800 focus:ring-brand-500"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="payment-mock"
+                          className="text-xs font-bold text-brand-950 cursor-pointer block"
+                        >
+                          Тестовый платежный шлюз (KGS Sandbox)
+                        </label>
+                        <p className="text-[11px] text-atelier-charcoal mt-0.5 leading-relaxed">
+                          Локальный тестовый режим для проверки обработки заказа и открытия доступа к PDF в личном кабинете.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-sm shrink-0 ml-2">
+                      Sandbox
+                    </span>
+                  </div>
+                ) : (
+                  <div className="p-4 border-2 border-brand-800 bg-brand-50/40 rounded-sm flex items-start justify-between">
+                    <div className="flex items-start space-x-3">
+                      <div className="mt-0.5">
+                        <input
+                          type="radio"
+                          id="payment-bank"
+                          name="payment-method"
+                          checked
+                          readOnly
+                          className="text-brand-800 focus:ring-brand-500"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="payment-bank"
+                          className="text-xs font-bold text-brand-950 cursor-pointer block"
+                        >
+                          Банковские карты КР — Optima Bank (Элкарт, Visa, MasterCard)
+                        </label>
+                        <p className="text-[11px] text-atelier-charcoal mt-0.5 leading-relaxed">
+                          Безопасная онлайн-оплата в сомах (KGS) с автоматическим открытием доступа к PDF в личном кабинете.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-sm shrink-0 ml-2">
+                      Активен
+                    </span>
+                  </div>
+                )}
+
+                {/* Upcoming Payment Processors */}
+                <div className="space-y-2 pt-2">
+                  {paymentProvider === "DISABLED" || paymentProvider === "MOCK" ? (
+                    <div className="p-3 border border-atelier-border/70 bg-atelier-subtle/50 rounded-sm flex items-center justify-between opacity-75">
+                      <div className="flex items-center space-x-3">
+                        <CreditCard className="w-4 h-4 text-atelier-muted" />
+                        <div>
+                          <span className="text-xs font-medium text-atelier-charcoal">
+                            Optima Bank — банковские карты КР (Элкарт, Visa, MasterCard)
+                          </span>
+                          <span className="block text-[10px] text-atelier-muted">
+                            Прямой интернет-эквайринг Optima Bank (КР)
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-[9px] uppercase font-semibold tracking-wider px-2 py-0.5 bg-atelier-subtle border border-atelier-border text-atelier-muted rounded-sm">
+                        Ожидает Sandbox
+                      </span>
+                    </div>
+                  ) : null}
 
                   <div className="p-3 border border-atelier-border/70 bg-atelier-subtle/50 rounded-sm flex items-center justify-between opacity-60 cursor-not-allowed">
                     <div className="flex items-center space-x-3">
@@ -615,7 +755,7 @@ export default function CheckoutPage() {
                       </div>
                     </div>
                     <span className="text-[9px] uppercase font-semibold tracking-wider px-2 py-0.5 bg-atelier-subtle border border-atelier-border text-atelier-muted rounded-sm">
-                      В процессе подключения
+                      Запланировано
                     </span>
                   </div>
                 </div>
@@ -767,7 +907,11 @@ export default function CheckoutPage() {
                   disabled={isSubmitting || !acceptedLegalTerms}
                   aria-disabled={isSubmitting || !acceptedLegalTerms}
                 >
-                  <span>Подтвердить и перейти к оплате</span>
+                  <span>
+                    {paymentProvider === "DISABLED"
+                      ? "Оформить и сохранить заказ"
+                      : "Подтвердить и перейти к оплате"}
+                  </span>
                   <ArrowRight className="w-4 h-4 ml-2" />
                 </Button>
 
