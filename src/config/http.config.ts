@@ -31,6 +31,46 @@ function isLocalhostOrigin(origin: string): boolean {
   }
 }
 
+function addOriginWithWwwPair(
+  origins: Set<string>,
+  rawValue: string | undefined,
+  isProd: boolean
+): void {
+  if (!rawValue) return;
+  const trimmed = rawValue.trim();
+  if (!trimmed || trimmed === "*" || trimmed.includes("*")) return;
+
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    return;
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return;
+  if (isProd && isLocalhostOrigin(parsed.origin)) return;
+
+  origins.add(parsed.origin);
+
+  // Для собственного HTTPS-домена (не *.vercel.app и не localhost) автоматически
+  // разрешаем парный www / apex вариант, чтобы подключение домена не ломало CORS/CSRF.
+  const host = parsed.hostname.toLowerCase();
+  if (
+    parsed.protocol === "https:" &&
+    !isLocalhostOrigin(parsed.origin) &&
+    !host.endsWith(".vercel.app") &&
+    !host.endsWith(".local") &&
+    host.includes(".")
+  ) {
+    const portSuffix = parsed.port ? `:${parsed.port}` : "";
+    const pairedHost = host.startsWith("www.") ? host.slice(4) : `www.${host}`;
+    if (pairedHost.includes(".")) {
+      origins.add(`https://${pairedHost}${portSuffix}`);
+    }
+  }
+}
+
 export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
   const isProd = env.NODE_ENV === "production";
   const envOrigins = env.ALLOWED_ORIGINS;
@@ -50,14 +90,12 @@ export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[
       });
   }
 
+  // Поддержка собственного домена из FRONTEND_URL / NEXT_PUBLIC_SITE_URL (включая пару apex <-> www)
+  addOriginWithWwwPair(origins, env.FRONTEND_URL, isProd);
+  addOriginWithWwwPair(origins, env.NEXT_PUBLIC_SITE_URL, isProd);
+
   // Поддержка системных доменов Vercel Deployment
-  if (env.VERCEL_PROJECT_PRODUCTION_URL) {
-    const prodHost = env.VERCEL_PROJECT_PRODUCTION_URL.replace(/^https?:\/\//, "");
-    const candidate = `https://${prodHost}`;
-    if (!isProd || !isLocalhostOrigin(candidate)) {
-      origins.add(candidate);
-    }
-  }
+  addOriginWithWwwPair(origins, env.VERCEL_PROJECT_PRODUCTION_URL, isProd);
   if (env.VERCEL_URL) {
     const vercelHost = env.VERCEL_URL.replace(/^https?:\/\//, "");
     const candidate = `https://${vercelHost}`;

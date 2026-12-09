@@ -6,6 +6,7 @@ import { Footer } from "../components/layout/Footer";
 import { AuthProvider } from "../lib/auth-context";
 import { CartProvider } from "../lib/cart-context";
 import { LEGAL_CONFIG } from "../config/legal";
+import { resolvePublicSiteUrl } from "../lib/site-url";
 
 const playfair = Playfair_Display({
   subsets: ["latin", "cyrillic"],
@@ -21,13 +22,7 @@ const inter = Inter({
   weight: ["300", "400", "500", "600", "700"],
 });
 
-const siteUrl =
-  process.env.NEXT_PUBLIC_SITE_URL ||
-  (process.env.VERCEL_PROJECT_PRODUCTION_URL
-    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-    : process.env.VERCEL_URL
-    ? `https://${process.env.VERCEL_URL}`
-    : "https://lekalojiide.vercel.app");
+const siteUrl = resolvePublicSiteUrl();
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

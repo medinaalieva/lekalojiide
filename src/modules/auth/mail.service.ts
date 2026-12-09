@@ -121,7 +121,7 @@ export class ConsoleMailService implements IMailService {
   }
 
   async sendAdminAlertEmail(subject: string, details: string): Promise<void> {
-    const adminEmail = process.env.ADMIN_ALERT_EMAIL || "admin@lekalozhiyde.kg";
+    const adminEmail = process.env.ADMIN_ALERT_EMAIL || "admin@lekalojiide.com";
     this.record(adminEmail, `[ADMIN ALERT] ${subject}`, "ADMIN_ALERT", { details });
     console.warn(`[MAIL ADMIN ALERT] ${subject}`);
   }
@@ -153,6 +153,22 @@ export class ConsoleMailService implements IMailService {
 }
 
 /**
+ * Возвращает true, только если настроен RESEND_API_KEY и задан собственный доменный отправитель
+ * MAIL_FROM (не тестовый onboarding@resend.dev и не заглушка).
+ * Безопасно для health-проверок: не раскрывает адрес или API-ключ.
+ */
+export function isCustomMailDomainConfigured(
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  const apiKey = (env.RESEND_API_KEY || "").trim();
+  const mailFrom = (env.MAIL_FROM || "").trim().toLowerCase();
+  if (!apiKey || !mailFrom) return false;
+  if (mailFrom.includes("onboarding@resend.dev")) return false;
+  if (mailFrom.includes("example.com") || mailFrom.includes("localhost")) return false;
+  return /@([a-z0-9-]+\.)+[a-z]{2,}/i.test(mailFrom);
+}
+
+/**
  * Stage 25 — Production Transactional Email Service (Resend HTTP API)
  * Features:
  * - Zero external SDK dependencies (native fetch)
@@ -170,12 +186,12 @@ export class ResendMailService implements IMailService {
     this.fromAddress = (
       options?.fromAddress ??
       process.env.MAIL_FROM ??
-      "LEKALO ZHIIDE <no-reply@lekalozhiyde.kg>"
+      "LEKALO ZHIIDE <no-reply@lekalojiide.com>"
     ).trim();
     this.adminAlertEmail = (
       options?.adminAlertEmail ??
       process.env.ADMIN_ALERT_EMAIL ??
-      "admin@lekalozhiyde.kg"
+      "admin@lekalojiide.com"
     ).trim();
   }
 

@@ -1,13 +1,8 @@
 import { MetadataRoute } from "next";
+import { resolvePublicSiteUrl } from "../lib/site-url";
 
 export default function robots(): MetadataRoute.Robots {
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    (process.env.VERCEL_PROJECT_PRODUCTION_URL
-      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-      : process.env.VERCEL_URL
-      ? `https://${process.env.VERCEL_URL}`
-      : "https://lekalojiide.vercel.app");
+  const siteUrl = resolvePublicSiteUrl();
 
   return {
     rules: {

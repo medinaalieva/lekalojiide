@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../../lib/prisma.service";
 import { resolveStorageDriverName } from "../storage/storage.module";
+import { isCustomMailDomainConfigured } from "../auth/mail.service";
 
 /**
  * Вычисляет фактически выбранный драйвер хранилища в точном соответствии
@@ -53,6 +54,7 @@ export interface ReadinessResponse {
     paymentTestMode: boolean;
     mailProvider: string;
     mailConfigured: boolean;
+    mailCustomDomainConfigured: boolean;
   };
 }
 
@@ -94,6 +96,7 @@ export class HealthService {
       paymentTestMode: process.env.FREEDOM_PAY_TEST_MODE !== "false",
       mailProvider: process.env.RESEND_API_KEY ? "RESEND" : "CONSOLE",
       mailConfigured: Boolean(process.env.RESEND_API_KEY),
+      mailCustomDomainConfigured: isCustomMailDomainConfigured(process.env),
     };
 
     try {
