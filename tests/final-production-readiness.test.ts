@@ -4,6 +4,7 @@ import { Role } from "@prisma/client";
 import { ResendMailService } from "../src/modules/auth/mail.service";
 import { StorageAdminController } from "../src/modules/storage/storage-admin.controller";
 import { MockStorageService } from "../src/modules/storage/mock-storage.service";
+import { CatalogService } from "../src/modules/catalog/catalog.service";
 import { ServiceUnavailableError } from "../src/utils/errors";
 import { signAccessToken } from "../src/utils/jwt";
 
@@ -158,5 +159,99 @@ test("4. StorageAdminController: uses S3 buckets when APP_STORAGE_DRIVER=s3 even
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test("5. CatalogService.getProducts: excludes test/E2E ghost products in public production listing to match detail 404 guard", async () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const rows = [
+    {
+      id: "00000000-0000-4000-8000-000000000001",
+      title: "Платье миди «Аида» с запахом",
+      slug: "plate-midi-aida-s-zapakhom",
+      shortDescription: "Платье",
+      basePrice: 450,
+      discountPrice: null,
+      discountFrom: null,
+      discountUntil: null,
+      bundlePrice: 1200,
+      hasBundleOption: true,
+      isActive: true,
+      isNew: false,
+      isBestseller: true,
+      isPopular: true,
+      technicalDrawingUrl: null,
+      videoUrl: null,
+      difficultyLevel: "MEDIUM",
+      category: { id: "cat-1", title: "Платья", slug: "platya" },
+      images: [{ id: "img-1", imageUrl: "https://susoqzykfmwivajdkvtb.storage.supabase.co/storage/v1/object/public/product-images/aida.jpg", isCover: true, displayOrder: 0 }],
+      variants: [{ size: { code: "44", label: "44", displayOrder: 2 } }],
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000002",
+      title: "T524_966295 Выкройка Тест",
+      slug: "t524_966295-dress",
+      shortDescription: "Тест",
+      basePrice: 100,
+      discountPrice: null,
+      discountFrom: null,
+      discountUntil: null,
+      bundlePrice: null,
+      hasBundleOption: false,
+      isActive: true,
+      isNew: false,
+      isBestseller: false,
+      isPopular: false,
+      technicalDrawingUrl: null,
+      videoUrl: null,
+      difficultyLevel: "EASY",
+      category: { id: "cat-1", title: "Платья", slug: "platya" },
+      images: [],
+      variants: [],
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+    },
+  ];
+
+  const extractExcludedIds = (where: any): Set<string> => {
+    const excluded = new Set<string>();
+    const andList = Array.isArray(where?.AND) ? where.AND : where?.AND ? [where.AND] : [];
+    for (const cond of andList) {
+      if (Array.isArray(cond?.id?.notIn)) {
+        for (const id of cond.id.notIn) excluded.add(id);
+      }
+    }
+    return excluded;
+  };
+
+  const fakePrisma: any = {
+    product: {
+      findMany: async ({ where }: any) => {
+        const excluded = extractExcludedIds(where);
+        return rows.filter((r) => !excluded.has(r.id));
+      },
+      count: async ({ where }: any) => {
+        const excluded = extractExcludedIds(where);
+        return rows.filter((r) => !excluded.has(r.id)).length;
+      },
+    },
+  };
+
+  try {
+    process.env.NODE_ENV = "production";
+    const service = new CatalogService(undefined, fakePrisma);
+
+    const publicRes = await service.getProducts({ page: 1, limit: 12, sort: "newest" }, true);
+    assert.equal(publicRes.meta.totalItems, 1);
+    assert.equal(publicRes.items.length, 1);
+    assert.equal(publicRes.items[0].slug, "plate-midi-aida-s-zapakhom");
+
+    // Admin listing (isPublic = false) must still see all rows for audit/cleanup
+    const adminRes = await service.getProducts({ page: 1, limit: 12, sort: "newest" }, false);
+    assert.equal(adminRes.meta.totalItems, 2);
+    assert.equal(adminRes.items.length, 2);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
   }
 });

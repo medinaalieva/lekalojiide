@@ -40,6 +40,11 @@ const nextConfig = {
         destination: "/catalog/pizhamnyj-komplekt-komfort",
         permanent: true,
       },
+      {
+        source: "/admin/login",
+        destination: "/login?redirect=%2Fadmin",
+        permanent: false,
+      },
     ];
   },
   async rewrites() {

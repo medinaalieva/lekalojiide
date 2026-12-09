@@ -386,6 +386,32 @@ export class CatalogService {
     }
 
     // 7. Запрос данных и подсчёт общего количества
+    // TASK 79 / Production Readiness: синхронизируем список публичного каталога с getProductBySlug,
+    // чтобы тестовые товары (например T524_966295 / "Тест") не попадали в выдачу как 404-карточки.
+    if (isPublic && process.env.NODE_ENV === "production") {
+      const publicCandidates = await this.prisma.product.findMany({
+        where,
+        select: {
+          id: true,
+          isActive: true,
+          slug: true,
+          title: true,
+          category: { select: { slug: true, title: true } },
+        },
+      });
+      const excludedIds = publicCandidates
+        .filter((candidate: any) => !isProductAllowedInPublicCatalog(candidate))
+        .map((candidate: any) => candidate.id);
+      if (excludedIds.length > 0) {
+        const excludeFilter: Prisma.ProductWhereInput = { id: { notIn: excludedIds } };
+        where.AND = Array.isArray(where.AND)
+          ? [...where.AND, excludeFilter]
+          : where.AND
+          ? [where.AND, excludeFilter]
+          : [excludeFilter];
+      }
+    }
+
     const [totalItems, products] = await Promise.all([
       this.prisma.product.count({ where }),
       this.prisma.product.findMany({
