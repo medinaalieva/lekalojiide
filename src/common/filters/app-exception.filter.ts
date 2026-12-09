@@ -43,12 +43,32 @@ export class AppExceptionFilter implements ExceptionFilter {
         ? "BAD_REQUEST"
         : "INTERNAL_SERVER_ERROR";
 
+    const isProd = process.env.NODE_ENV === "production";
+    const isServerError = errorStatus >= 500;
+
+    if (isServerError) {
+      console.error(
+        `[AppExceptionFilter] HTTP ${errorStatus} (${errorCode}):`,
+        exception instanceof Error ? exception.message : exception
+      );
+    }
+
+    const safeMessage =
+      isServerError && isProd
+        ? "Внутренняя ошибка сервера"
+        : exception instanceof Error
+        ? exception.message
+        : "Внутренняя ошибка сервера";
+
+    const safeCode = isServerError && isProd ? "INTERNAL_SERVER_ERROR" : errorCode;
+
     // Обработка непредвиденных серверных ошибок и системных исключений фреймворка
+    // В production внутренние детали ORM/SQL/инфраструктуры не раскрываются клиенту
     return reply.status(errorStatus).send({
       success: false,
       error: {
-        code: errorCode,
-        message: exception instanceof Error ? exception.message : "Внутренняя ошибка сервера",
+        code: safeCode,
+        message: safeMessage,
         details: null,
       },
       meta: { timestamp: new Date().toISOString() },

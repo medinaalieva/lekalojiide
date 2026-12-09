@@ -1,7 +1,15 @@
+const isServerProdOrVercel =
+  typeof window === "undefined" &&
+  (process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL));
+
 const API_BASE_URL =
   typeof window !== "undefined"
     ? "" // in browser, use Next.js rewrite /api/v1 -> backend
-    : process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4000";
+    : (
+        process.env.INTERNAL_API_URL ||
+        process.env.NEXT_PUBLIC_API_URL ||
+        (isServerProdOrVercel ? "" : "http://127.0.0.1:4000")
+      ).replace(/\/+$/, "");
 
 interface RequestOptions extends RequestInit {
   token?: string | null;

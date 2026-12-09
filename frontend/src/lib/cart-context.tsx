@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { Cart, CartItem } from "../types";
 import { api } from "./api";
 import { useAuth } from "./auth-context";
@@ -63,18 +63,22 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const { user, token, isLoading: authLoading } = useAuth();
   const [cart, setCart] = useState<Cart | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const cartSeqRef = useRef<number>(0);
 
-  // Load server cart
+  // Load server cart (race-safe across account switches and logout)
   const fetchServerCart = useCallback(async () => {
     if (!token || !user) return;
+    const seq = ++cartSeqRef.current;
 
     try {
       setIsLoading(true);
       const res = await api.get<{ success: boolean; data: Cart }>("/api/v1/cart", { token });
+      if (seq !== cartSeqRef.current) return;
       if (res.success && res.data) {
         setCart(res.data);
       }
     } catch (err: any) {
+      if (seq !== cartSeqRef.current) return;
       // Expected 401 (expired/unauthenticated session): fall back quietly to guest cart
       if (err?.status === 401) {
         setCart(buildGuestCart(getGuestCartFromStorage()));
@@ -83,22 +87,28 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       // Keep real 5xx, 403, and network errors visible
       console.error("Failed to load user cart:", err);
     } finally {
-      setIsLoading(false);
+      if (seq === cartSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [token, user]);
 
   // Handle auth transition and guest cart merge
   useEffect(() => {
     if (authLoading) return;
+    // Invalidate any in-flight cart request from a previous user/session immediately
+    const transitionSeq = ++cartSeqRef.current;
 
     if (token && user) {
-      // User is authenticated with a validated session: check if there are guest items to merge
+      // Clear previous account's cart immediately while loading/merging new account's cart
+      setCart(null);
       const guestItems = getGuestCartFromStorage();
       if (guestItems.length > 0) {
         setIsLoading(true);
         // Sequentially merge guest items into server cart
         (async () => {
           for (const item of guestItems) {
+            if (transitionSeq !== cartSeqRef.current) return;
             try {
               if (item.isFullBundle && item.productId) {
                 await api.post("/api/v1/cart/items", {
@@ -115,6 +125,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
               }
             }
           }
+          if (transitionSeq !== cartSeqRef.current) return;
           // Clear guest cart after merge
           saveGuestCartToStorage([]);
           await fetchServerCart();
@@ -126,6 +137,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       // Guest mode: load from localStorage without calling protected /api/v1/cart
       const guestItems = getGuestCartFromStorage();
       setCart(buildGuestCart(guestItems));
+      setIsLoading(false);
     }
   }, [authLoading, token, user, fetchServerCart]);
 

@@ -70,15 +70,22 @@ export default function CabinetMeasurementsPage() {
   const storageKey = user?.id ? `lz_personal_measurements_${user.id}` : null;
 
   useEffect(() => {
-    if (!storageKey || typeof window === "undefined") return;
+    if (!storageKey || typeof window === "undefined") {
+      setForm(DEFAULT_MEASUREMENTS);
+      setSavedNotice(false);
+      return;
+    }
     try {
       const raw = window.localStorage.getItem(storageKey);
       if (raw) {
         const parsed = JSON.parse(raw);
         setForm({ ...DEFAULT_MEASUREMENTS, ...parsed });
+      } else {
+        setForm(DEFAULT_MEASUREMENTS);
       }
+      setSavedNotice(false);
     } catch {
-      // ignore invalid storage
+      setForm(DEFAULT_MEASUREMENTS);
     }
   }, [storageKey]);
 
