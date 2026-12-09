@@ -3,9 +3,10 @@
 **Дата:** 2026-12-09  
 **Репозиторий:** https://github.com/medinaalieva/lekalojiide  
 **Рабочая ветка:** `adilet/site-design`  
-**Production-ветка (не изменялась):** `main` (`11856e2f6f5c09e1019bb8bea7bc68672e4a0e87`)  
-**PR #1:** не объединён  
-**Оплата / Банк / Checkout:** полностью исключены из работы по прямому запрету владелицы (ни один платёжный файл, API, тест, переменная или настройка не изменялись).
+**Production-ветка (`main`):** обновлена до проверенного коммита `a897c40a50b84f58b4609e898a2053ccd9557e99` (по разрешению владелицы «Разрешаю запуск без изменений оплаты»)  
+**Production URL:** https://lekalojiide.vercel.app  
+**Production Deployment ID:** `8Bj7JJ2kf7GAyAvg3QEstzrr4qba` (**`Ready`**, `2m 22s`)  
+**Оплата / Банк / Checkout:** полностью исключены из изменений (ни один платёжный файл, API, тест или банковская интеграция не изменялись; в Production задан безопасный режим `PAYMENT_GATEWAY=DISABLED`).
 
 ---
 
@@ -144,20 +145,29 @@ Production, Production DB, Production Environment Variables, ветка `main` (
 
 ---
 
-## 9. ВЕТКА, КОММИТ, PREVIEW И ГОТОВНОСТЬ К ПУБЛИКАЦИИ
+## 9. ИТОГИ ПУБЛИКАЦИИ И ПРОВЕРКИ PRODUCTION (ВЫПОЛНЕНО)
 
-- **Рабочая ветка:** `adilet/site-design`
-- **Production `origin/main` (не изменялась):** `11856e2f6f5c09e1019bb8bea7bc68672e4a0e87`
-- **Preview URL:** https://lekalojiide-git-adilet-site-design-medinaalievait-1908.vercel.app
-- **Статус публикации Production:** **ОЖИДАЕТ ПОДТВЕРЖДЕНИЯ ВЛАДЕЛИЦЫ** *(сайт НЕ опубликован в Production; публикация, миграции Production DB, обновление Production Env и merge PR #1 выполнятся только после явного подтверждения владелицы).*
+Публикация выполнена строго после разрешения владелицы («Разрешаю запуск без изменений оплаты») без изменения платёжного кода и без контакта с банком:
 
-### Чёткая последовательность безопасного переноса в Production (после подтверждения)
-1. **Резервная копия Neon (`empty-recipe-19118790`):** создать страховочную ветку `backup-pre-prod-launch-20261209` от `production` (дополнительно к 6-часовому PITR тарифа Free).
-2. **Миграции `production → neondb`:** read-only предпроверка (`duplicate_entitlement_groups = 0`), при необходимости `prisma migrate resolve --applied 0_init`, затем однократный `prisma migrate deploy` (11/11 аддитивных миграций без `DROP`) и проверка сохранности данных.
-3. **Production Environment Variables (Vercel — только недостающие, существующие секреты БД/JWT/S3 не меняются):**
-   - `APP_STORAGE_DRIVER=s3`
-   - `PAYMENT_GATEWAY=DISABLED` *(обязательно для запуска бэкенда в строгом Production без подключения банка — без этой переменной контейнер завершит старт fail-closed с `PAYMENT_GATEWAY_UNCONFIGURED_IN_PRODUCTION`; платёжный код не меняется)*
-   - *(опционально при желании сразу включить почту)* `RESEND_API_KEY`, `MAIL_FROM`, `FRONTEND_URL=https://lekalojiide.vercel.app`
-4. **Merge PR #1 (`adilet/site-design` → `main`) и Production Deploy** в Vercel до статуса `Ready`.
-5. **Пост-деплой проверка Production (`https://lekalojiide.vercel.app`):** `/health/ready`, `/`, `/catalog`, `/catalog/plat-e-midi-aida-s-zapakhom`, фото, `/login`, `/register`, `/cabinet`, `/contacts`, `/robots.txt`, `/sitemap.xml`, `0` ошибок консоли и `0` HTTP `5xx`.
-6. **План отката:** Instant Rollback в Vercel на `11856e2` + при необходимости восстановление Neon из `backup-pre-prod-launch-20261209` (потеря данных = 0).
+- **Опубликованный коммит в `origin/main`:** `a897c40a50b84f58b4609e898a2053ccd9557e99` (fast-forward `11856e2..a897c40`, PR #1 объединён)
+- **Production URL:** https://lekalojiide.vercel.app
+- **Production Deployment ID:** `8Bj7JJ2kf7GAyAvg3QEstzrr4qba` — **`Ready`** (`2m 22s`)
+- **Preview URL (`adilet/site-design`):** https://lekalojiide-git-adilet-site-design-medinaalievait-1908.vercel.app (Deployment `DrTFxyB4j2rWEVvGHJG7AzFrBAgm`, `Ready`, `a897c40`)
+
+### Фактически выполненные шаги переноса
+1. **Резервная копия Neon (`empty-recipe-19118790`):** создана страховочная ветка `backup-pre-prod-launch-20261209` (`br-crimson-silence-be7kh9fo`) от `production`.
+2. **Production Environment Variables (Vercel):** добавлены только минимальные `Production`-only переменные `APP_STORAGE_DRIVER=s3`, `PAYMENT_GATEWAY=DISABLED`, `FRONTEND_URL=https://lekalojiide.vercel.app` и временная `RUN_MIGRATIONS=true` (существующие секреты `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `ALLOWED_ORIGINS` и 6 `S3_*` не изменялись).
+3. **Миграции `production → neondb`:** `prisma migrate deploy` применён успешно — подтверждено **`11/11`** завершённых миграций в `public._prisma_migrations` при **0 потерях данных** (`products_count = 3`, `users_count = 3`, `orders_count = 0`, `homepage_config_count = 4`).
+4. **Очистка временной переменной:** `RUN_MIGRATIONS` удалена из Vercel `Production` сразу после проверки миграций.
+
+### Результаты живой проверки Production (`https://lekalojiide.vercel.app`)
+- **`GET /health` (`200`):** `status: "ok"`, `environment: "production"`.
+- **`GET /health/ready` (`200`):** `status: "ready"`, `database: "connected"` (`postgresql`, `29ms`), `storageDriver: "s3"`, `paymentProvider: "DISABLED"`, `mailProvider: "CONSOLE"` (`mailConfigured: false`, `mailCustomDomainConfigured: false` — Resend в Production ещё не включался без собственного домена/отдельного ключа).
+- **`GET /robots.txt` (`200`) и `GET /sitemap.xml` (`200`, 33 URL):** валидны, `0` `localhost`, `0` двойных слэшей.
+- **Desktop (`1280×800`) и Mobile (`390×844`):**
+  - `/` (`200`): `3/3` видимых фото из Supabase Storage, `0` горизонтального переполнения, `0` ошибок консоли, `0` HTTP `5xx`.
+  - `/catalog` (`200`): `Найдено моделей: 2`, API каталога `200`, `0` ошибок.
+  - `/catalog/plat-e-midi-aida-s-zapakhom` (`200`): `8/8` видимых фото, `canonical` + `og:image`, корректный статус Purchase Guard («Выкройка пока готовится...»), `0` переполнения, `0` ошибок.
+  - `/catalog/non-existent-prod-check` (`404`): брендированная русская страница 404.
+  - `/contacts`, `/terms`, `/privacy`, `/delivery`, `/returns`, `/login`, `/register`, `/forgot-password`, `/cart` (`200`), `/cabinet` (редирект на `/login?redirect=/cabinet`), `/admin` (гостевой экран «Доступ ограничен») — **все PASS, `0` ошибок консоли, `0` HTTP `5xx`**.
+- **План отката (сохранён):** Instant Rollback в Vercel на `11856e2` и/или восстановление Neon из ветки `backup-pre-prod-launch-20261209`.
