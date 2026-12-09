@@ -316,22 +316,114 @@ export type UpdateFormatPricesDto = z.infer<typeof UpdateFormatPricesSchema>;
 // Изображения товара
 // =============================================================================
 
+const FORBIDDEN_IMAGE_HOSTS = new Set([
+  "localhost",
+  "127.0.0.1",
+  "0.0.0.0",
+  "::1",
+  "[::1]",
+  "storage.lekalozhiide.local",
+]);
+
+const ALLOWED_LOCAL_IMAGE_PATH_REGEX =
+  /^\/images\/[a-zA-Z0-9/_\-.]+\.(jpg|jpeg|png|webp|avif|gif|svg)$/i;
+
+export function validateProductImageUrl(rawUrl: string): {
+  valid: boolean;
+  normalizedUrl?: string;
+  reason?: string;
+} {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) {
+    return { valid: false, reason: "URL изображения обязателен" };
+  }
+  if (trimmed.length > 1000) {
+    return { valid: false, reason: "URL изображения не должен превышать 1000 символов" };
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("data:") ||
+    lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
+    lower.startsWith("file:") ||
+    lower.startsWith("ftp:")
+  ) {
+    return {
+      valid: false,
+      reason: "Недопустимая схема URL изображения (разрешены только HTTPS или локальные /images/...)",
+    };
+  }
+
+  // Локальные пути изображений, предусмотренные архитектурой frontend/public/images/...
+  if (trimmed.startsWith("/")) {
+    if (
+      trimmed.startsWith("//") ||
+      trimmed.includes("..") ||
+      trimmed.includes("\\") ||
+      /\s/.test(trimmed) ||
+      !ALLOWED_LOCAL_IMAGE_PATH_REGEX.test(trimmed)
+    ) {
+      return {
+        valid: false,
+        reason: "Некорректный локальный путь изображения (ожидается /images/... с расширением изображения)",
+      };
+    }
+    return { valid: true, normalizedUrl: trimmed };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, reason: "Некорректный формат URL изображения" };
+  }
+
+  if (parsed.protocol !== "https:") {
+    return {
+      valid: false,
+      reason: "Внешний URL изображения должен использовать протокол HTTPS",
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    !host.includes(".") ||
+    FORBIDDEN_IMAGE_HOSTS.has(host) ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^10\./.test(host) ||
+    /^127\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  ) {
+    return {
+      valid: false,
+      reason: "Недопустимый хост изображения (локальные, приватные и mock-storage адреса запрещены)",
+    };
+  }
+
+  return { valid: true, normalizedUrl: trimmed };
+}
+
 export const AddProductImageSchema = z.object({
   imageUrl: z
     .string()
+    .trim()
     .min(1, { message: "URL изображения обязателен" })
     .max(1000, { message: "URL изображения не должен превышать 1000 символов" })
-    .refine(
-      (val) => {
-        try {
-          new URL(val);
-          return true;
-        } catch {
-          return val.startsWith("/");
-        }
-      },
-      { message: "Некорректный URL или относительный путь изображения" }
-    ),
+    .superRefine((val, ctx) => {
+      const check = validateProductImageUrl(val);
+      if (!check.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: check.reason || "Некорректный URL изображения",
+        });
+      }
+    }),
   altText: z.string().trim().max(255).optional().nullable(),
   displayOrder: z.number().int().optional().default(0),
   isCover: z.boolean().optional().default(false),

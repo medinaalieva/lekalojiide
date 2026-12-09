@@ -23,10 +23,13 @@ import {
   ForbiddenError,
   NotFoundError,
   UnprocessableEntityError,
+  ServiceUnavailableError,
 } from "../../utils/errors";
 import { isAllowedOrigin } from "../../config/http.config";
 import { PrismaService } from "../../lib/prisma.service";
 import { STORAGE_SERVICE, IStorageService } from "./storage.interface";
+import { MockStorageService } from "./mock-storage.service";
+import { validateProductImageUrl } from "../catalog/catalog.dto";
 import { fetchFileFromSafeUrl } from "../../utils/url-fetcher";
 import { validatePdfBuffer, validatePatternFormatMatch } from "../../utils/pdf-validator";
 import { validateGlbBuffer, MAX_3D_SIZE_BYTES } from "../../utils/glb-validator";
@@ -306,6 +309,21 @@ export class StorageAdminController {
       );
     }
 
+    // В Preview/Production запрещаем загрузку фотографий через MockStorageService,
+    // чтобы в БД никогда не попадали фиктивные URL storage.lekalozhiide.local
+    const isMockStorage = this.storageService instanceof MockStorageService;
+    const isDeployedEnv =
+      process.env.NODE_ENV === "production" ||
+      process.env.VERCEL_ENV === "preview" ||
+      process.env.VERCEL_ENV === "production";
+
+    if (isMockStorage && isDeployedEnv) {
+      throw new ServiceUnavailableError(
+        "STORAGE_NOT_CONFIGURED",
+        "Облачное хранилище фотографий не подключено (активен mock-режим). Загрузка фотографий временно недоступна."
+      );
+    }
+
     // Формируем уникальный ключ S3
     const ext = path.extname(originalName) || (contentType === "image/png" ? ".png" : contentType === "image/webp" ? ".webp" : ".jpg");
     const safeBase = path.basename(originalName, ext).replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -329,28 +347,23 @@ export class StorageAdminController {
       }
     } catch (s3Err: any) {
       this.logger.error(`S3 upload error: ${s3Err?.message}`);
-      if (dto.url) {
-        publicUrl = dto.url.slice(0, 1000);
-      } else {
-        throw new BadRequestError(
-          "STORAGE_UPLOAD_ERROR",
-          `Ошибка загрузки фото в облачное хранилище Supabase: ${s3Err?.message || "Не удалось сохранить файл"}`
-        );
-      }
-    }
-
-    // Если был передан прямой URL изображения
-    if (dto.url && (!publicUrl || publicUrl.includes("lekalozhiide.local"))) {
-      publicUrl = dto.url.slice(0, 1000);
-    }
-
-    // Защита схемы БД: imageUrl VARCHAR(1000) не принимает Base64 Data URI
-    if (publicUrl.startsWith("data:") || publicUrl.length > 1000) {
-      throw new BadRequestError(
-        "INVALID_IMAGE_URL",
-        "URL изображения не должен превышать 1000 символов и не может быть Base64 Data URI. Файл должен сохраняться в S3/Supabase."
+      throw new ServiceUnavailableError(
+        "STORAGE_UPLOAD_ERROR",
+        `Ошибка загрузки фото в облачное хранилище: ${s3Err?.message || "Не удалось сохранить файл"}`
       );
     }
+
+    // Запрещаем фиктивные mock-storage URL и невалидные ссылки перед возвратом/записью в БД
+    const urlCheck = validateProductImageUrl(publicUrl);
+    if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+      throw new ServiceUnavailableError(
+        "INVALID_STORAGE_PUBLIC_URL",
+        publicUrl.includes("lekalozhiide.local")
+          ? "Облачное хранилище фотографий не настроено (получен фиктивный mock-URL). Загрузка отменена."
+          : urlCheck.reason || "Получен некорректный публичный URL изображения из хранилища"
+      );
+    }
+    publicUrl = urlCheck.normalizedUrl;
 
     // Если передан productId — привязываем фото к товару в БД
     let createdImage = null;

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useParams } from "next/navigation";
 import { api } from "../../../../../lib/api";
+import { validateClientImageUrl } from "../../../../../lib/image-url";
 import { Category, DifficultyLevel } from "../../../../../types";
 import { Button } from "../../../../../components/ui/Button";
 import {
@@ -77,6 +78,7 @@ export default function AdminEditProductPage({
 
   // Form State - Медиа
   const [coverImageUrl, setCoverImageUrl] = useState("");
+  const [initialCoverImageUrl, setInitialCoverImageUrl] = useState("");
   const [technicalDrawingUrl, setTechnicalDrawingUrl] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
@@ -226,6 +228,7 @@ export default function AdminEditProductPage({
         // Cover image
         const coverImg = p.coverImage || p.images?.find((img: any) => img.isCover)?.imageUrl || p.images?.[0]?.imageUrl || "";
         setCoverImageUrl(coverImg);
+        setInitialCoverImageUrl(coverImg);
 
         // Variants
         setVariantsCount(p.variants?.length || 0);
@@ -243,6 +246,7 @@ export default function AdminEditProductPage({
 
   const handlePhotoFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
@@ -259,6 +263,10 @@ export default function AdminEditProductPage({
     setIsUploadingPhoto(true);
 
     const reader = new FileReader();
+    reader.onerror = () => {
+      setPhotoUploadError("Ошибка чтения файла изображения с устройства");
+      setIsUploadingPhoto(false);
+    };
     reader.onload = async (event) => {
       try {
         const base64 = event.target?.result as string;
@@ -274,6 +282,7 @@ export default function AdminEditProductPage({
         );
         if (res.success && res.data?.publicUrl) {
           setCoverImageUrl(res.data.publicUrl);
+          setInitialCoverImageUrl(res.data.publicUrl);
         }
       } catch (err: any) {
         setPhotoUploadError(err?.message || "Ошибка загрузки фото в облако");
@@ -285,7 +294,17 @@ export default function AdminEditProductPage({
   };
 
   const handleApplyCoverUrl = async () => {
-    if (!coverImageUrl.trim()) return;
+    const trimmed = coverImageUrl.trim();
+    if (!trimmed) return;
+    if (trimmed === initialCoverImageUrl.trim()) {
+      return;
+    }
+    const urlCheck = validateClientImageUrl(trimmed);
+    if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+      setPhotoUploadError(urlCheck.reason || "Некорректный URL обложки");
+      return;
+    }
+
     setIsUploadingPhoto(true);
     setPhotoUploadError(null);
     try {
@@ -293,12 +312,13 @@ export default function AdminEditProductPage({
         "/api/v1/admin/storage/upload-image",
         {
           productId,
-          url: coverImageUrl.trim(),
+          url: urlCheck.normalizedUrl,
           isCover: true,
         }
       );
       if (res.success && res.data?.publicUrl) {
         setCoverImageUrl(res.data.publicUrl);
+        setInitialCoverImageUrl(res.data.publicUrl);
       }
     } catch (err: any) {
       setPhotoUploadError(err?.message || "Ошибка применения URL обложки");
@@ -333,7 +353,10 @@ export default function AdminEditProductPage({
   // Submit Handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isUploadingPhoto) return;
+
     setError(null);
+    setPhotoUploadError(null);
     setSuccess(false);
 
     if (!title.trim()) {
@@ -347,6 +370,17 @@ export default function AdminEditProductPage({
     if (parsedBasePrice <= 0) {
       setError("Укажите корректную базовую цену");
       return;
+    }
+
+    const trimmedCover = coverImageUrl.trim();
+    const isCoverChanged = Boolean(trimmedCover && trimmedCover !== initialCoverImageUrl.trim());
+    if (isCoverChanged) {
+      const urlCheck = validateClientImageUrl(trimmedCover);
+      if (!urlCheck.valid) {
+        setPhotoUploadError(urlCheck.reason || "Некорректный URL обложки");
+        setError(urlCheck.reason || "Некорректная ссылка на обложку");
+        return;
+      }
     }
 
     if (hasDiscount) {
@@ -406,17 +440,19 @@ export default function AdminEditProductPage({
 
       await api.put(`/api/v1/admin/products/${productId}`, payload);
 
-      // Сохраняем обложку, если введен URL
-      if (coverImageUrl.trim()) {
-        try {
-          await api.post("/api/v1/admin/storage/upload-image", {
+      // Загружаем и создаём новую запись фото ТОЛЬКО при фактическом изменении URL обложки
+      if (isCoverChanged) {
+        const uploadRes = await api.post<{ success: boolean; data: { publicUrl: string } }>(
+          "/api/v1/admin/storage/upload-image",
+          {
             productId,
-            url: coverImageUrl.trim(),
+            url: trimmedCover,
             isCover: true,
-          });
-        } catch (imgErr) {
-          console.warn("Could not sync cover image URL:", imgErr);
-        }
+          }
+        );
+        const savedUrl = uploadRes?.data?.publicUrl || trimmedCover;
+        setCoverImageUrl(savedUrl);
+        setInitialCoverImageUrl(savedUrl);
       }
 
       setSuccess(true);
@@ -493,11 +529,11 @@ export default function AdminEditProductPage({
           <Button
             size="sm"
             onClick={handleSubmit}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isUploadingPhoto}
             className="min-h-[44px] px-4 sm:min-h-0 sm:h-8 sm:px-3 bg-brand-900 hover:bg-brand-950 text-white text-xs"
           >
             <Save className="w-3.5 h-3.5 mr-1.5" />
-            {isSubmitting ? "Сохранение..." : "Сохранить изменения"}
+            {isUploadingPhoto ? "Загрузка фото..." : isSubmitting ? "Сохранение..." : "Сохранить изменения"}
           </Button>
         </div>
       </div>
@@ -1135,11 +1171,11 @@ export default function AdminEditProductPage({
               </Link>
               <Button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isUploadingPhoto}
                 className="min-h-[44px] px-6 sm:h-9 sm:min-h-0 bg-brand-900 hover:bg-brand-950 text-white text-xs font-semibold"
               >
                 <Save className="w-4 h-4 mr-2" />
-                {isSubmitting ? "Сохранение..." : "Сохранить изменения"}
+                {isUploadingPhoto ? "Загрузка фото..." : isSubmitting ? "Сохранение..." : "Сохранить изменения"}
               </Button>
             </div>
           </form>

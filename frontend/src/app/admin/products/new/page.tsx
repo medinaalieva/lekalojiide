@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "../../../../lib/api";
+import { validateClientImageUrl } from "../../../../lib/image-url";
 import { Category, DifficultyLevel, HeightItem, FormatItem } from "../../../../types";
 import { Button } from "../../../../components/ui/Button";
 import {
@@ -25,7 +26,34 @@ import {
   FileCheck2,
   Eye,
   Info,
+  Star,
+  Trash2,
 } from "lucide-react";
+
+interface DraftProductImage {
+  id: string;
+  url: string;
+  isCover: boolean;
+  fileName?: string;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const result = event.target?.result;
+      if (typeof result === "string" && result.length > 0) {
+        resolve(result);
+      } else {
+        reject(new Error(`Не удалось прочитать файл "${file.name}"`));
+      }
+    };
+    reader.onerror = () => {
+      reject(new Error(`Ошибка чтения файла "${file.name}" с устройства`));
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 interface SizeItem {
   id: string;
@@ -76,11 +104,17 @@ export default function AdminNewProductPage() {
   const [measurements, setMeasurements] = useState("Длина по спинке: 118 см, прибавка по груди: +4 см, по талии: +2 см");
 
   // Form State - Медиа
-  const [coverImageUrl, setCoverImageUrl] = useState("");
+  const [productImages, setProductImages] = useState<DraftProductImage[]>([]);
+  const [manualImageUrl, setManualImageUrl] = useState("");
   const [technicalDrawingUrl, setTechnicalDrawingUrl] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [photoUploadError, setPhotoUploadError] = useState<string | null>(null);
+  const [partialCreatedProductId, setPartialCreatedProductId] = useState<string | null>(null);
+
+  const activeCoverImage =
+    productImages.find((img) => img.isCover) || productImages[0] || null;
+  const coverImageUrl = activeCoverImage?.url || "";
 
   // Matrix Generator State
   const [generateVariants, setGenerateVariants] = useState(true);
@@ -229,45 +263,120 @@ export default function AdminNewProductPage() {
   };
 
   const handlePhotoFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      setPhotoUploadError("Разрешены только изображения JPG, PNG или WebP");
-      return;
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-      setPhotoUploadError("Размер фото не должен превышать 10 МБ");
-      return;
-    }
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
 
     setPhotoUploadError(null);
     setIsUploadingPhoto(true);
 
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const base64 = event.target?.result as string;
-        const res = await api.post<{ success: boolean; data: { publicUrl: string } }>(
-          "/api/v1/admin/storage/upload-image",
-          {
-            fileBase64: base64,
-            fileName: file.name,
-            contentType: file.type,
-            isCover: true,
-          }
-        );
-        if (res.success && res.data?.publicUrl) {
-          setCoverImageUrl(res.data.publicUrl);
+    const uploadedBatch: DraftProductImage[] = [];
+    const errors: string[] = [];
+
+    try {
+      for (const file of files) {
+        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+          errors.push(`${file.name}: разрешены только JPG, PNG или WebP`);
+          continue;
         }
-      } catch (err: any) {
-        setPhotoUploadError(err?.message || "Ошибка загрузки фото в облако");
-      } finally {
-        setIsUploadingPhoto(false);
+        if (file.size > 10 * 1024 * 1024) {
+          errors.push(`${file.name}: размер превышает 10 МБ`);
+          continue;
+        }
+
+        try {
+          const base64 = await readFileAsDataUrl(file);
+          const res = await api.post<{ success: boolean; data: { publicUrl: string } }>(
+            "/api/v1/admin/storage/upload-image",
+            {
+              fileBase64: base64,
+              fileName: file.name,
+              contentType: file.type,
+              isCover: false,
+            }
+          );
+
+          const urlCheck = validateClientImageUrl(res?.data?.publicUrl || "");
+          if (!res.success || !urlCheck.valid || !urlCheck.normalizedUrl) {
+            errors.push(
+              `${file.name}: ${urlCheck.reason || "сервер вернул некорректный URL изображения"}`
+            );
+            continue;
+          }
+
+          uploadedBatch.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            url: urlCheck.normalizedUrl,
+            isCover: false,
+            fileName: file.name,
+          });
+        } catch (err: any) {
+          errors.push(`${file.name}: ${err?.message || "ошибка загрузки фото в хранилище"}`);
+        }
       }
-    };
-    reader.readAsDataURL(file);
+
+      if (uploadedBatch.length > 0) {
+        setProductImages((prev) => {
+          const existingUrls = new Set(prev.map((i) => i.url));
+          const uniqueNew = uploadedBatch.filter((i) => !existingUrls.has(i.url));
+          const merged = [...prev, ...uniqueNew];
+          if (merged.length > 0 && !merged.some((i) => i.isCover)) {
+            merged[0] = { ...merged[0], isCover: true };
+          }
+          return merged;
+        });
+      }
+
+      if (errors.length > 0) {
+        setPhotoUploadError(errors.join("; "));
+      }
+    } finally {
+      setIsUploadingPhoto(false);
+    }
+  };
+
+  const handleAddManualImageUrl = () => {
+    setPhotoUploadError(null);
+    const check = validateClientImageUrl(manualImageUrl);
+    if (!check.valid || !check.normalizedUrl) {
+      setPhotoUploadError(check.reason || "Некорректный URL изображения");
+      return;
+    }
+
+    const validUrl = check.normalizedUrl;
+    setProductImages((prev) => {
+      if (prev.some((i) => i.url === validUrl)) {
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          url: validUrl,
+          isCover: prev.length === 0,
+        },
+      ];
+    });
+    setManualImageUrl("");
+  };
+
+  const handleSetDraftCover = (imageId: string) => {
+    setProductImages((prev) =>
+      prev.map((img) => ({
+        ...img,
+        isCover: img.id === imageId,
+      }))
+    );
+  };
+
+  const handleRemoveDraftImage = (imageId: string) => {
+    setProductImages((prev) => {
+      const next = prev.filter((img) => img.id !== imageId);
+      if (next.length > 0 && !next.some((i) => i.isCover)) {
+        next[0] = { ...next[0], isCover: true };
+      }
+      return next;
+    });
   };
 
   const toggleSize = (code: string) => {
@@ -314,7 +423,11 @@ export default function AdminNewProductPage() {
   // Submit Handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isUploadingPhoto) return;
+
     setError(null);
+    setPhotoUploadError(null);
+    setPartialCreatedProductId(null);
 
     if (!title.trim()) {
       setError("Укажите название выкройки");
@@ -332,6 +445,47 @@ export default function AdminNewProductPage() {
       setError("Укажите корректную базовую цену");
       return;
     }
+
+    // Собираем и валидируем все фотографии ДО создания товара в БД
+    const imagesToSave: DraftProductImage[] = [...productImages];
+    if (manualImageUrl.trim()) {
+      const manualCheck = validateClientImageUrl(manualImageUrl);
+      if (!manualCheck.valid || !manualCheck.normalizedUrl) {
+        setPhotoUploadError(manualCheck.reason || "Некорректный URL изображения");
+        setError(manualCheck.reason || "Исправьте некорректную ссылку на фотографию");
+        return;
+      }
+      if (!imagesToSave.some((img) => img.url === manualCheck.normalizedUrl)) {
+        imagesToSave.push({
+          id: "manual-inline",
+          url: manualCheck.normalizedUrl,
+          isCover: imagesToSave.length === 0,
+        });
+      }
+    }
+
+    if (imagesToSave.length === 0) {
+      setError("Загрузите хотя бы одну фотографию изделия перед сохранением");
+      return;
+    }
+
+    for (const img of imagesToSave) {
+      const check = validateClientImageUrl(img.url);
+      if (!check.valid) {
+        setError(`Некорректная ссылка на фотографию: ${check.reason}`);
+        return;
+      }
+    }
+
+    if (!imagesToSave.some((img) => img.isCover)) {
+      imagesToSave[0] = { ...imagesToSave[0], isCover: true };
+    }
+
+    // Обложка всегда первой в порядке displayOrder
+    const orderedImages = [
+      ...imagesToSave.filter((img) => img.isCover),
+      ...imagesToSave.filter((img) => !img.isCover),
+    ];
 
     if (hasDiscount) {
       if (!parsedDiscountPrice || parsedDiscountPrice <= 0) {
@@ -396,25 +550,35 @@ export default function AdminNewProductPage() {
       );
 
       const createdProduct = createRes.data;
+      if (!createdProduct?.id) {
+        throw new Error("Сервер не вернул идентификатор созданной выкройки");
+      }
 
-      // 2. Добавление изображения обложки
-      if (coverImageUrl.trim() && createdProduct?.id) {
-        try {
+      // 2. Обязательное сохранение всех фотографий и обложки (без пустого catch)
+      try {
+        for (let idx = 0; idx < orderedImages.length; idx++) {
+          const img = orderedImages[idx];
           await api.post(`/api/v1/admin/products/${createdProduct.id}/images`, {
-            imageUrl: coverImageUrl.trim(),
+            imageUrl: img.url,
             altText: title.trim(),
-            displayOrder: 0,
-            isCover: true,
+            displayOrder: idx,
+            isCover: img.isCover,
           });
-        } catch {
-          // Обложка не должна блокировать создание карточки
         }
+      } catch (imgErr: any) {
+        setPartialCreatedProductId(createdProduct.id);
+        setError(
+          `Выкройка создана, но не удалось прикрепить фотографию: ${
+            imgErr?.message || "неизвестная ошибка"
+          }. Откройте раздел «Файлы и фото» созданного товара, чтобы завершить загрузку.`
+        );
+        setIsSubmitting(false);
+        return;
       }
 
       // 3. Пакетная генерация матрицы вариантов
       if (
         generateVariants &&
-        createdProduct?.id &&
         selectedSizes.length > 0 &&
         selectedHeights.length > 0 &&
         selectedFormats.length > 0
@@ -473,11 +637,15 @@ export default function AdminNewProductPage() {
           <Button
             size="sm"
             onClick={handleSubmit}
-            disabled={isSubmitting || success}
+            disabled={isSubmitting || isUploadingPhoto || success}
             className="bg-brand-900 hover:bg-brand-950 text-white min-h-[44px] px-5 text-xs sm:h-9 sm:min-h-0 sm:px-4 font-medium"
           >
             <Save className="w-4 h-4 mr-1.5" />
-            {isSubmitting ? "Сохранение..." : "Опубликовать выкройку"}
+            {isUploadingPhoto
+              ? "Загрузка фото..."
+              : isSubmitting
+              ? "Сохранение..."
+              : "Опубликовать выкройку"}
           </Button>
         </div>
       </div>
@@ -980,10 +1148,10 @@ export default function AdminNewProductPage() {
                 <span>4. Медиаматериалы (Фото, Технический рисунок, Видео)</span>
               </h2>
 
-              {/* Фотография обложки */}
+              {/* Фотографии изделия и выбор обложки */}
               <div className="space-y-3">
                 <label className="block text-xs font-semibold uppercase tracking-wider text-atelier-charcoal">
-                  Главная фотография изделия (Обложка)
+                  Фотографии изделия и обложка * (можно загрузить несколько)
                 </label>
 
                 {photoUploadError && (
@@ -993,54 +1161,119 @@ export default function AdminNewProductPage() {
                   </div>
                 )}
 
+                {partialCreatedProductId && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-sm text-xs text-amber-900 flex items-center justify-between gap-2">
+                    <span>Товар создан без фото — перейдите в галерею для повторной загрузки.</span>
+                    <Link
+                      href={`/admin/products/${partialCreatedProductId}/files?tab=images`}
+                      className="font-semibold underline text-brand-900 shrink-0"
+                    >
+                      Открыть фото товара →
+                    </Link>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                   <div className="space-y-2">
                     <span className="text-[11px] text-atelier-muted block">
-                      Способ 1: Загрузить файл с компьютера (до 10 МБ)
+                      Способ 1: Загрузить одно или несколько фото с компьютера (JPG/PNG/WebP, до 10 МБ)
                     </span>
                     <input
                       type="file"
+                      multiple
                       accept="image/jpeg,image/png,image/webp"
                       onChange={handlePhotoFileSelect}
-                      disabled={isUploadingPhoto}
+                      disabled={isUploadingPhoto || isSubmitting}
                       className="text-xs text-atelier-charcoal file:mr-3 file:py-1.5 file:px-3 file:rounded-sm file:border-0 file:text-xs file:font-semibold file:bg-brand-50 file:text-brand-900 hover:file:bg-brand-100 cursor-pointer"
                     />
                     {isUploadingPhoto && (
                       <p className="text-[11px] text-brand-700 animate-pulse">
-                        Загрузка изображения в облако Supabase...
+                        Загрузка фотографий в облачное хранилище...
                       </p>
                     )}
                   </div>
 
                   <div className="space-y-2">
                     <span className="text-[11px] text-atelier-muted block">
-                      Способ 2: Или прямая ссылка на изображение
+                      Способ 2: Добавить прямую HTTPS-ссылку на фото
                     </span>
-                    <input
-                      type="url"
-                      value={coverImageUrl}
-                      onChange={(e) => setCoverImageUrl(e.target.value)}
-                      placeholder="https://images.example.com/dress.jpg"
-                      className="w-full px-3 py-2 text-xs border border-atelier-border rounded-sm focus:outline-none focus:border-brand-900 font-mono"
-                    />
+                    <div className="flex items-center space-x-2">
+                      <input
+                        type="url"
+                        value={manualImageUrl}
+                        onChange={(e) => setManualImageUrl(e.target.value)}
+                        placeholder="https://..."
+                        disabled={isUploadingPhoto || isSubmitting}
+                        className="flex-1 px-3 py-2 text-xs border border-atelier-border rounded-sm focus:outline-none focus:border-brand-900 font-mono"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleAddManualImageUrl}
+                        disabled={isUploadingPhoto || isSubmitting || !manualImageUrl.trim()}
+                        className="text-xs shrink-0"
+                      >
+                        Добавить
+                      </Button>
+                    </div>
                   </div>
                 </div>
 
-                {coverImageUrl && (
-                  <div className="flex items-center space-x-3 p-3 bg-atelier-surface border border-atelier-border rounded-sm">
-                    <img
-                      src={coverImageUrl}
-                      alt="Обложка"
-                      className="w-14 h-18 object-cover rounded-sm border border-atelier-border shrink-0"
-                    />
-                    <div className="text-xs space-y-0.5 overflow-hidden">
-                      <div className="font-semibold text-brand-950 flex items-center space-x-1">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
-                        <span>Обложка прикреплена</span>
-                      </div>
-                      <div className="text-[10px] text-atelier-muted font-mono truncate max-w-sm">
-                        {coverImageUrl}
-                      </div>
+                {productImages.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-atelier-muted">
+                      Загружено фото: <strong>{productImages.length}</strong>. Нажмите «Сделать обложкой», чтобы выбрать главное фото карточки.
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      {productImages.map((img) => (
+                        <div
+                          key={img.id}
+                          className={`p-2 rounded-sm border bg-atelier-surface space-y-2 ${
+                            img.isCover ? "border-brand-900 ring-1 ring-brand-900/20" : "border-atelier-border"
+                          }`}
+                        >
+                          <div className="relative aspect-[3/4] rounded-sm overflow-hidden bg-white border border-atelier-border">
+                            <img
+                              src={img.url}
+                              alt={img.fileName || "Фото выкройки"}
+                              className="w-full h-full object-cover"
+                            />
+                            {img.isCover && (
+                              <span className="absolute top-1.5 left-1.5 bg-brand-950 text-white text-[10px] font-semibold px-2 py-0.5 rounded-sm flex items-center space-x-1">
+                                <Star className="w-3 h-3 fill-current" />
+                                <span>Обложка</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-1">
+                            {!img.isCover ? (
+                              <button
+                                type="button"
+                                onClick={() => handleSetDraftCover(img.id)}
+                                disabled={isSubmitting}
+                                className="text-[11px] text-brand-800 hover:text-brand-950 font-medium underline"
+                              >
+                                Сделать обложкой
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-green-700 font-medium flex items-center space-x-1">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Главная</span>
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveDraftImage(img.id)}
+                              disabled={isSubmitting}
+                              className="p-1 text-red-600 hover:text-red-800"
+                              title="Убрать фото"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -1224,11 +1457,15 @@ export default function AdminNewProductPage() {
               </Link>
               <Button
                 type="submit"
-                disabled={isSubmitting || success}
+                disabled={isSubmitting || isUploadingPhoto || success}
                 className="bg-brand-900 hover:bg-brand-950 text-white min-h-[44px] px-6 text-xs sm:h-9 sm:min-h-0 font-medium"
               >
                 <Save className="w-4 h-4 mr-2" />
-                {isSubmitting ? "Сохранение..." : "Создать и опубликовать"}
+                {isUploadingPhoto
+                  ? "Загрузка фото..."
+                  : isSubmitting
+                  ? "Сохранение..."
+                  : "Создать и опубликовать"}
               </Button>
             </div>
           </form>

@@ -19,6 +19,7 @@ import {
   CreateFormatDto,
   UpdateFormatDto,
   UpdateProductDiscountDto,
+  validateProductImageUrl,
 } from "./catalog.dto";
 import { calculateEffectivePrice } from "../../utils/pricing";
 import { slugify } from "../../utils/slug";
@@ -1709,16 +1710,20 @@ export class CatalogService {
       throw new NotFoundError("PRODUCT_NOT_FOUND", "Выкройка не найдена");
     }
 
+    const urlCheck = validateProductImageUrl(dto.imageUrl);
+    if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+      throw new BadRequestError(
+        "INVALID_IMAGE_URL",
+        urlCheck.reason || "Некорректный URL изображения"
+      );
+    }
+    const safeImageUrl = urlCheck.normalizedUrl;
+
     if (dto.isCover) {
       await this.prisma.productImage.updateMany({
         where: { productId, isCover: true },
         data: { isCover: false },
       });
-    }
-
-    const safeImageUrl = dto.imageUrl.trim();
-    if (safeImageUrl.startsWith("data:") || safeImageUrl.length > 1000) {
-      throw new BadRequestError("INVALID_IMAGE_URL", "URL изображения не должен превышать 1000 символов и не может быть Base64 Data URI");
     }
 
     const safeAltText = (dto.altText || product.title || "Выкройка").slice(0, 255);
