@@ -234,10 +234,16 @@ export class StorageAdminController {
     ) {
       return getR2Config().patternBucket;
     }
+    if (
+      driver === "s3" ||
+      (!driver && process.env.S3_ACCESS_KEY_ID && process.env.S3_SECRET_ACCESS_KEY)
+    ) {
+      return process.env.S3_PRIVATE_BUCKET?.trim() || "pattern-files";
+    }
     return (
+      process.env.S3_PRIVATE_BUCKET?.trim() ||
       process.env.R2_PATTERN_BUCKET?.trim() ||
       process.env.R2_BUCKET_PATTERNS?.trim() ||
-      process.env.S3_PRIVATE_BUCKET?.trim() ||
       "pattern-files"
     );
   }
@@ -254,10 +260,16 @@ export class StorageAdminController {
     ) {
       return getR2Config().imagesBucket;
     }
+    if (
+      driver === "s3" ||
+      (!driver && process.env.S3_ACCESS_KEY_ID && process.env.S3_SECRET_ACCESS_KEY)
+    ) {
+      return process.env.S3_PUBLIC_BUCKET?.trim() || "product-images";
+    }
     return (
+      process.env.S3_PUBLIC_BUCKET?.trim() ||
       process.env.R2_IMAGES_BUCKET?.trim() ||
       process.env.R2_BUCKET_IMAGES?.trim() ||
-      process.env.S3_PUBLIC_BUCKET?.trim() ||
       "product-images"
     );
   }
@@ -1931,6 +1943,7 @@ export class StorageAdminController {
   @HttpCode(HttpStatus.CREATED)
   async uploadModel3D(@Body() body: unknown, @Req() req: FastifyRequest) {
     this.authenticateAdmin(req);
+    this.assertPersistentStorageConfigured("3D-моделей");
 
     const parseRes = UploadModel3DSchema.safeParse(body);
     if (!parseRes.success) {
@@ -2199,6 +2212,7 @@ export class StorageAdminController {
   @HttpCode(HttpStatus.CREATED)
   async uploadTechnicalDrawing(@Body() body: unknown, @Req() req: FastifyRequest) {
     this.authenticateAdmin(req);
+    this.assertPersistentStorageConfigured("технических чертежей");
 
     const parseRes = UploadTechnicalDrawingSchema.safeParse(body);
     if (!parseRes.success) {

@@ -108,10 +108,55 @@ test("3. StorageAdminController: rejects MockStorageService with HTTP 503 in Pre
         err.statusCode === 503 &&
         err.code === "STORAGE_NOT_CONFIGURED"
     );
+
+    await assert.rejects(
+      () => controller.uploadModel3D({}, ADMIN_REQ),
+      (err: any) =>
+        err instanceof ServiceUnavailableError &&
+        err.statusCode === 503 &&
+        err.code === "STORAGE_NOT_CONFIGURED"
+    );
+
+    await assert.rejects(
+      () => controller.uploadTechnicalDrawing({}, ADMIN_REQ),
+      (err: any) =>
+        err instanceof ServiceUnavailableError &&
+        err.statusCode === 503 &&
+        err.code === "STORAGE_NOT_CONFIGURED"
+    );
   } finally {
     if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = prevNodeEnv;
     if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
     else process.env.VERCEL_ENV = prevVercelEnv;
+  }
+});
+
+test("4. StorageAdminController: uses S3 buckets when APP_STORAGE_DRIVER=s3 even if leftover R2 bucket vars exist", () => {
+  const controller = new StorageAdminController(new MockStorageService(), { client: {} } as any);
+  const snapshot: Record<string, string | undefined> = {
+    APP_STORAGE_DRIVER: process.env.APP_STORAGE_DRIVER,
+    STORAGE_DRIVER: process.env.STORAGE_DRIVER,
+    S3_PUBLIC_BUCKET: process.env.S3_PUBLIC_BUCKET,
+    S3_PRIVATE_BUCKET: process.env.S3_PRIVATE_BUCKET,
+    R2_IMAGES_BUCKET: process.env.R2_IMAGES_BUCKET,
+    R2_PATTERN_BUCKET: process.env.R2_PATTERN_BUCKET,
+  };
+
+  try {
+    process.env.APP_STORAGE_DRIVER = "s3";
+    delete process.env.STORAGE_DRIVER;
+    process.env.S3_PUBLIC_BUCKET = "product-images";
+    process.env.S3_PRIVATE_BUCKET = "pattern-files";
+    process.env.R2_IMAGES_BUCKET = "lekalojiide-product-images-dev";
+    process.env.R2_PATTERN_BUCKET = "lekalojiide-pattern-files-dev";
+
+    assert.equal((controller as any).getImagesBucket(), "product-images");
+    assert.equal((controller as any).getPatternBucket(), "pattern-files");
+  } finally {
+    for (const [key, value] of Object.entries(snapshot)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
