@@ -1,5 +1,33 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../../lib/prisma.service";
+import { resolveStorageDriverName } from "../storage/storage.module";
+
+/**
+ * Вычисляет фактически выбранный драйвер хранилища в точном соответствии
+ * с логикой StorageModule.resolveStorageService() (явный драйвер -> автоопределение R2 -> S3 -> mock).
+ */
+export function resolveEffectiveStorageDriver(
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const explicit = resolveStorageDriverName(env);
+  if (explicit) {
+    return explicit;
+  }
+
+  if (
+    (env.R2_ENDPOINT || env.R2_ACCOUNT_ID) &&
+    env.R2_ACCESS_KEY_ID &&
+    env.R2_SECRET_ACCESS_KEY
+  ) {
+    return "r2";
+  }
+
+  if (env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY) {
+    return "s3";
+  }
+
+  return "mock";
+}
 
 export interface HealthResponse {
   status: "ok" | "degraded";
@@ -52,11 +80,7 @@ export class HealthService {
     const timestamp = new Date().toISOString();
     const startMs = Date.now();
     const infrastructure = {
-      storageDriver: (
-        process.env.APP_STORAGE_DRIVER?.trim() ||
-        process.env.STORAGE_DRIVER?.trim() ||
-        "mock"
-      ).toLowerCase(),
+      storageDriver: resolveEffectiveStorageDriver(process.env),
       r2Configured: Boolean(
         (process.env.R2_ENDPOINT || process.env.R2_ACCOUNT_ID) &&
           process.env.R2_ACCESS_KEY_ID &&
