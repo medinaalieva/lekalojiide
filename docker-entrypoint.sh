@@ -9,7 +9,7 @@ echo "=== LEKALO ZHIIDE Backend Container Starting ==="
 # Apply pending database migrations only when explicitly requested (RUN_MIGRATIONS=true)
 if [ "$RUN_MIGRATIONS" = "true" ]; then
   echo "--> Running Prisma database migrations (explicit RUN_MIGRATIONS=true)..."
-  npx prisma migrate deploy || {
+  ./node_modules/.bin/prisma migrate deploy || {
     echo "ERROR: Database migration failed. Check PostgreSQL connection."
     exit 1
   }
